@@ -81,7 +81,7 @@ public final class VmControlPackets {
         // The client registers this payload together with its receiver in initializeClient().
         // Register it here only on a dedicated server, where no client receiver exists.
         if (Platform.getEnvironment() == Env.SERVER) {
-            NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
+            NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);\n            NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
         }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, LIST_VMS, LIST_VMS_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
