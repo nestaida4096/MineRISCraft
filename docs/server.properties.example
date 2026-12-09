@@ -1,0 +1,17 @@
+# MineRISCraft server resource policy. Changes take effect after restart.
+enabled=true
+requireOperator=true
+
+# Guest count and RAM ceilings.
+maxActiveVms=1
+maxVmsPerOwner=1
+maxGuestRamMiB=512
+maxTotalGuestRamMiB=512
+
+# Work budgets shared by all guests per Minecraft server tick.
+maxInstructionsPerTick=200000
+maxDiskBytesPerTick=2097152
+maxNetworkBytesPerTick=262144
+
+# Maximum ISO image size accepted by the server.
+maxIsoBytes=2147483648
