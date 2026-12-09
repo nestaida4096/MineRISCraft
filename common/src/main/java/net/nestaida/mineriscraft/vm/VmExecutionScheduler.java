@@ -92,7 +92,7 @@ public final class VmExecutionScheduler {
                 failures.add(new GuestFailure(guest.id, exception.getClass().getSimpleName(),
                         exception.getMessage() == null ? "" : exception.getMessage()));
             }
-            if (active.stream().noneMatch(candidate -> candidate.active)) {
+            if (guests.isEmpty()) {
                 break;
             }
         }
