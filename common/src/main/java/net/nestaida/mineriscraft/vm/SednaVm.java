@@ -351,19 +351,25 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     @Override
-    public synchronized VmExecutionScheduler.StepResult executeOneInstruction() {
-        if (closed || !board.isRunning()) {
-            return VmExecutionScheduler.StepResult.HALTED;
+    public synchronized VmExecutionScheduler.BatchResult executeInstructions(int maximumInstructions) {
+        if (maximumInstructions < 1) {
+            throw new IllegalArgumentException("Instruction batch must be positive.");
         }
+        if (closed || !board.isRunning() || board.getCpu().isHalted()) {
+            return new VmExecutionScheduler.BatchResult(0, true);
+        }
+
         bootStarted = true;
-        // The debug interface provides a true single-instruction step in Sedna 2.1.
-        // Keep the board lifecycle flag as the platform-level stop signal; WFI is
-        // not treated as a halt because a pending interrupt may resume the hart.
-        board.getCpu().getDebugInterface().step();
-        board.step(0);
-        return !board.isRunning()
-                ? VmExecutionScheduler.StepResult.HALTED
-                : VmExecutionScheduler.StepResult.EXECUTED;
+        long before = board.getCpu().getInstructionsRetired();
+
+        // R5Board.step(cycles) enters Sedna's normal interpreter loop. Sedna
+        // retires at most one instruction per cycle, so this is a bounded batch
+        // of up to maximumInstructions rather than one debugger call per opcode.
+        board.step(maximumInstructions);
+
+        long retired = Math.max(0L, board.getCpu().getInstructionsRetired() - before);
+        boolean halted = !board.isRunning() || board.getCpu().isHalted();
+        return new VmExecutionScheduler.BatchResult(retired, halted);
     }
 
     public synchronized long instructionsRetired() {
