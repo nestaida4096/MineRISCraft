@@ -74,8 +74,6 @@ public final class VmExecutionScheduler {
             long quota = Math.min(MAX_INSTRUCTIONS_PER_GUEST_BATCH,
                     Math.min(maximumInstructions - reserved, budget.remainingInstructions()));
             if (quota <= 0 || !budget.tryConsumeInstructions(quota)) break;
-            reserved += quota;
-
             try {
                 BatchResult result = Objects.requireNonNull(
                         guest.executor.executeInstructions((int) quota),
@@ -86,6 +84,7 @@ public final class VmExecutionScheduler {
                 long unused = quota - result.instructionsRetired();
                 if (unused > 0) budget.refundInstructions(unused);
                 executed += result.instructionsRetired();
+                reserved += result.instructionsRetired();
 
                 if (result.halted()) {
                     guest.active = false;
@@ -103,6 +102,7 @@ public final class VmExecutionScheduler {
                 failures.add(new GuestFailure(guest.id, exception.getClass().getSimpleName(),
                         exception.getMessage() == null ? "" : exception.getMessage()));
                 // Keep the reserved quota charged on a fault: partial progress is unknown.
+                reserved += quota;
                 idleVisits = 0;
             }
             if (guests.isEmpty()) break;
