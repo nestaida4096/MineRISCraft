@@ -208,7 +208,7 @@ public final class VmControlScreen extends Screen {
             net.minecraft.resources.ResourceLocation thumbnail = VmThumbnailCache.texture(selectedVm);
             if (thumbnail != null) {
                 graphics.blit(thumbnail, formLeft + formWidth - 104, top + 238,
-                        100, 75, 0.0f, 0.0f, 640, 480, 640, 480);
+                        100, 75, 0.0f, 0.0f, 160, 120, 160, 120);
             } else {
                 graphics.fill(formLeft + formWidth - 104, top + 238,
                         formLeft + formWidth - 4, top + 313, 0xFF202020);
