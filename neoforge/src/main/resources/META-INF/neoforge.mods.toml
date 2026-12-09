@@ -9,7 +9,7 @@ displayName = "MineRISCraft"
 displayURL = "https://github.com/nestaida4096/MineRISCraft"
 authors = "nestaida4096"
 description = '''
-A Sedna-powered RISC-V virtual machine mod with ISO boot and guest internet access.
+A Sedna-powered RISC-V virtual machine mod with ISO and firmware support under development.
 '''
 
 [[dependencies.mineriscraft]]
