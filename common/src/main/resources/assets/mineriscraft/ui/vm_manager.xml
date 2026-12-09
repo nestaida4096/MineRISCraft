@@ -3,7 +3,7 @@
     <navigation>
         <tab id="machines" label="Virtual Machines" status="implemented"/>
         <tab id="devices" label="Devices" status="planned"/>
-        <tab id="storage" label="Storage" status="planned"/>
+        <tab id="storage" label="Storage" status="planned"/>\n        <tab id="display" label="Display" status="planned"/>\n        <tab id="console" label="Console" status="planned"/>\n        <tab id="audio" label="Audio" status="planned"/>
         <tab id="settings" label="Settings" status="planned"/>
     </navigation>
     <pages>
