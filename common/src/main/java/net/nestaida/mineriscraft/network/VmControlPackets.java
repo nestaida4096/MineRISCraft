@@ -34,6 +34,10 @@ public final class VmControlPackets {
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "attach_iso"));
     private static final CustomPacketPayload.Type<DetachIsoPayload> DETACH_ISO =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "detach_iso"));
+    private static final CustomPacketPayload.Type<ConsoleInputPayload> CONSOLE_INPUT =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "console_input"));
+    private static final CustomPacketPayload.Type<ConsoleOutputPayload> CONSOLE_OUTPUT =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "console_output"));
     private static final CustomPacketPayload.Type<ListVmsPayload> LIST_VMS =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "list_vms"));
     private static final CustomPacketPayload.Type<VmListPayload> VM_LIST =
@@ -74,6 +78,22 @@ public final class VmControlPackets {
                     },
                     buffer -> new DetachIsoPayload(new UUID(buffer.readLong(), buffer.readLong())));
 
+    private static final StreamCodec<RegistryFriendlyByteBuf, ConsoleInputPayload> CONSOLE_INPUT_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                        buffer.writeUtf(payload.text(), 256);
+                    },
+                    buffer -> new ConsoleInputPayload(new UUID(buffer.readLong(), buffer.readLong()), buffer.readUtf(256)));
+    private static final StreamCodec<RegistryFriendlyByteBuf, ConsoleOutputPayload> CONSOLE_OUTPUT_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                        buffer.writeUtf(payload.text(), 1024);
+                    },
+                    buffer -> new ConsoleOutputPayload(new UUID(buffer.readLong(), buffer.readLong()), buffer.readUtf(1024)));
     private static final StreamCodec<RegistryFriendlyByteBuf, ListVmsPayload> LIST_VMS_CODEC =
             StreamCodec.unit(new ListVmsPayload());
     private static final StreamCodec<RegistryFriendlyByteBuf, VmListPayload> VM_LIST_CODEC =
@@ -105,6 +125,7 @@ public final class VmControlPackets {
         if (Platform.getEnvironment() == Env.SERVER) {
             NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
             NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
+        NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
         }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, ATTACH_ISO, ATTACH_ISO_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
@@ -115,6 +136,10 @@ public final class VmControlPackets {
             context.queue(() -> detachIso(player, payload.guestId()));
         });
 
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CONSOLE_INPUT, CONSOLE_INPUT_CODEC, (payload, context) -> {
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> consoleInput(player, payload.guestId(), payload.text()));
+        });
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, LIST_VMS, LIST_VMS_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
             context.queue(() -> listVms(player));
@@ -141,6 +166,36 @@ public final class VmControlPackets {
                 (payload, context) -> context.queue(() -> lastVmList = payload.entries()));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, VM_STATUS_CODEC,
                 (payload, context) -> context.queue(() -> lastStatus = payload.message()));
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC,
+                (payload, context) -> context.queue(() ->
+                        net.nestaida.mineriscraft.client.VmConsoleBuffer.append(payload.guestId(), payload.text())));
+    }
+
+    public static void requestConsoleInput(UUID guestId, String text) {
+        if (guestId != null && text != null && !text.isBlank() && text.length() <= 256) {
+            NetworkManager.sendToServer(new ConsoleInputPayload(guestId, text));
+        }
+    }
+
+    public static void pollConsoleOutput(MinecraftServer server, long tick) {
+        if ((tick & 1L) != 0L) {
+            return;
+        }
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+        for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
+            byte[] bytes = state.manager().readSerialOutput(handle.id(), 256);
+            if (bytes.length == 0) {
+                continue;
+            }
+            ServerPlayer owner = server.getPlayerList().getPlayer(handle.ownerId());
+            if (owner != null) {
+                NetworkManager.sendToPlayer(owner, new ConsoleOutputPayload(handle.id(),
+                        new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
+            }
+        }
     }
 
     public static void requestList() {
@@ -221,6 +276,32 @@ public final class VmControlPackets {
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
                 new VmListPayload(value.substring(0, Math.min(value.length(), 4096))));
+    }
+
+    private static void consoleInput(net.minecraft.world.entity.player.Player player,
+                                     UUID guestId, String text) {
+        if (!(player instanceof ServerPlayer serverPlayer) || text == null || text.length() > 256) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+        VmRuntimeManager.GuestHandle guest = state.manager().getHandle(guestId).orElse(null);
+        if (guest == null) {
+            report(serverPlayer, "MineRISCraft: VM not found.");
+            return;
+        }
+        if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())
+                && !guest.ownerId().equals(serverPlayer.getUUID())) {
+            report(serverPlayer, "MineRISCraft: You do not own this VM.");
+            return;
+        }
+        byte[] input = (text + "\r").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (input.length > 257 || !state.manager().writeSerialInput(guestId, input)) {
+            report(serverPlayer, "MineRISCraft: UART input buffer is not ready.");
+        }
     }
 
     private static void attachIso(net.minecraft.world.entity.player.Player player,
@@ -401,6 +482,20 @@ public final class VmControlPackets {
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return DETACH_ISO;
+        }
+    }
+
+    private record ConsoleInputPayload(UUID guestId, String text) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return CONSOLE_INPUT;
+        }
+    }
+
+    private record ConsoleOutputPayload(UUID guestId, String text) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return CONSOLE_OUTPUT;
         }
     }
 
