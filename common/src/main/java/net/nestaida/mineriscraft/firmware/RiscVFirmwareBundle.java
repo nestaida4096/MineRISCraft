@@ -1,6 +1,7 @@
 package net.nestaida.mineriscraft.firmware;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -59,11 +60,11 @@ public final class RiscVFirmwareBundle {
         return opensbi.clone();
     }
 
-    public byte[] edk2CodeImage() {
-        return edk2Code.clone();
+    public ByteBuffer edk2CodeImageBuffer() {
+        return ByteBuffer.wrap(edk2Code).asReadOnlyBuffer();
     }
 
-    public byte[] edk2VariablesImage() {
-        return edk2Variables.clone();
+    public ByteBuffer edk2VariablesImageBuffer() {
+        return ByteBuffer.wrap(edk2Variables);
     }
 }
