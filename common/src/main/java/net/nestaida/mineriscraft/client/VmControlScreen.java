@@ -18,10 +18,8 @@ public final class VmControlScreen extends Screen {
     private EditBox ramField;
     private EditBox isoField;
     private EditBox guestIdField;
-    private EditBox consoleInputField;
     private String status = "Select a VM to inspect its details.";
     private UUID selectedVm;
-    private boolean keyboardCaptureEnabled;
 
     public VmControlScreen() {
         this(VmUiDefinition.load());
@@ -82,25 +80,13 @@ public final class VmControlScreen extends Screen {
                     status = "VM list refresh requested.";
                 })
                 .bounds(formLeft + (formWidth + 6) / 2, top + 178, (formWidth - 6) / 2, 20).build());
+        int actionWidth = (formWidth - 8) / 3;
         addRenderableWidget(Button.builder(Component.literal("Attach ISO"), button -> attachIso())
-                .bounds(formLeft, top + 208, (formWidth - 6) / 2, 20).build());
+                .bounds(formLeft, top + 208, actionWidth, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Eject ISO"), button -> detachIso())
-                .bounds(formLeft + (formWidth + 6) / 2, top + 208, (formWidth - 6) / 2, 20).build());
-        int consoleY = Math.max(top + 238, height - 56);
-        consoleInputField = new EditBox(font, 18, consoleY, Math.max(100, width - 112), 20,
-                Component.literal("UART console input"));
-        consoleInputField.setMaxLength(256);
-        addRenderableWidget(consoleInputField);
-        addRenderableWidget(Button.builder(Component.literal("Send"), button -> sendConsoleInput())
-                .bounds(width - 86, consoleY, 68, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Keyboard: Off"), button -> {
-                    keyboardCaptureEnabled = !keyboardCaptureEnabled;
-                    button.setMessage(Component.literal(keyboardCaptureEnabled ? "Keyboard: On" : "Keyboard: Off"));
-                    status = keyboardCaptureEnabled
-                            ? "Keyboard input is captured for the selected VM."
-                            : "Keyboard capture is disabled.";
-                })
-                .bounds(width - 178, consoleY, 86, 20).build());
+                .bounds(formLeft + actionWidth + 4, top + 208, actionWidth, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("UART Console"), button -> openConsole())
+                .bounds(formLeft + (actionWidth + 4) * 2, top + 208, actionWidth, 20).build());
     }
 
     private void createVm() {
@@ -142,18 +128,12 @@ public final class VmControlScreen extends Screen {
         status = "ISO eject request sent.";
     }
 
-    private void sendConsoleInput() {
+    private void openConsole() {
         if (selectedVm == null) {
-            status = "Select a VM before sending UART input.";
+            status = "Select a VM first.";
             return;
         }
-        String value = consoleInputField.getValue();
-        if (value.isBlank()) {
-            return;
-        }
-        VmControlPackets.requestConsoleInput(selectedVm, value);
-        consoleInputField.setValue("");
-        status = "UART input sent to " + selectedVm;
+        minecraft.setScreen(new VmConsoleScreen(selectedVm, this));
     }
 
     private void deleteVm() {
@@ -286,79 +266,6 @@ public final class VmControlScreen extends Screen {
             }
         }
         return null;
-    }
-
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (isTextFieldFocused() || !keyboardCaptureEnabled || selectedVm == null) {
-            return super.keyPressed(keyCode, scanCode, modifiers);
-        }
-        int evdev = toEvdevKey(keyCode);
-        if (selectedVm != null && evdev >= 0) {
-            VmControlPackets.requestKeyboardInput(selectedVm, evdev, true);
-            return true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
-    }
-
-    @Override
-    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
-        if (consoleInputField != null && consoleInputField.isFocused()) {
-            return super.keyReleased(keyCode, scanCode, modifiers);
-        }
-        int evdev = toEvdevKey(keyCode);
-        if (selectedVm != null && evdev >= 0) {
-            VmControlPackets.requestKeyboardInput(selectedVm, evdev, false);
-            return true;
-        }
-        return super.keyReleased(keyCode, scanCode, modifiers);
-    }
-
-    private boolean isTextFieldFocused() {
-        return (ramField != null && ramField.isFocused())
-                || (isoField != null && isoField.isFocused())
-                || (guestIdField != null && guestIdField.isFocused())
-                || (consoleInputField != null && consoleInputField.isFocused());
-    }
-
-    private static int toEvdevKey(int keyCode) {
-        if (keyCode >= 65 && keyCode <= 90) {
-            char key = (char) (keyCode + 32);
-            String row1 = "qwertyuiop";
-            String row2 = "asdfghjkl";
-            String row3 = "zxcvbnm";
-            int index = row1.indexOf(key);
-            if (index >= 0) return 16 + index;
-            index = row2.indexOf(key);
-            if (index >= 0) return 30 + index;
-            index = row3.indexOf(key);
-            if (index >= 0) return 44 + index;
-        }
-        if (keyCode >= 49 && keyCode <= 57) return keyCode - 47;
-        if (keyCode == 48) return 11;
-        return switch (keyCode) {
-            case 32 -> 57;
-            case 257 -> 28;
-            case 258 -> 15;
-            case 259 -> 14;
-            case 260 -> 110;
-            case 261 -> 111;
-            case 262 -> 106;
-            case 263 -> 105;
-            case 264 -> 108;
-            case 265 -> 103;
-            case 266 -> 104;
-            case 267 -> 109;
-            case 268 -> 102;
-            case 269 -> 107;
-            case 340 -> 42;
-            case 341 -> 29;
-            case 342 -> 56;
-            case 344 -> 54;
-            case 345 -> 97;
-            case 346 -> 100;
-            default -> -1;
-        };
     }
 
     private static String formatUptime(String value) {
