@@ -44,6 +44,9 @@ class SednaVmTest {
         try (SednaVm vm = new SednaVm(16, limits)) {
             assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.RAM_BASE));
             assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.UART_BASE));
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.VIRTIO_KEYBOARD_BASE));
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.FRAMEBUFFER_BASE));
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.AUDIO_BASE));
             assertNotNull(vm.memoryMap().getMemoryRange(0x02000000L)); // CLINT
             assertNotNull(vm.memoryMap().getMemoryRange(0x0C000000L)); // PLIC
 
