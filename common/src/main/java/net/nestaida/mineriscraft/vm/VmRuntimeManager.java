@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.io.IOException;
 import java.nio.file.Path;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
+import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
 
 /**
  * Owns the complete server-side lifecycle for Sedna guests: reservation,
@@ -61,6 +62,20 @@ public final class VmRuntimeManager implements AutoCloseable {
         }
     }
 
+
+
+    /**
+     * Installs administrator-built OpenSBI/EDK2 images before the guest boots.
+     */
+    public synchronized boolean installFirmware(UUID guestId, Path firmwareDirectory) throws IOException {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        guest.vm().installFirmware(RiscVFirmwareBundle.load(firmwareDirectory));
+        return true;
+    }
 
     /**
      * Attach an administrator-selected ISO before the guest executes its first
