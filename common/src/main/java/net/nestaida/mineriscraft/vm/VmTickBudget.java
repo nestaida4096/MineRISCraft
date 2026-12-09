@@ -1,8 +1,9 @@
 package net.nestaida.mineriscraft.vm;
 
 /**
- * Per-server-tick accounting for guest CPU, storage and network work.
- * The server tick thread calls beginTick before guest work is scheduled.
+ * Shared accounting for guest CPU, storage and network work.
+ * The VM worker advances this budget in monotonic 50 ms intervals, independent
+ * of Minecraft server ticks. Multiple CPU slices within one interval share it.
  */
 public final class VmTickBudget {
     private final VmResourceLimits limits;
