@@ -153,7 +153,18 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.instructionsRetired(),
                 vm.hasFirmwareInstalled(),
                 vm.hasIsoAttached(),
-                vm.hasNetworkDevice()));
+                vm.hasNetworkDevice(),
+                vm.hasKeyboardDevice()));
+    }
+
+    public synchronized boolean sendKeyboardEvent(UUID guestId, int evdevKeyCode, boolean pressed) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null || !guest.vm().hasKeyboardDevice()) {
+            return false;
+        }
+        guest.vm().sendKeyboardEvent(evdevKeyCode, pressed);
+        return true;
     }
 
     public synchronized boolean writeSerialInput(UUID guestId, byte[] input) {
@@ -254,7 +265,7 @@ public final class VmRuntimeManager implements AutoCloseable {
     public record GuestInfo(GuestHandle handle, long uptimeSeconds, boolean halted,
                             long programCounter, long instructionsRetired,
                             boolean firmwareInstalled, boolean isoAttached,
-                            boolean networkAttached) {
+                            boolean networkAttached, boolean keyboardAttached) {
     }
 
     private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm,
