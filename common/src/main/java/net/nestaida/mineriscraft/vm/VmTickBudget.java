@@ -37,6 +37,14 @@ public final class VmTickBudget {
         return true;
     }
 
+    /** Releases an unused part of a previously reserved execution batch. */
+    public synchronized void refundInstructions(long amount) {
+        if (amount < 0 || amount > instructions) {
+            throw new IllegalArgumentException("Invalid instruction budget refund.");
+        }
+        instructions -= amount;
+    }
+
     public synchronized boolean tryConsumeDiskBytes(long amount) {
         if (amount < 0 || amount > limits.maxDiskBytesPerTick() - diskBytes) {
             return false;
