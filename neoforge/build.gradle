@@ -30,18 +30,22 @@ shadowJar {
     exclude "fabric.mod.json"
     exclude "architectury.common.json"
     configurations = [project.configurations.shadowCommon]
-    archiveClassifier.set("dev-shadow")
+    archiveClassifier.set("neoforge-dev-shadow")
 }
 remapJar {
     input.set shadowJar.archiveFile
     dependsOn shadowJar
-    archiveClassifier.set(null)
+    archiveClassifier.set("neoforge")
 }
 jar {
-    archiveClassifier.set("dev")
+    archiveClassifier.set("neoforge-dev")
 }
 sourcesJar {
     def commonSources = project(":common").sourcesJar
     dependsOn commonSources
     from commonSources.archiveFile.map { zipTree(it) }
+    archiveClassifier.set("neoforge-dev-sources")
+}
+remapSourcesJar {
+    archiveClassifier.set("neoforge-sources")
 }
