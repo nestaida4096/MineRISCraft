@@ -8,7 +8,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 /** Bounded PCM playback sink for guest audio packets. */
 public final class VmPcmPlayback {
-    private static final int MAX_PACKET_BYTES = 8192;
+    private static final int MAX_PACKET_BYTES = 12288;
     private static final ArrayBlockingQueue<byte[]> QUEUE = new ArrayBlockingQueue<>(16);
     private static volatile boolean started;
 
