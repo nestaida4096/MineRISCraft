@@ -129,7 +129,12 @@ public final class VmControlScreen extends Screen {
 
     private void deleteVm() {
         try {
-            VmControlPackets.requestClose(selectedOrEnteredVm());
+            UUID guestId = selectedOrEnteredVm();
+            if (guestId == null) {
+                status = "Select a VM first.";
+                return;
+            }
+            VmControlPackets.requestClose(guestId);
             status = "VM stop and removal request sent.";
         } catch (IllegalArgumentException exception) {
             status = "Enter a valid guest UUID.";
@@ -191,6 +196,13 @@ public final class VmControlScreen extends Screen {
                 graphics.drawString(font, "Firmware: " + selected[6] + " / Disk: " + selected[7],
                         formLeft, top + 288, 0xD0D0D0);
                 graphics.drawString(font, "Network: " + selected[8], formLeft, top + 300, 0xD0D0D0);
+                if (selected.length >= 13) {
+                    graphics.drawString(font, "Devices:", formLeft, top + 312, 0xFFFFFF);
+                    graphics.drawString(font, selected[9] + " / " + selected[10],
+                            formLeft, top + 324, 0x909090);
+                    graphics.drawString(font, selected[11] + " / " + selected[12],
+                            formLeft, top + 336, 0x909090);
+                }
             } else {
                 graphics.drawString(font, "VM details are no longer available.",
                         formLeft, top + 252, 0xA0A0A0);
