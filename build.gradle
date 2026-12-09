@@ -3,6 +3,15 @@ plugins {
     id "dev.architectury.loom" version "1.7.435" apply false
     id "com.github.johnrengelman.shadow" version "8.1.1" apply false
 }
+
+// Keep the IDE and CI on the Gradle version used by this project's Loom setup.
+def requiredGradleVersion = "8.10.2"
+if (GradleVersion.current().version != requiredGradleVersion) {
+    throw new GradleException(
+        "MineRISCraft requires Gradle ${requiredGradleVersion}; current version is ${GradleVersion.current().version}. " +
+        "Import the project using the Gradle Wrapper (gradlew.bat) instead of a locally installed Gradle."
+    )
+}
 architectury {
     minecraft = rootProject.minecraft_version
 }
