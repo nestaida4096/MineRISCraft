@@ -28,7 +28,7 @@ Sedna currently documents that its atomic operations do not lock underlying memo
 
 ## Development status
 
-The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation), bounded RAM, a 16550A serial console, and a round-robin server-side VM lifecycle. ISO-9660 / El Torito images are exposed through Sedna VirtIO Block. A local OpenSBI/EDK2 build-and-staging path maps OpenSBI and EDK2 code/variable images into the RISC-V virt memory map. Architectury server tick/lifecycle events, operator permission checks, multiplayer control/status packets, and an O-key VM control screen are wired up. Full CFI flash command semantics, a verified UEFI ISO boot, and VirtIO networking/NAT are still outstanding.
+The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation), bounded RAM, a 16550A serial console, and a round-robin server-side VM lifecycle. ISO-9660 / El Torito images are exposed through Sedna VirtIO Block. A local OpenSBI/EDK2 build-and-staging path maps OpenSBI and EDK2 code/variable images into the RISC-V virt memory map. Architectury server tick/lifecycle events, operator permission checks, multiplayer control/status packets, and an O-key VM control screen are wired up. Full CFI flash command semantics and a verified UEFI ISO boot are still outstanding. A VirtIO network interface and bounded frame/egress-policy bridge are now mapped into the guest, but the host-side NAT transport is not implemented yet.
 
 ## Build
 
