@@ -230,7 +230,7 @@ public final class VmControlScreen extends Screen {
                     graphics.drawString(font, "Devices:", formLeft, top + 312, 0xFFFFFF);
                     graphics.drawString(font, selected[9] + " / " + selected[10],
                             formLeft, top + 324, 0x909090);
-                    graphics.drawString(font, selected[11] + " / " + selected[12] + " / " + selected[13],
+                    graphics.drawString(font, selected[11] + " / " + selected[12] + " / " + selected[13] + " / " + selected[14],
                             formLeft, top + 336, 0x909090);
                 }
             } else {
@@ -322,7 +322,6 @@ public final class VmControlScreen extends Screen {
         if (keyCode == 48) return 11;
         return switch (keyCode) {
             case 32 -> 57;
-            case 256 -> 1;
             case 257 -> 28;
             case 258 -> 15;
             case 259 -> 14;
