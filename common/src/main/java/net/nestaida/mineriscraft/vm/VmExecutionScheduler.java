@@ -79,12 +79,13 @@ public final class VmExecutionScheduler {
             try {
                 StepResult result = Objects.requireNonNull(guest.executor.executeOneInstruction(),
                         "InstructionExecutor returned null");
-                executed++;
                 idleVisits = 0;
                 if (result == StepResult.HALTED) {
                     guest.active = false;
                     guests.remove(guest.id);
                     halted.add(guest.id);
+                } else {
+                    executed++;
                 }
             } catch (Exception exception) {
                 guest.active = false;
