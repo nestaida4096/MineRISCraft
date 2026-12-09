@@ -20,6 +20,6 @@ public final class MineRISCraft {
         initialized = true;
         VmServerIntegration.initialize();
         VmControlPackets.initialize();
-        LOGGER.info("MineRISCraft initialized (Minecraft 1.21.1, Sedna 2.0.10).");
+        LOGGER.info("MineRISCraft initialized (Minecraft 1.21.1, Sedna 2.1.0).");
     }
 }
