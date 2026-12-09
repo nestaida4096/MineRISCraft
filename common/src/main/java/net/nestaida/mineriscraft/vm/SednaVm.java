@@ -155,7 +155,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             device.close();
             board.initialize(RAM_BASE);
             return true;
-        } catch (IOException | MemoryAccessException | RuntimeException exception) {
+        } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Could not detach the guest ISO device cleanly.", exception);
         }
     }
