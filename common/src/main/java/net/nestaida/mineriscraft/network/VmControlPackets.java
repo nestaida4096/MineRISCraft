@@ -38,6 +38,8 @@ public final class VmControlPackets {
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "keyboard_input"));
     private static final CustomPacketPayload.Type<ConsoleInputPayload> CONSOLE_INPUT =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "console_input"));
+    private static final CustomPacketPayload.Type<FramebufferFramePayload> FRAMEBUFFER_FRAME =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "framebuffer_frame"));
     private static final CustomPacketPayload.Type<ConsoleOutputPayload> CONSOLE_OUTPUT =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "console_output"));
     private static final CustomPacketPayload.Type<ListVmsPayload> LIST_VMS =
@@ -98,6 +100,15 @@ public final class VmControlPackets {
                         buffer.writeUtf(payload.text(), 256);
                     },
                     buffer -> new ConsoleInputPayload(new UUID(buffer.readLong(), buffer.readLong()), buffer.readUtf(256)));
+    private static final StreamCodec<RegistryFriendlyByteBuf, FramebufferFramePayload> FRAMEBUFFER_FRAME_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                        buffer.writeByteArray(payload.png());
+                    },
+                    buffer -> new FramebufferFramePayload(new UUID(buffer.readLong(), buffer.readLong()),
+                            buffer.readByteArray(1024 * 1024)));
     private static final StreamCodec<RegistryFriendlyByteBuf, ConsoleOutputPayload> CONSOLE_OUTPUT_CODEC =
             StreamCodec.of(
                     (buffer, payload) -> {
@@ -138,6 +149,8 @@ public final class VmControlPackets {
             NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
             NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
             NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
+        NetworkManager.registerS2CPayloadType(FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC);
+            NetworkManager.registerS2CPayloadType(FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC);
         NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
         }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, ATTACH_ISO, ATTACH_ISO_CODEC, (payload, context) -> {
@@ -183,6 +196,9 @@ public final class VmControlPackets {
                 (payload, context) -> context.queue(() -> lastVmList = payload.entries()));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, VM_STATUS_CODEC,
                 (payload, context) -> context.queue(() -> lastStatus = payload.message()));
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC,
+                (payload, context) -> context.queue(() ->
+                        net.nestaida.mineriscraft.client.VmThumbnailCache.accept(payload.guestId(), payload.png())));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC,
                 (payload, context) -> context.queue(() ->
                         net.nestaida.mineriscraft.client.VmConsoleBuffer.append(payload.guestId(), payload.text())));
@@ -197,6 +213,47 @@ public final class VmControlPackets {
     public static void requestConsoleInput(UUID guestId, String text) {
         if (guestId != null && text != null && !text.isBlank() && text.length() <= 256) {
             NetworkManager.sendToServer(new ConsoleInputPayload(guestId, text));
+        }
+    }
+
+    public static void pollFramebuffer(MinecraftServer server, long tick) {
+        if (tick % 20L != 0L) {
+            return;
+        }
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+        for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
+            ServerPlayer owner = server.getPlayerList().getPlayer(handle.ownerId());
+            if (owner == null) {
+                continue;
+            }
+            byte[] pixels = state.manager().captureFramebuffer(handle.id());
+            if (pixels.length != 640 * 480 * 4) {
+                continue;
+            }
+            try {
+                java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                        640, 480, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                int[] argb = new int[640 * 480];
+                for (int i = 0, p = 0; i < argb.length; i++, p += 4) {
+                    int blue = pixels[p] & 0xff;
+                    int green = pixels[p + 1] & 0xff;
+                    int red = pixels[p + 2] & 0xff;
+                    argb[i] = 0xff000000 | red << 16 | green << 8 | blue;
+                }
+                image.setRGB(0, 0, 640, 480, argb, 0, 640);
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream(32768);
+                javax.imageio.ImageIO.write(image, "png", output);
+                byte[] png = output.toByteArray();
+                if (png.length > 1024 * 1024) {
+                    continue;
+                }
+                NetworkManager.sendToPlayer(owner, new FramebufferFramePayload(handle.id(), png));
+            } catch (java.io.IOException exception) {
+                MineRISCraft.LOGGER.debug("Could not encode guest framebuffer preview for {}.", handle.id(), exception);
+            }
         }
     }
 
@@ -532,6 +589,13 @@ public final class VmControlPackets {
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return KEYBOARD_INPUT;
+        }
+    }
+
+    private record FramebufferFramePayload(UUID guestId, byte[] png) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return FRAMEBUFFER_FRAME;
         }
     }
 
