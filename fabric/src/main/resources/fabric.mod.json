@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "mineriscraft",
+  "version": "${version}",
+  "name": "MineRISCraft",
+  "description": "A Sedna-powered RISC-V virtual machine mod with ISO boot and guest internet access.",
+  "authors": ["nestaida4096"],
+  "contact": {
+    "sources": "https://github.com/nestaida4096/MineRISCraft"
+  },
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["net.nestaida.mineriscraft.fabric.MineRISCraftFabric"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.9",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "architectury": ">=13.0.12",
+    "fabric-api": "*"
+  }
+}

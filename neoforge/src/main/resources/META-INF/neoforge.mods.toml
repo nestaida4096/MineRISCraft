@@ -1,0 +1,34 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "mineriscraft"
+version = "${version}"
+displayName = "MineRISCraft"
+displayURL = "https://github.com/nestaida4096/MineRISCraft"
+authors = "nestaida4096"
+description = '''
+A Sedna-powered RISC-V virtual machine mod with ISO boot and guest internet access.
+'''
+
+[[dependencies.mineriscraft]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.268,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.mineriscraft]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.mineriscraft]]
+modId = "architectury"
+type = "required"
+versionRange = "[13.0.12,)"
+ordering = "AFTER"
+side = "BOTH"
