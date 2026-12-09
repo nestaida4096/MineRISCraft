@@ -26,7 +26,7 @@ public final class VmControlScreen extends Screen {
 
         ramField = new EditBox(font, center - 100, top + 18, 200, 20,
                 Component.literal("Guest RAM MiB"));
-        ramField.setMaxLength(3);
+        ramField.setMaxLength(4);
         ramField.setValue("512");
         addRenderableWidget(ramField);
 
@@ -55,7 +55,7 @@ public final class VmControlScreen extends Screen {
             VmControlPackets.requestCreate(ramMiB, isoField.getValue().trim());
             status = "VM request sent to server.";
         } catch (NumberFormatException exception) {
-            status = "RAM must be a number from 64 to 512.";
+            status = "RAM must be a valid MiB value allowed by server policy.";
         }
     }
 
