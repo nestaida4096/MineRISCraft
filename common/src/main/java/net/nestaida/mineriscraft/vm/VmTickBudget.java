@@ -38,11 +38,12 @@ public final class VmTickBudget {
     }
 
     /** Releases an unused part of a previously reserved execution batch. */
-    public synchronized void refundInstructions(long amount) {
-        if (amount < 0 || amount > instructions) {
-            throw new IllegalArgumentException("Invalid instruction budget refund.");
+    /** Records actual retired instructions, including Sedna's bounded trace overrun. */
+    public synchronized void recordExecutedInstructions(long amount) {
+        if (amount < 0) {
+            throw new IllegalArgumentException("Executed instruction count must not be negative.");
         }
-        instructions -= amount;
+        instructions = Math.addExact(instructions, amount);
     }
 
     public synchronized boolean tryConsumeDiskBytes(long amount) {
