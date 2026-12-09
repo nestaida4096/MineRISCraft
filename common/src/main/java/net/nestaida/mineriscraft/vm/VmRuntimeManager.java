@@ -7,6 +7,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.io.IOException;
+import java.nio.file.Path;
+import net.nestaida.mineriscraft.iso.Iso9660Image;
 
 /**
  * Owns the complete server-side lifecycle for Sedna guests: reservation,
@@ -56,6 +59,37 @@ public final class VmRuntimeManager implements AutoCloseable {
             reservations.release(slot.id());
             throw exception;
         }
+    }
+
+
+    /**
+     * Attach an administrator-selected ISO before the guest executes its first
+     * instruction. The VM's DTB is regenerated so firmware can discover VirtIO.
+     */
+    public synchronized boolean attachIso(UUID guestId, Path isoPath, long maxIsoBytes) throws IOException {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        Iso9660Image image = Iso9660Image.open(isoPath, maxIsoBytes);
+        try {
+            guest.vm().attachIso(image, scheduler.budget());
+            return true;
+        } catch (RuntimeException exception) {
+            try {
+                image.close();
+            } catch (IOException closeFailure) {
+                exception.addSuppressed(closeFailure);
+            }
+            throw exception;
+        }
+    }
+
+    public synchronized boolean detachIso(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest != null && guest.vm().detachIso();
     }
 
     public synchronized Optional<SednaVm> getVm(UUID guestId) {
