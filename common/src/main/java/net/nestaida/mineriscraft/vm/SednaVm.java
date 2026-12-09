@@ -266,7 +266,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     @Override
     public synchronized VmExecutionScheduler.StepResult executeOneInstruction() {
-        if (closed || board.getCpu().isHalted()) {
+        if (closed || !board.isRunning()) {
             return VmExecutionScheduler.StepResult.HALTED;
         }
         bootStarted = true;
@@ -291,7 +291,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     public synchronized long[] generalRegisters() {
         ensureOpen();
-        return board.getCpu().getGeneralRegisters().clone();
+        return board.getCpu().getDebugInterface().getGeneralRegisters().clone();
     }
 
     public synchronized CPUDebugInterface debugInterface() {
@@ -340,7 +340,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     public synchronized boolean isHalted() {
-        return closed || board.getCpu().isHalted();
+        return closed || !board.isRunning();
     }
 
     private void ensureOpen() {
