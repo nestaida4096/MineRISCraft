@@ -72,7 +72,7 @@ public final class VmControlScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderBackground(graphics);
+        renderBackground(graphics, mouseX, mouseY, partialTick);
         super.render(graphics, mouseX, mouseY, partialTick);
         int center = width / 2;
         int top = Math.max(32, height / 2 - 92);
