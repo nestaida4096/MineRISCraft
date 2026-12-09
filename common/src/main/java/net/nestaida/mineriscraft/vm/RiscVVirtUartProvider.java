@@ -15,7 +15,7 @@ import java.util.Optional;
  * Overrides Sedna's generic root-level UART node placement so the 16550A is
  * described under /soc, matching the RISC-V virt DTB layout.
  */
-public final class RiscVVirtUartProvider implements DeviceTreeProvider {
+public final class RiscVVirtUartProvider implements DeviceTreeProvider {\n    private static final int UART_CLOCK_FREQUENCY = 1_843_200;
     @Override
     public Optional<String> getName(Device device) {
         return Optional.of("uart");
@@ -32,7 +32,7 @@ public final class RiscVVirtUartProvider implements DeviceTreeProvider {
     @Override
     public void visit(DeviceTree node, MemoryMap memoryMap, Device device) {
         node.addProp(DevicePropertyNames.COMPATIBLE, "ns16550a")
-                .addProp("clock-frequency", UART16550A.CLOCK_FREQUENCY);
+                .addProp("clock-frequency", UART_CLOCK_FREQUENCY);
         // MemoryMappedDeviceProvider contributes the reg property.
     }
 }
