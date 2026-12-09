@@ -1,0 +1,141 @@
+package net.nestaida.mineriscraft.vm;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Owns the complete server-side lifecycle for Sedna guests: reservation,
+ * allocation, scheduler registration, halt/fault cleanup and RAM release.
+ *
+ * <p>All methods are intended to be called from the logical server thread.</p>
+ */
+public final class VmRuntimeManager implements AutoCloseable {
+    private final VmReservationManager reservations;
+    private final VmExecutionScheduler scheduler;
+    private final Map<UUID, RunningGuest> guests = new LinkedHashMap<>();
+    private boolean closed;
+
+    public VmRuntimeManager(VmResourceLimits limits) {
+        Objects.requireNonNull(limits, "limits");
+        reservations = new VmReservationManager(limits);
+        scheduler = new VmExecutionScheduler(limits);
+    }
+
+    public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB) {
+        ensureOpen();
+        Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
+        if (reservation.isEmpty()) {
+            return Optional.empty();
+        }
+
+        VmReservationManager.Reservation slot = reservation.get();
+        SednaVm vm = null;
+        try {
+            vm = new SednaVm(ramMiB, limitsForVm());
+            if (!scheduler.register(slot.id(), vm)) {
+                vm.close();
+                reservations.release(slot.id());
+                return Optional.empty();
+            }
+            guests.put(slot.id(), new RunningGuest(slot, vm));
+            return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
+        } catch (RuntimeException exception) {
+            if (vm != null) {
+                try {
+                    vm.close();
+                } catch (RuntimeException closeFailure) {
+                    exception.addSuppressed(closeFailure);
+                }
+            }
+            reservations.release(slot.id());
+            throw exception;
+        }
+    }
+
+    public synchronized Optional<SednaVm> getVm(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest == null ? Optional.empty() : Optional.of(guest.vm());
+    }
+
+    public synchronized boolean closeGuest(UUID guestId) {
+        RunningGuest guest = guests.remove(guestId);
+        if (guest == null) {
+            return false;
+        }
+        scheduler.unregister(guestId);
+        try {
+            guest.vm().close();
+        } finally {
+            reservations.release(guestId);
+        }
+        return true;
+    }
+
+    public synchronized VmExecutionScheduler.TickResult tick(long serverTick) {
+        ensureOpen();
+        VmExecutionScheduler.TickResult result = scheduler.tick(serverTick);
+        for (UUID haltedId : result.haltedGuests()) {
+            closeGuest(haltedId);
+        }
+        for (VmExecutionScheduler.GuestFailure failure : result.failures()) {
+            closeGuest(failure.guestId());
+        }
+        return result;
+    }
+
+    public synchronized int activeCount() {
+        return guests.size();
+    }
+
+    public synchronized int reservedRamMiB() {
+        return reservations.reservedRamMiB();
+    }
+
+    private VmResourceLimits limitsForVm() {
+        return limits;
+    }
+
+    private final VmResourceLimits limits = null;
+
+    private void ensureOpen() {
+        if (closed) {
+            throw new IllegalStateException("VM runtime manager is closed.");
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        List<UUID> ids = new ArrayList<>(guests.keySet());
+        RuntimeException failure = null;
+        for (UUID id : ids) {
+            try {
+                closeGuest(id);
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    public record GuestHandle(UUID id, UUID ownerId, int ramMiB) {
+    }
+
+    private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm) {
+    }
+}
