@@ -20,7 +20,7 @@ Java 21 is required.
 
 ## Multiplayer safety and resource policy
 
-The server owns VM execution. Clients do not run duplicate guest machines. The implementation will enforce configurable caps for VM count, guest RAM, CPU execution budget, storage I/O, and network traffic. Defaults will be conservative and administrators will be able to disable VM creation.
+The server owns VM execution. Clients do not run duplicate guest machines. The server enforces VM count, guest RAM, CPU instruction, ISO storage-read and outbound-byte accounting limits. Initial VM creation is operator-only; each guest can be stopped by its owner or an operator.
 
 ## Emulator constraints
 
@@ -28,13 +28,13 @@ Sedna currently documents that its atomic operations do not lock underlying memo
 
 ## Development status
 
-The current feature branch includes an ISO-9660 / El Torito metadata reader, a read-only ISO block interface, a bounded round-robin VM scheduler, per-tick resource accounting, and a conservative guest egress policy. The Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation) is connected to bounded guest RAM, a 16550A serial console, and the server-side lifecycle manager. This is not yet a complete bootable VM: The ISO reader is connected to Sedna VirtIO Block, and a local OpenSBI/EDK2 firmware build-and-staging path is included. Full CFI flash semantics and a verified UEFI ISO boot are still outstanding, as are VirtIO networking/NAT and in-game server event/network wiring.
+The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation), bounded RAM, a 16550A serial console, and a round-robin server-side VM lifecycle. ISO-9660 / El Torito images are exposed through Sedna VirtIO Block. A local OpenSBI/EDK2 build-and-staging path maps OpenSBI and EDK2 code/variable images into the RISC-V virt memory map. Architectury server tick/lifecycle events, operator permission checks, multiplayer control/status packets, and an O-key VM control screen are wired up. Full CFI flash command semantics, a verified UEFI ISO boot, and VirtIO networking/NAT are still outstanding.
 
 ## Build
 
 Build execution is intentionally manual. Open the repository's **Actions** tab, select **Manual Build**, and choose **Run workflow**. The workflow does not run automatically on pushes or pull requests.
 
-To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. The generated images are kept under `run/firmware/` and are not committed.
+To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. Copy the generated `run/firmware/` files to the Minecraft server's `config/mineriscraft/firmware/` directory. Put bootable EFI ISO files in `config/mineriscraft/isos/`. The generated firmware images are not committed.
 
 For a local mod build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle installation:
 
@@ -42,4 +42,4 @@ For a local mod build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle insta
 
 ## Third-party dependency
 
-Sedna is consumed from Maven Central as li.cil.sedna:sedna:5.2.0. See https://github.com/fnuecke/sedna and its MIT license. Sedna is a dependency of this project; no code is taken from the separate RISC-V-VM-for-Rhino repository.
+Sedna is consumed from Maven Central as li.cil.sedna:sedna:2.0.10. See https://github.com/fnuecke/sedna and its MIT license. Sedna is a dependency of this project; no code is taken from the separate RISC-V-VM-for-Rhino repository.
