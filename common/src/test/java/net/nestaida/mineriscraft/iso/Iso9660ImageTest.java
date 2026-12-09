@@ -1,6 +1,8 @@
 package net.nestaida.mineriscraft.iso;
 
 import org.junit.jupiter.api.Test;
+import net.nestaida.mineriscraft.vm.VmResourceLimits;
+import net.nestaida.mineriscraft.vm.VmTickBudget;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -48,6 +50,23 @@ class Iso9660ImageTest {
             assertTrue(image.efiBootEntry().isEmpty());
             assertThrows(IllegalArgumentException.class,
                     () -> image.readBlocks(image.sectorCount(), 1, ByteBuffer.allocate(2048)));
+        }
+    }
+
+
+    @Test
+    void budgetedBlockDeviceStopsReadsAfterThePerTickLimit() throws Exception {
+        Path path = createIso(false);
+        try (Iso9660Image image = Iso9660Image.open(path, 1024 * 1024)) {
+            VmTickBudget budget = new VmTickBudget(
+                    new VmResourceLimits(1, 1, 64, 64, 10, 2048, 1024));
+            budget.beginTick(1);
+            BudgetedIsoBlockDevice device = new BudgetedIsoBlockDevice(image, budget);
+            ByteBuffer block = ByteBuffer.allocate(2048);
+            assertEquals(2048, device.readBlocks(0, 1, block));
+            assertThrows(IOException.class,
+                    () -> device.readBlocks(1, 1, ByteBuffer.allocate(2048)));
+            assertTrue(device.isReadOnly());
         }
     }
 
