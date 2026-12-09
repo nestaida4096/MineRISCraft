@@ -38,6 +38,8 @@ public final class VmControlPackets {
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "keyboard_input"));
     private static final CustomPacketPayload.Type<ConsoleInputPayload> CONSOLE_INPUT =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "console_input"));
+    private static final CustomPacketPayload.Type<PcmAudioPayload> PCM_AUDIO =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "pcm_audio"));
     private static final CustomPacketPayload.Type<FramebufferFramePayload> FRAMEBUFFER_FRAME =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "framebuffer_frame"));
     private static final CustomPacketPayload.Type<ConsoleOutputPayload> CONSOLE_OUTPUT =
@@ -100,6 +102,10 @@ public final class VmControlPackets {
                         buffer.writeUtf(payload.text(), 256);
                     },
                     buffer -> new ConsoleInputPayload(new UUID(buffer.readLong(), buffer.readLong()), buffer.readUtf(256)));
+    private static final StreamCodec<RegistryFriendlyByteBuf, PcmAudioPayload> PCM_AUDIO_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> buffer.writeByteArray(payload.pcm()),
+                    buffer -> new PcmAudioPayload(buffer.readByteArray(8192)));
     private static final StreamCodec<RegistryFriendlyByteBuf, FramebufferFramePayload> FRAMEBUFFER_FRAME_CODEC =
             StreamCodec.of(
                     (buffer, payload) -> {
@@ -150,6 +156,8 @@ public final class VmControlPackets {
             NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
             NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
             NetworkManager.registerS2CPayloadType(FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC);
+        NetworkManager.registerS2CPayloadType(PCM_AUDIO, PCM_AUDIO_CODEC);
+            NetworkManager.registerS2CPayloadType(PCM_AUDIO, PCM_AUDIO_CODEC);
         }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, ATTACH_ISO, ATTACH_ISO_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
@@ -196,6 +204,9 @@ public final class VmControlPackets {
                 (payload, context) -> context.queue(() -> lastVmList = payload.entries()));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, VM_STATUS_CODEC,
                 (payload, context) -> context.queue(() -> lastStatus = payload.message()));
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, PCM_AUDIO, PCM_AUDIO_CODEC,
+                (payload, context) -> context.queue(() ->
+                        net.nestaida.mineriscraft.client.VmPcmPlayback.submit(payload.pcm())));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC,
                 (payload, context) -> context.queue(() ->
                         net.nestaida.mineriscraft.client.VmThumbnailCache.accept(payload.guestId(), payload.png())));
@@ -213,6 +224,23 @@ public final class VmControlPackets {
     public static void requestConsoleInput(UUID guestId, String text) {
         if (guestId != null && text != null && !text.isBlank() && text.length() <= 256) {
             NetworkManager.sendToServer(new ConsoleInputPayload(guestId, text));
+        }
+    }
+
+    public static void pollAudio(MinecraftServer server) {
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+        for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
+            ServerPlayer owner = server.getPlayerList().getPlayer(handle.ownerId());
+            if (owner == null) {
+                continue;
+            }
+            byte[] pcm = state.manager().drainAudio(handle.id(), 8192);
+            if (pcm.length > 0) {
+                NetworkManager.sendToPlayer(owner, new PcmAudioPayload(pcm));
+            }
         }
     }
 
@@ -590,6 +618,13 @@ public final class VmControlPackets {
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return KEYBOARD_INPUT;
+        }
+    }
+
+    private record PcmAudioPayload(byte[] pcm) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return PCM_AUDIO;
         }
     }
 
