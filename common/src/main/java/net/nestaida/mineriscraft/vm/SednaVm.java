@@ -42,6 +42,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final long VIRTIO_KEYBOARD_BASE = 0x10003000L;
     public static final int VIRTIO_KEYBOARD_INTERRUPT = 3;
     public static final long FRAMEBUFFER_BASE = 0x30000000L;
+    public static final long AUDIO_BASE = 0x10005000L;
     public static final long FIRMWARE_CODE_BASE = 0x20000000L;
     public static final long FIRMWARE_VARIABLES_BASE = 0x22000000L;
 
@@ -52,6 +53,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private VirtIONetworkDevice virtioNetwork;
     private VirtIOKeyboardDevice virtioKeyboard;
     private GuestFramebufferDevice framebuffer;
+    private GuestPcmAudioDevice audioDevice;
     private FirmwareFlashDevice firmwareCode;
     private FirmwareFlashDevice firmwareVariables;
     private boolean firmwareInstalled;
@@ -74,6 +76,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIOKeyboardDevice.class, new VirtIOKeyboardDeviceProvider());
         DeviceTreeRegistry.putProvider(GuestFramebufferDevice.class, new GuestFramebufferDeviceProvider());
+        DeviceTreeRegistry.putProvider(GuestPcmAudioDevice.class, new GuestPcmAudioDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
         board = new R5Board();
         ram = Memory.create((int) bytes);
@@ -100,6 +103,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         virtioKeyboard = keyboard;
 
         framebuffer = new GuestFramebufferDevice();
+        audioDevice = new GuestPcmAudioDevice();
+        if (!board.addDevice(AUDIO_BASE, audioDevice)) {
+            board.removeDevice(framebuffer);
+            board.removeDevice(keyboard);
+            board.removeDevice(uart);
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the guest PCM audio device.");
+        }
+
         if (!board.addDevice(FRAMEBUFFER_BASE, framebuffer)) {
             board.removeDevice(keyboard);
             board.removeDevice(uart);
@@ -278,6 +291,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
+    public synchronized boolean hasAudioDevice() {
+        ensureOpen();
+        return audioDevice != null;
+    }
+
+    public synchronized byte[] drainAudio(int maximumBytes) {
+        ensureOpen();
+        return audioDevice == null ? new byte[0] : audioDevice.drain(maximumBytes);
+    }
+
     public synchronized boolean hasFramebufferDevice() {
         ensureOpen();
         return framebuffer != null;
@@ -435,6 +458,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         if (framebuffer != null) {
             board.removeDevice(framebuffer);
             framebuffer = null;
+        }
+        if (audioDevice != null) {
+            board.removeDevice(audioDevice);
+            audioDevice = null;
         }
         if (firmwareVariables != null) {
             board.removeDevice(firmwareVariables);
