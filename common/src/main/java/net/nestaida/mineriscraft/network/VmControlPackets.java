@@ -237,7 +237,12 @@ public final class VmControlPackets {
             if (owner == null) {
                 continue;
             }
-            byte[] pcm = state.manager().drainAudio(handle.id(), 12288);
+            int queued = Math.min(state.manager().queuedAudioBytes(handle.id()), 12288);
+            queued -= queued % 4;
+            if (queued <= 0 || !state.manager().tryConsumeNetworkBytes(queued)) {
+                continue;
+            }
+            byte[] pcm = state.manager().drainAudio(handle.id(), queued);
             if (pcm.length > 0) {
                 NetworkManager.sendToPlayer(owner, new PcmAudioPayload(pcm));
             }
@@ -281,7 +286,7 @@ public final class VmControlPackets {
                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream(32768);
                 javax.imageio.ImageIO.write(image, "png", output);
                 byte[] png = output.toByteArray();
-                if (png.length > 1024 * 1024) {
+                if (png.length > 1024 * 1024 || !state.manager().tryConsumeNetworkBytes(png.length)) {
                     continue;
                 }
                 NetworkManager.sendToPlayer(owner, new FramebufferFramePayload(handle.id(), png));
