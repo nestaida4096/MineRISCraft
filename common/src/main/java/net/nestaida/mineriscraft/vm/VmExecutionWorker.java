@@ -25,7 +25,8 @@ import javax.imageio.ImageIO;
  */
 public final class VmExecutionWorker implements AutoCloseable {
     private static final long ACCOUNTING_INTERVAL_NANOS = 50_000_000L;
-    private static final long SLICE_DELAY_NANOS = 2_500_000L;
+    private static final long SLICE_DELAY_NANOS = 1_000_000L;
+    private static final long DIAGNOSTIC_INTERVAL_NANOS = 5_000_000_000L;
     private static final long AUDIO_INTERVAL_NANOS = 10_000_000L;
     private static final long FRAME_INTERVAL_NANOS = 1_000_000_000L;
     private static final int MAX_AUDIO_CHUNKS = 8;
@@ -41,6 +42,8 @@ public final class VmExecutionWorker implements AutoCloseable {
     private volatile long nextAudioSampleNanos;
     private volatile long nextSerialSampleNanos;
     private volatile long nextFramebufferSampleNanos;
+    private volatile long nextDiagnosticNanos;
+    private final Map<UUID, Long> lastRetiredInstructions = new ConcurrentHashMap<>();
 
     public VmExecutionWorker(VmRuntimeManager manager, VmResourceLimits limits) {
         this.manager = Objects.requireNonNull(manager, "manager");
@@ -65,9 +68,28 @@ public final class VmExecutionWorker implements AutoCloseable {
         try {
             manager.tick(interval, maximumInstructionsPerSlice);
             sampleGuestIo(now);
+            if (now >= nextDiagnosticNanos) {
+                nextDiagnosticNanos = now + DIAGNOSTIC_INTERVAL_NANOS;
+                logGuestProgress(now);
+            }
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.error("MineRISCraft background VM execution slice failed.", exception);
         }
+    }
+
+    private void logGuestProgress(long now) {
+        for (VmRuntimeManager.GuestHandle handle : manager.listHandles()) {
+            manager.getGuestInfo(handle.id()).ifPresent(info -> {
+                long previous = lastRetiredInstructions.getOrDefault(handle.id(), info.instructionsRetired());
+                long delta = Math.max(0L, info.instructionsRetired() - previous);
+                lastRetiredInstructions.put(handle.id(), info.instructionsRetired());
+                MineRISCraft.LOGGER.info(
+                        "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta5s={}, halted={}",
+                        handle.id(), Long.toUnsignedString(info.programCounter(), 16),
+                        info.instructionsRetired(), delta, info.halted());
+            });
+        }
+        lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
     }
 
     private void sampleGuestIo(long now) {
@@ -208,6 +230,7 @@ public final class VmExecutionWorker implements AutoCloseable {
             MineRISCraft.LOGGER.warn("Interrupted while stopping the MineRISCraft VM worker.");
         } finally {
             mailboxes.clear();
+            lastRetiredInstructions.clear();
         }
     }
 
