@@ -25,7 +25,7 @@ The first multiplayer profile is intentionally conservative:
 | Internet egress budget | 256 KiB/tick |
 | Guest CPU topology | 1 vCPU |
 
-Sedna's R5Board is now used as the platform foundation. It supplies the RV64 CPU, CLINT, PLIC, system controller, reset/power-off handling, boot trampoline and flattened device-tree generation. MineRISCraft maps bounded RAM at 0x80000000 and a 16550A UART at 0x10000000, routes the UART interrupt to PLIC source 10, and configures the serial console. The round-robin scheduler single-steps the CPU and advances platform devices without asking the CPU to run ahead. SBI firmware/runtime is still a separate boot-stage requirement.
+Sedna's R5Board is now used as the platform foundation. It supplies the RV64 CPU, CLINT, PLIC, system controller, reset/power-off handling, boot trampoline and flattened device-tree generation. MineRISCraft maps bounded RAM at 0x80000000 and a 16550A UART at 0x10000000, routes the UART interrupt to PLIC source 10, and configures the serial console. The round-robin scheduler single-steps the CPU and advances platform devices without asking the CPU to run ahead. OpenSBI is built as the M-mode `fw_jump` stage; EDK2 is intended to run as its S-mode payload.
 
 Sedna documents that its atomics do not lock backing memory and its FENCE/FENCE.I operations are no-ops. MineRISCraft therefore keeps SMP disabled. Do not expose multi-vCPU guests until emulator memory-ordering and atomic behavior has been verified or corrected upstream.
 
@@ -49,7 +49,7 @@ The intended boot path is:
 
 Important firmware limitation: the current `FirmwareFlashDevice` is a byte-addressable memory-backed flash window, not a full CFI command-set implementation. EDK2 variable-store programming and full UEFI boot are therefore not yet verified. Do not treat firmware image staging as a successful UEFI boot.
 
-Sedna is the CPU/emulator dependency; it does not by itself provide a complete UEFI firmware implementation or a finished ISO boot pipeline. VirtIO block integration, firmware packaging, and boot validation remain implementation tasks.
+Sedna is the CPU/emulator dependency. Its R5Board does not supply OpenSBI or EDK2; MineRISCraft now has a local build/staging script and memory-map integration for those images. Full CFI flash command behavior and end-to-end firmware boot validation remain incomplete.
 
 Guest images are runtime data and must not be committed to this repository. Dedicated servers should only load images from an administrator-configured directory. Client-supplied paths must never be interpreted as server filesystem paths.
 
@@ -73,13 +73,17 @@ This is host-mediated internet egress. It is not intended to create a player-to-
 
 ## Resource scheduling
 
-The VM scheduler must run bounded work on the server tick or a dedicated bounded worker. It must not allow guest execution to monopolize the Minecraft tick thread. The configured instruction budget is a ceiling for the scheduler, not a promise of a fixed amount of guest progress per tick.
+The VM scheduler is attached to Architectury's server post-tick event. It runs a bounded round-robin slice and enforces the shared instruction ceiling. It must not allow guest execution to monopolize the Minecraft tick thread. The configured instruction budget is a ceiling for the scheduler, not a promise of a fixed amount of guest progress per tick.
 
 Storage and network operations require independent queues and quotas. A slow ISO read or blocked network peer must not stall the Minecraft server thread.
 
 ## Current implementation status
 
 Implemented in the feature branch:
+- Architectury server lifecycle/tick integration with per-server VM runtime ownership.
+- Permission-checked C2S create/stop packets and S2C status updates.
+- Client VM control screen opened with the O key; Fabric and NeoForge client entry points.
+- Server-side ISO name-only resolution with canonical-path/symlink containment checks; no client-supplied host paths.
 - Architectury common/Fabric/NeoForge project structure and Sedna dependency declaration.
 - Server-side VM reservation ledger with count and RAM caps.
 - Sedna R5Board platform integration: RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation.
@@ -96,11 +100,12 @@ Implemented in the feature branch:
 - GitHub Actions build workflow configured for manual dispatch only.
 
 Not implemented or not connected end to end yet:
-- OpenSBI/EDK2 build and image staging are implemented; actual firmware handoff is not yet verified because the CFI flash protocol is incomplete.
+- OpenSBI/EDK2 build and image staging plus pflash memory-map integration are implemented; actual firmware handoff is not yet verified because the CFI flash protocol is incomplete.
 - VirtIO block boot from a real ISO has not been verified end to end.
+- Full CFI flash command semantics and persistent EDK2 variable-store writes are not implemented.
 - Full CFI flash command semantics, persistent EDK2 variable-store writes, and verified OpenSBI-to-EDK2-to-ISO boot.
 - VirtIO network device, host packet transport, NAT, DNS handling, and real guest internet access.
-- Persistent VM lifecycle, GUI, multiplayer control packets, and server-side permission wiring.
+- Persistent VM state across server restarts, VM status/console streaming, and a VM settings/configuration screen for advanced resource policy.
 
-The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
+The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. The O-key screen sends control packets; server creation is operator-only and uses server-side firmware/ISO directories. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
 
