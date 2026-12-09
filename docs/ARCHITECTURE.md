@@ -12,6 +12,8 @@
 
 A Minecraft integrated or dedicated server owns every guest VM. Clients send authenticated control requests and receive presentation/status updates; clients never instantiate a second copy of the guest CPU. VM ownership and permission checks are server-side.
 
+Server policy is loaded from `config/mineriscraft/server.properties` at startup. Invalid settings disable VM creation rather than falling back to an unsafe configuration. Hard ceilings limit the maximum VM count, RAM, per-tick work, disk/network bytes, and ISO size even when administrators edit the file.
+
 The first multiplayer profile is intentionally conservative:
 
 | Limit | Initial default |
@@ -106,7 +108,7 @@ Not implemented or not connected end to end yet:
 - Full CFI flash command semantics and persistent EDK2 variable-store writes are not implemented.
 - Full CFI flash command semantics, persistent EDK2 variable-store writes, and verified OpenSBI-to-EDK2-to-ISO boot.
 - Host-side Ethernet egress transport, DHCP/DNS services, TCP/UDP user-mode NAT, and real guest internet access.
-- Persistent VM state across server restarts, VM status/console streaming, and a VM settings/configuration screen for advanced resource policy.
+- Persistent VM state across server restarts and guest console streaming. Advanced server limits are configured in server.properties; the in-game screen currently provides create/stop controls.
 
-The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. The O-key screen sends control packets; server creation is operator-only and uses server-side firmware/ISO directories. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
+The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. The O-key screen sends control packets; server creation follows the `requireOperator` setting and uses server-side firmware/ISO directories. Resource limits are loaded from server.properties and require a restart to change. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
 
