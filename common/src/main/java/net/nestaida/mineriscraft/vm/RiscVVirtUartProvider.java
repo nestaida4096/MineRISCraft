@@ -7,7 +7,6 @@ import li.cil.sedna.api.devicetree.DevicePropertyNames;
 import li.cil.sedna.api.devicetree.DeviceTreeProvider;
 import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.api.memory.MemoryMap;
-import li.cil.sedna.device.serial.UART16550A;
 
 import java.util.Optional;
 
@@ -15,7 +14,8 @@ import java.util.Optional;
  * Overrides Sedna's generic root-level UART node placement so the 16550A is
  * described under /soc, matching the RISC-V virt DTB layout.
  */
-public final class RiscVVirtUartProvider implements DeviceTreeProvider {\n    private static final int UART_CLOCK_FREQUENCY = 1_843_200;
+public final class RiscVVirtUartProvider implements DeviceTreeProvider {
+    private static final int UART_CLOCK_FREQUENCY = 1_843_200;
     @Override
     public Optional<String> getName(Device device) {
         return Optional.of("uart");
