@@ -33,7 +33,6 @@ public final class VmControlScreen extends Screen {
         isoField = new EditBox(font, center - 100, top + 62, 200, 20,
                 Component.literal("ISO file name"));
         isoField.setMaxLength(128);
-        isoField.setHint(Component.literal("example.iso"));
         addRenderableWidget(isoField);
 
         addRenderableWidget(Button.builder(Component.literal("Create VM"), button -> createVm())
@@ -42,7 +41,6 @@ public final class VmControlScreen extends Screen {
         guestIdField = new EditBox(font, center - 100, top + 139, 200, 20,
                 Component.literal("Guest UUID"));
         guestIdField.setMaxLength(36);
-        guestIdField.setHint(Component.literal("UUID of a running VM"));
         addRenderableWidget(guestIdField);
 
         addRenderableWidget(Button.builder(Component.literal("Stop VM"), button -> stopVm())
