@@ -16,3 +16,7 @@ build/
 *.iso
 *.img
 *.qcow2
+
+# Locally built OpenSBI/EDK2 firmware images
+/.firmware-build/
+/run/firmware/
