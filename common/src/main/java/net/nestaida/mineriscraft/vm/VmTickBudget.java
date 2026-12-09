@@ -1,0 +1,66 @@
+package net.nestaida.mineriscraft.vm;
+
+/**
+ * Per-server-tick accounting for guest CPU, storage and network work.
+ * The server tick thread calls beginTick before guest work is scheduled.
+ */
+public final class VmTickBudget {
+    private final VmResourceLimits limits;
+    private long currentTick = Long.MIN_VALUE;
+    private long instructions;
+    private long diskBytes;
+    private long networkBytes;
+
+    public VmTickBudget(VmResourceLimits limits) {
+        this.limits = java.util.Objects.requireNonNull(limits, "limits");
+    }
+
+    public synchronized void beginTick(long tick) {
+        if (tick < 0 || (currentTick != Long.MIN_VALUE && tick < currentTick)) {
+            throw new IllegalArgumentException("Server tick must be non-negative and monotonic.");
+        }
+        if (tick == currentTick) {
+            return;
+        }
+        currentTick = tick;
+        instructions = 0;
+        diskBytes = 0;
+        networkBytes = 0;
+    }
+
+    public synchronized boolean tryConsumeInstructions(long amount) {
+        if (amount < 0 || amount > limits.maxInstructionsPerTick() - instructions) {
+            return false;
+        }
+        instructions += amount;
+        return true;
+    }
+
+    public synchronized boolean tryConsumeDiskBytes(long amount) {
+        if (amount < 0 || amount > limits.maxDiskBytesPerTick() - diskBytes) {
+            return false;
+        }
+        diskBytes += amount;
+        return true;
+    }
+
+    public synchronized boolean tryConsumeNetworkBytes(long amount) {
+        if (amount < 0 || amount > limits.maxNetworkBytesPerTick() - networkBytes) {
+            return false;
+        }
+        networkBytes += amount;
+        return true;
+    }
+
+    public synchronized long remainingInstructions() {
+        return limits.maxInstructionsPerTick() - instructions;
+    }
+
+    public synchronized long remainingDiskBytes() {
+        return limits.maxDiskBytesPerTick() - diskBytes;
+    }
+
+    public synchronized long remainingNetworkBytes() {
+        return limits.maxNetworkBytesPerTick() - networkBytes;
+    }
+}
