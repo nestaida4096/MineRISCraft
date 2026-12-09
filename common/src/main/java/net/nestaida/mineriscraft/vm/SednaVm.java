@@ -355,7 +355,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         if (maximumInstructions < 1) {
             throw new IllegalArgumentException("Instruction batch must be positive.");
         }
-        if (closed || !board.isRunning() || board.getCpu().isHalted()) {
+        if (closed || !board.isRunning()) {
             return new VmExecutionScheduler.BatchResult(0, true);
         }
 
@@ -368,7 +368,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         board.step(maximumInstructions);
 
         long retired = Math.max(0L, board.getCpu().getInstructionsRetired() - before);
-        boolean halted = !board.isRunning() || board.getCpu().isHalted();
+        // Sedna 2.1's R5CPU interface does not expose isHalted().
+        // R5Board's running flag is the supported platform stop signal.
+        boolean halted = !board.isRunning();
         return new VmExecutionScheduler.BatchResult(retired, halted);
     }
 
