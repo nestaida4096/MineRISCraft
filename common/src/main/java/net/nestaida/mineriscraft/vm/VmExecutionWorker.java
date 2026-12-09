@@ -84,9 +84,19 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long delta = Math.max(0L, info.instructionsRetired() - previous);
                 lastRetiredInstructions.put(handle.id(), info.instructionsRetired());
                 MineRISCraft.LOGGER.info(
-                        "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta5s={}, halted={}",
+                        "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta5s={}, " +
+                                "mips5s={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
+                                "lastPc=0x{}->0x{}, halted={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
-                        info.instructionsRetired(), delta, info.halted());
+                        info.instructionsRetired(), delta, delta / 5_000_000.0,
+                        info.executionMetrics().batches(),
+                        info.executionMetrics().totalNanos() / 1_000_000.0,
+                        info.executionMetrics().lastBatchRetired(),
+                        info.executionMetrics().lastBatchNanos(),
+                        info.executionMetrics().maxBatchNanos() / 1_000_000.0,
+                        Long.toUnsignedString(info.executionMetrics().lastBatchStartPc(), 16),
+                        Long.toUnsignedString(info.executionMetrics().lastBatchEndPc(), 16),
+                        info.halted());
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
