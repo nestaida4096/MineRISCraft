@@ -73,16 +73,12 @@ public final class VmExecutionScheduler {
 
             long quota = Math.min(MAX_INSTRUCTIONS_PER_GUEST_BATCH,
                     Math.min(maximumInstructions - reserved, budget.remainingInstructions()));
-            if (quota <= 0 || !budget.tryConsumeInstructions(quota)) break;
+            if (quota <= 0) break;
             try {
                 BatchResult result = Objects.requireNonNull(
                         guest.executor.executeInstructions((int) quota),
                         "InstructionExecutor returned null");
-                if (result.instructionsRetired() < 0 || result.instructionsRetired() > quota) {
-                    throw new IllegalStateException("Guest reported an invalid instruction batch count.");
-                }
-                long unused = quota - result.instructionsRetired();
-                if (unused > 0) budget.refundInstructions(unused);
+                budget.recordExecutedInstructions(result.instructionsRetired());
                 executed += result.instructionsRetired();
                 reserved += result.instructionsRetired();
 
@@ -101,7 +97,8 @@ public final class VmExecutionScheduler {
                 guests.remove(guest.id);
                 failures.add(new GuestFailure(guest.id, exception.getClass().getSimpleName(),
                         exception.getMessage() == null ? "" : exception.getMessage()));
-                // Keep the reserved quota charged on a fault: partial progress is unknown.
+                // Keep the requested quota charged on a fault: partial progress is unknown.
+                budget.recordExecutedInstructions(quota);
                 reserved += quota;
                 idleVisits = 0;
             }
