@@ -119,7 +119,7 @@ public final class VmControlScreen extends Screen {
         } else {
             String[] entries = list.split("\\n");
             int y = 116;
-            for (int i = 0; i < entries.length && i < 10; i++) {
+            for (int i = 0; i < entries.length && i < 7; i++) {
                 String[] fields = entries[i].split("\\|", -1);
                 if (fields.length >= 7) {
                     graphics.drawString(font, fields[2] + "  " + fields[1] + " MiB",
@@ -139,7 +139,7 @@ public final class VmControlScreen extends Screen {
         int formWidth = Math.min(320, Math.max(190, width / 3));
         int formLeft = width >= 680 ? width / 2 + 18 : (width - formWidth) / 2;
         int top = 112;
-        graphics.drawString(font, "Create virtual machine", formLeft, top + 12, 0xFFFFFF);
+        graphics.drawString(font, "Create virtual machine", formLeft, top - 2, 0xFFFFFF);
         graphics.drawString(font, "RAM (MiB)", formLeft, top + 12, 0xA0A0A0);
         graphics.drawString(font, "ISO file name on the server", formLeft, top + 54, 0xA0A0A0);
         graphics.drawString(font, "Guest UUID to delete / stop", formLeft, top + 138, 0xA0A0A0);
