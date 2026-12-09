@@ -18,7 +18,7 @@ public final class VmTickBudget {
 
     public synchronized void beginTick(long tick) {
         if (tick < 0 || (currentTick != Long.MIN_VALUE && tick < currentTick)) {
-            throw new IllegalArgumentException("Server tick must be non-negative and monotonic.");
+            throw new IllegalArgumentException("Accounting interval must be non-negative and monotonic.");
         }
         if (tick == currentTick) {
             return;
