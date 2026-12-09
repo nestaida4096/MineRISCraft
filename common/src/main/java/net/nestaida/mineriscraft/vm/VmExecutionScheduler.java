@@ -13,7 +13,7 @@ import java.util.UUID;
  * through the debugger interface.
  */
 public final class VmExecutionScheduler {
-    private static final int MAX_INSTRUCTIONS_PER_GUEST_BATCH = 250_000;
+    private static final int MAX_INSTRUCTIONS_PER_GUEST_BATCH = 25_000;
 
     private final VmTickBudget budget;
     private final Map<UUID, Guest> guests = new LinkedHashMap<>();
