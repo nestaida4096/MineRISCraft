@@ -1,31 +1,38 @@
 package net.nestaida.mineriscraft.vm;
 
-import net.nestaida.mineriscraft.MineRISCraft;
-
-import java.util.Objects;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
 
 /**
- * Runs bounded guest CPU slices independently of Minecraft's tick loop.
- *
- * <p>Twenty slices share one 50 ms accounting interval. The VM budget is
- * therefore still bounded to the configured per-tick instruction, disk and
- * network ceilings, while Minecraft server stalls no longer pause guest CPU
- * execution.</p>
+ * Bounded guest-I/O sampler owned by the VM worker. It never calls Minecraft
+ * APIs; the logical server thread drains the mailboxes and performs networking.
  */
 public final class VmExecutionWorker implements AutoCloseable {
     private static final long ACCOUNTING_INTERVAL_NANOS = 50_000_000L;
     private static final long SLICE_DELAY_NANOS = 2_500_000L;
+    private static final long AUDIO_INTERVAL_NANOS = 10_000_000L;
+    private static final long FRAME_INTERVAL_NANOS = 1_000_000_000L;
+    private static final int MAX_AUDIO_CHUNKS = 8;
+    private static final int MAX_SERIAL_CHUNKS = 16;
+    private static final int MAX_FRAME_BYTES = 1024 * 1024;
 
     private final VmRuntimeManager manager;
     private final long maximumInstructionsPerSlice;
     private final long startedAtNanos = System.nanoTime();
     private final ScheduledExecutorService executor;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final Map<UUID, IoMailbox> mailboxes = new ConcurrentHashMap<>();
+    private volatile long nextAudioSampleNanos;
+    private volatile long nextSerialSampleNanos;
+    private volatile long nextFramebufferSampleNanos;
 
     public VmExecutionWorker(VmRuntimeManager manager, VmResourceLimits limits) {
         this.manager = Objects.requireNonNull(manager, "manager");
@@ -45,20 +52,124 @@ public final class VmExecutionWorker implements AutoCloseable {
         if (closed.get()) {
             return;
         }
-        long interval = Math.max(0L, (System.nanoTime() - startedAtNanos)
-                / ACCOUNTING_INTERVAL_NANOS);
+        long now = System.nanoTime();
+        long interval = Math.max(0L, (now - startedAtNanos) / ACCOUNTING_INTERVAL_NANOS);
         try {
             manager.tick(interval, maximumInstructionsPerSlice);
+            sampleGuestIo(now);
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.error("MineRISCraft background VM execution slice failed.", exception);
         }
     }
 
-    @Override
-    public void close() {
-        if (!closed.compareAndSet(false, true)) {
+    private void sampleGuestIo(long now) {
+        boolean sampleSerial = now >= nextSerialSampleNanos;
+        boolean sampleAudio = now >= nextAudioSampleNanos;
+        boolean sampleFramebuffer = now >= nextFramebufferSampleNanos;
+        if (!sampleSerial && !sampleAudio && !sampleFramebuffer) {
             return;
         }
+        if (sampleSerial) nextSerialSampleNanos = now + 50_000_000L;
+        if (sampleAudio) nextAudioSampleNanos = now + AUDIO_INTERVAL_NANOS;
+        if (sampleFramebuffer) nextFramebufferSampleNanos = now + FRAME_INTERVAL_NANOS;
+
+        for (VmRuntimeManager.GuestHandle guest : manager.listHandles()) {
+            IoMailbox mailbox = mailboxes.computeIfAbsent(guest.id(), ignored -> new IoMailbox());
+            if (sampleSerial) {
+                byte[] serial = manager.readSerialOutput(guest.id(), 256);
+                if (serial.length > 0) offerBounded(mailbox.serial, serial);
+            }
+            if (sampleAudio) {
+                int available = Math.min(manager.queuedAudioBytes(guest.id()), 12_288);
+                available -= available % 4;
+                if (available > 0) {
+                    byte[] pcm = manager.drainAudio(guest.id(), available);
+                    if (pcm.length > 0) offerBounded(mailbox.audio, pcm);
+                }
+            }
+            if (sampleFramebuffer) {
+                byte[] pixels = manager.captureFramebuffer(guest.id());
+                if (pixels.length == 640 * 480 * 4) {
+                    byte[] png = encodeThumbnail(pixels);
+                    if (png.length > 0 && png.length <= MAX_FRAME_BYTES) {
+                        mailbox.framebuffer.set(png);
+                    }
+                }
+            }
+        }
+        mailboxes.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+    }
+
+    private static void offerBounded(ArrayBlockingQueue<byte[]> queue, byte[] bytes) {
+        if (!queue.offer(bytes)) {
+            queue.poll();
+            queue.offer(bytes);
+        }
+    }
+
+    private static byte[] encodeThumbnail(byte[] pixels) {
+        try {
+            BufferedImage image = new BufferedImage(160, 120, BufferedImage.TYPE_INT_ARGB);
+            int[] thumbnail = new int[160 * 120];
+            for (int y = 0; y < 120; y++) {
+                for (int x = 0; x < 160; x++) {
+                    int offset = ((y * 4) * 640 + x * 4) * 4;
+                    int blue = pixels[offset] & 0xff;
+                    int green = pixels[offset + 1] & 0xff;
+                    int red = pixels[offset + 2] & 0xff;
+                    thumbnail[y * 160 + x] = 0xff000000 | red << 16 | green << 8 | blue;
+                }
+            }
+            image.setRGB(0, 0, 160, 120, thumbnail, 0, 160);
+            ByteArrayOutputStream output = new ByteArrayOutputStream(32_768);
+            ImageIO.write(image, "png", output);
+            return output.toByteArray();
+        } catch (IOException exception) {
+            return new byte[0];
+        }
+    }
+
+    public byte[] drainSerial(UUID guestId, int maximumBytes) {
+        return drain(mailboxes.get(guestId) == null ? null : mailboxes.get(guestId).serial, maximumBytes);
+    }
+
+    public byte[] drainAudio(UUID guestId, int maximumBytes) {
+        return drain(mailboxes.get(guestId) == null ? null : mailboxes.get(guestId).audio, maximumBytes);
+    }
+
+    private static byte[] drain(ArrayBlockingQueue<byte[]> queue, int maximumBytes) {
+        if (queue == null || maximumBytes <= 0) return new byte[0];
+        byte[] result = new byte[maximumBytes];
+        int offset = 0;
+        while (offset < maximumBytes) {
+            byte[] chunk = queue.peek();
+            if (chunk == null) break;
+            int copy = Math.min(chunk.length, maximumBytes - offset);
+            System.arraycopy(chunk, 0, result, offset, copy);
+            offset += copy;
+            if (copy == chunk.length) {
+                queue.poll();
+            } else {
+                queue.poll();
+                queue.offer(Arrays.copyOfRange(chunk, copy, chunk.length));
+                break;
+            }
+        }
+        return Arrays.copyOf(result, offset);
+    }
+
+    public byte[] takeFramebuffer(UUID guestId) {
+        IoMailbox mailbox = mailboxes.get(guestId);
+        return mailbox == null ? new byte[0] : valueOrEmpty(mailbox.framebuffer.getAndSet(null));
+    }
+
+    private static byte[] valueOrEmpty(byte[] value) {
+        return value == null ? new byte[0] : value;
+    }
+
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true)) return;
         executor.shutdownNow();
         try {
             if (!executor.awaitTermination(2L, TimeUnit.SECONDS)) {
@@ -67,6 +178,14 @@ public final class VmExecutionWorker implements AutoCloseable {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             MineRISCraft.LOGGER.warn("Interrupted while stopping the MineRISCraft VM worker.");
+        } finally {
+            mailboxes.clear();
         }
+    }
+
+    private static final class IoMailbox {
+        private final ArrayBlockingQueue<byte[]> serial = new ArrayBlockingQueue<>(MAX_SERIAL_CHUNKS);
+        private final ArrayBlockingQueue<byte[]> audio = new ArrayBlockingQueue<>(MAX_AUDIO_CHUNKS);
+        private final AtomicReference<byte[]> framebuffer = new AtomicReference<>();
     }
 }
