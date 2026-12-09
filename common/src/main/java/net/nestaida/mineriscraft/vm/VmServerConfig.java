@@ -21,14 +21,14 @@ public final class VmServerConfig {
         if (maxIsoBytes < 64L * 1024 * 1024 || maxIsoBytes > 8L * 1024 * 1024 * 1024) {
             throw new IllegalArgumentException("ISO size limit must be between 64 MiB and 8 GiB.");
         }
-        if (limits.maxActiveVms() > 8 || limits.maxVmsPerOwner() > 4
+        if (limits.maxActiveVms() > 4 || limits.maxVmsPerOwner() > 2
                 || limits.maxGuestRamMiB() < 64 || limits.maxGuestRamMiB() > 1024
                 || limits.maxGuestRamMiB() % 64 != 0
-                || limits.maxTotalGuestRamMiB() > 4096
+                || limits.maxTotalGuestRamMiB() > 2048
                 || limits.maxTotalGuestRamMiB() % 64 != 0
-                || limits.maxInstructionsPerTick() > 1_000_000
-                || limits.maxDiskBytesPerTick() > 16L * 1024 * 1024
-                || limits.maxNetworkBytesPerTick() > 4L * 1024 * 1024) {
+                || limits.maxInstructionsPerTick() > 500_000
+                || limits.maxDiskBytesPerTick() > 8L * 1024 * 1024
+                || limits.maxNetworkBytesPerTick() > 2L * 1024 * 1024) {
             throw new IllegalArgumentException("Configured VM limits exceed MineRISCraft's hard safety ceilings.");
         }
         this.enabled = enabled;
