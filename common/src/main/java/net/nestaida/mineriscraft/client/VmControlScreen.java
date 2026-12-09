@@ -226,11 +226,11 @@ public final class VmControlScreen extends Screen {
                 graphics.drawString(font, "Firmware: " + selected[6] + " / Disk: " + selected[7],
                         formLeft, top + 288, 0xD0D0D0);
                 graphics.drawString(font, "Network: " + selected[8], formLeft, top + 300, 0xD0D0D0);
-                if (selected.length >= 13) {
+                if (selected.length >= 16) {
                     graphics.drawString(font, "Devices:", formLeft, top + 312, 0xFFFFFF);
                     graphics.drawString(font, selected[9] + " / " + selected[10],
                             formLeft, top + 324, 0x909090);
-                    graphics.drawString(font, selected[11] + " / " + selected[12] + " / " + selected[13] + " / " + selected[14],
+                    graphics.drawString(font, selected[11] + " / " + selected[12] + " / " + selected[13] + " / " + selected[14] + " / " + selected[15],
                             formLeft, top + 336, 0x909090);
                 }
             } else {
