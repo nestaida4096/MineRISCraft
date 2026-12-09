@@ -25,11 +25,13 @@ The first multiplayer profile is intentionally conservative:
 | Internet egress budget | 256 KiB/tick |
 | Guest CPU topology | 1 vCPU |
 
-These are policy defaults, not yet a complete runtime scheduler. Each limit must be enforced by the corresponding VM, storage, or network boundary before the feature is enabled on a public server.
+The CPU scheduler and I/O gates now enforce these ceilings when used by their adapters. The Sedna CPU adapter and VirtIO network transport still need to be connected before the limits cover a running guest end to end.
 
 Sedna documents that its atomics do not lock backing memory and its FENCE/FENCE.I operations are no-ops. MineRISCraft therefore keeps SMP disabled. Do not expose multi-vCPU guests until emulator memory-ordering and atomic behavior has been verified or corrected upstream.
 
 ## Guest boot and storage
+
+The implemented ISO layer validates the ISO-9660 primary volume descriptor, locates an El Torito catalog, validates its checksum, identifies a bootable EFI-platform entry, and exposes the original image through a read-only 2048-byte-sector block interface. A budgeted wrapper charges reads against the per-tick disk quota. It does not yet emulate a complete VirtIO block device.
 
 The intended boot path is:
 
@@ -52,7 +54,7 @@ The planned data path is:
 
 `Guest TCP/IP stack -> VirtIO network device -> server-side egress/NAT adapter -> host network -> Internet`
 
-The network adapter must:
+A conservative egress destination policy and per-tick network-byte gate are implemented as reusable boundaries. They are not a network transport: there is no VirtIO NIC, host packet forwarding, DNS proxy, or NAT backend yet. The eventual network adapter must:
 - provide outbound internet access through the host's permitted network path;
 - keep guest addressing and packet forwarding internal to the implementation;
 - deny unsolicited inbound connections by default;
@@ -70,20 +72,24 @@ Storage and network operations require independent queues and quotas. A slow ISO
 
 ## Current implementation status
 
-Implemented in the bootstrap branch:
-- Architectury common/Fabric/NeoForge project structure.
-- Sedna Maven dependency declaration.
-- Common loader entry points.
-- A synchronized server-side VM reservation ledger with count and RAM caps.
-- Unit tests for reservation and release behavior.
-- A CI build workflow.
+Implemented in the feature branch:
+- Architectury common/Fabric/NeoForge project structure and Sedna dependency declaration.
+- Server-side VM reservation ledger with count and RAM caps.
+- Round-robin instruction scheduler with a shared per-tick instruction ceiling.
+- Per-tick CPU, disk and network byte accounting.
+- Read-only ISO-9660 block reader and El Torito EFI boot-entry validation.
+- Budgeted ISO block-read facade.
+- Guest egress destination filter and per-tick network-byte authorization gate.
+- Unit tests for the ISO parser, resource gates, scheduler, and VM reservations.
+- GitHub Actions build workflow configured for manual dispatch only.
 
-Not implemented yet:
-- Sedna machine construction and execution loop.
-- ISO9660 / El Torito parsing and virtual block device.
-- RISC-V UEFI firmware integration.
-- VirtIO network device and host internet egress/NAT.
-- Tick-budget scheduler and actual storage/network rate enforcement.
-- VM persistence, GUI, and multiplayer control packets.
+Not implemented or not connected end to end yet:
+- Sedna CPU/machine construction and a concrete one-instruction adapter for the scheduler.
+- VirtIO block device integration with the ISO reader.
+- RISC-V UEFI firmware image, firmware execution, and successful ISO boot.
+- VirtIO network device, host packet transport, NAT, DNS handling, and real guest internet access.
+- Persistent VM lifecycle, GUI, multiplayer control packets, and server-side permission wiring.
+
+The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
 
 Do not describe the project as booting an ISO or having internet access until the corresponding end-to-end tests pass on both loaders.
