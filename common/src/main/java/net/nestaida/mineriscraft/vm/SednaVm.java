@@ -67,6 +67,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(FirmwareFlashDevice.class, new FirmwareFlashDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIOBlockDevice.class, new VirtIOBlockDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
+        DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
         board = new R5Board();
         ram = Memory.create((int) bytes);
         uart = new UART16550A();
