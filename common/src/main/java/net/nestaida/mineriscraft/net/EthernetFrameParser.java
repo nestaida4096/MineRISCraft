@@ -62,7 +62,7 @@ public final class EthernetFrameParser {
 
     private static Optional<InetAddress> parseIpv6Destination(byte[] frame, int offset)
             throws UnknownHostException {
-        if (frame.length < offset + 40 || (frame[offset] >>> 4 & 0x0F) != 6) {
+        if (frame.length < offset + 40 || ((frame[offset] & 0xF0) >>> 4) != 6) {
             return Optional.empty();
         }
         int payloadLength = unsignedShort(frame, offset + 4);
