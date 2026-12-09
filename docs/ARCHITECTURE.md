@@ -12,7 +12,9 @@
 
 A Minecraft integrated or dedicated server owns every guest VM. Clients send authenticated control requests and receive presentation/status updates; clients never instantiate a second copy of the guest CPU. VM ownership and permission checks are server-side.
 
-Server policy is loaded from `config/mineriscraft/server.properties` at startup. Invalid settings disable VM creation rather than falling back to an unsafe configuration. Hard ceilings limit the maximum VM count, RAM, per-tick work, disk/network bytes, and ISO size even when administrators edit the file.
+Server policy is loaded from `config/mineriscraft/server.properties` at startup. Invalid settings disable VM creation rather than falling back to an unsafe configuration. Hard ceilings limit the maximum VM count (4), RAM (2 GiB aggregate), per-tick CPU work (500,000 instructions), disk reads (8 MiB), network accounting (2 MiB), and ISO size (8 GiB) even when administrators edit the file. A default example is in `docs/server.properties.example`.
+
+The CPU, disk and network byte budgets are shared across all guests on a server, not granted independently to every VM. This prevents adding more guests from multiplying the host's per-tick work allowance.
 
 The first multiplayer profile is intentionally conservative:
 
