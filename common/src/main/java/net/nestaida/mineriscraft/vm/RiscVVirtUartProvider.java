@@ -3,6 +3,7 @@ package net.nestaida.mineriscraft.vm;
 import li.cil.sedna.api.device.Device;
 import li.cil.sedna.api.device.MemoryMappedDevice;
 import li.cil.sedna.api.devicetree.DeviceTree;
+import li.cil.sedna.api.devicetree.DevicePropertyNames;
 import li.cil.sedna.api.devicetree.DeviceTreeProvider;
 import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.api.memory.MemoryMap;
@@ -30,7 +31,8 @@ public final class RiscVVirtUartProvider implements DeviceTreeProvider {
 
     @Override
     public void visit(DeviceTree node, MemoryMap memoryMap, Device device) {
-        // Sedna's UART16550AProvider contributes compatible and clock-frequency.
+        node.addProp(DevicePropertyNames.COMPATIBLE, "ns16550a")
+                .addProp("clock-frequency", UART16550A.CLOCK_FREQUENCY);
         // MemoryMappedDeviceProvider contributes the reg property.
     }
 }
