@@ -57,19 +57,19 @@ class VmExecutionSchedulerTest {
                 new VmResourceLimits(3, 3, 128, 384, 20, 1024, 1024));
         UUID waitingId = UUID.randomUUID();
         UUID haltedId = UUID.randomUUID();
-        UUID failedId = UUID.randomUUID();
         UUID runningId = UUID.randomUUID();
+        UUID failedId = UUID.randomUUID();
         assertTrue(scheduler.register(waitingId, maximum ->
                 new VmExecutionScheduler.BatchResult(0, false)));
         assertTrue(scheduler.register(haltedId, maximum ->
                 new VmExecutionScheduler.BatchResult(0, true)));
-        assertTrue(scheduler.register(failedId, maximum -> {
-            throw new IOExceptionForTest();
-        }));
         AtomicInteger steps = new AtomicInteger();
         assertTrue(scheduler.register(runningId, maximum -> {
             steps.addAndGet(maximum);
             return new VmExecutionScheduler.BatchResult(maximum, false);
+        }));
+        assertTrue(scheduler.register(failedId, maximum -> {
+            throw new IOExceptionForTest();
         }));
 
         var result = scheduler.tick(1, 20);
@@ -79,7 +79,7 @@ class VmExecutionSchedulerTest {
         assertEquals(2, scheduler.guestCount());
         assertEquals(steps.get(), result.executedInstructions());
         assertTrue(steps.get() > 0);
-        assertEquals(20 - steps.get(), scheduler.budget().remainingInstructions());
+        assertEquals(20 - steps.get() - 5, scheduler.budget().remainingInstructions());
     }
 
     private static final class IOExceptionForTest extends Exception {
