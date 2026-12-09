@@ -28,11 +28,13 @@ Sedna currently documents that its atomic operations do not lock underlying memo
 
 ## Development status
 
-This repository is being bootstrapped. ISO parsing, UEFI firmware integration, guest internet forwarding, VM lifecycle management, and the multiplayer quota system are planned components; they are not yet implemented.
+The current feature branch includes an ISO-9660 / El Torito metadata reader, a read-only ISO block interface, a bounded round-robin VM scheduler, per-tick resource accounting, and a conservative guest egress policy. These are foundations, not a complete bootable VM: the Sedna CPU adapter, VirtIO devices, RISC-V UEFI firmware, host NAT transport, and end-to-end multiplayer lifecycle are still in progress.
 
 ## Build
 
-Use JDK 21 and Gradle 8.10.2 or a compatible Gradle installation.
+Build execution is intentionally manual. Open the repository's **Actions** tab, select **Manual Build**, and choose **Run workflow**. The workflow does not run automatically on pushes or pull requests.
+
+For a local build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle installation:
 
     gradle build
 
