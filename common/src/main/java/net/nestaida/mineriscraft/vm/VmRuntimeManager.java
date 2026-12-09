@@ -156,6 +156,18 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.hasNetworkDevice()));
     }
 
+    public synchronized boolean writeSerialInput(UUID guestId, byte[] input) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest != null && guest.vm().writeSerialInput(input);
+    }
+
+    public synchronized byte[] readSerialOutput(UUID guestId, int maximumBytes) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest == null ? new byte[0] : guest.vm().readSerialOutput(maximumBytes);
+    }
+
     public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
