@@ -38,7 +38,7 @@ public final class GuestPcmAudioDevice implements MemoryMappedDevice {
         if (offset == 0x0c) return 16;
         if (offset == 0x10) return size;
         if (offset < BASE_SIZE) return 0;
-        return readData(offset - BASE_SIZE, bytes);
+        return 0;
     }
 
     @Override
@@ -72,15 +72,6 @@ public final class GuestPcmAudioDevice implements MemoryMappedDevice {
 
     public synchronized int queuedBytes() {
         return size;
-    }
-
-    private long readData(int relativeOffset, int bytes) {
-        long value = 0;
-        for (int i = 0; i < bytes; i++) {
-            int index = (relativeOffset + i) % FIFO_CAPACITY;
-            value |= (long) (fifo[index] & 0xff) << (i * 8);
-        }
-        return value;
     }
 
     private static void checkRange(int offset, int bytes) throws MemoryAccessException {
