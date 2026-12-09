@@ -22,7 +22,7 @@ public final class VmReservationManager {
         if (ownerId == null || requestedRamMiB < 1
                 || requestedRamMiB > limits.maxGuestRamMiB()
                 || reservations.size() >= limits.maxActiveVms()
-                || reservedRamMiB + requestedRamMiB > limits.maxTotalGuestRamMiB()) {
+                || requestedRamMiB > limits.maxTotalGuestRamMiB() - reservedRamMiB) {
             return Optional.empty();
         }
 
