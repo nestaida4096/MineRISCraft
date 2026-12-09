@@ -68,7 +68,7 @@ public final class VmControlScreen extends Screen {
         }
     }
 
-    private String status = "Server files: config/mineriscraft/{firmware,isos}";
+    private String status = "Server config: config/mineriscraft/server.properties";
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
