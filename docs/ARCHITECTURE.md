@@ -31,7 +31,7 @@ Sedna documents that its atomics do not lock backing memory and its FENCE/FENCE.
 
 ## Guest boot and storage
 
-The ISO layer validates the ISO-9660 primary volume descriptor, locates an El Torito catalog, validates its checksum, and identifies a bootable EFI-platform entry. `Iso9660BlockDevice` adapts the 2048-byte ISO sectors to the 512-byte sector interface expected by Sedna's `VirtIOBlockDevice`, and charges the shared per-tick disk budget before reading each host sector. The VirtIO MMIO device is mapped at `0x10001000` and its interrupt is routed through PLIC source 1.
+The ISO layer validates the ISO-9660 primary volume descriptor, locates an El Torito catalog, validates its checksum, and identifies a bootable EFI-platform entry. `Iso9660BlockDevice` adapts the 2048-byte ISO sectors to the 512-byte sector interface expected by Sedna's `VirtIOBlockDevice`, and charges the shared per-tick disk budget before reading each host sector. The VirtIO Block MMIO device is mapped at `0x10001000` and its interrupt is routed through PLIC source 1. A VirtIO Network MMIO device is also mapped at `0x10002000` with PLIC source 2. `GuestNetworkBridge` drains bounded Ethernet frames, parses IPv4/IPv6 destinations, applies the egress destination policy, and charges the per-tick network budget. It exposes a frame sink for the host NAT backend, which is not implemented yet.
 
 The current platform uses the Sedna R5Board memory map: system controller at 0x01000000, CLINT at 0x02000000, PLIC at 0x0C000000, boot trampoline at 0x1000, UART at 0x10000000, and RAM at 0x80000000. The board builds a flattened device tree and places its address in the boot trampoline's a1 register. The UART is exposed as an ns16550a serial console and its interrupt is routed through PLIC source 10.
 
@@ -96,6 +96,7 @@ Implemented in the feature branch:
 - 512-byte-sector ISO backing adapter connected to Sedna's VirtIO Block MMIO device.
 - Budgeted ISO block reads and pre-boot DTB refresh.
 - Guest egress destination filter and per-tick network-byte authorization gate.
+- VirtIO Network MMIO device, DTB node, PLIC interrupt, bounded frame bridge and IPv4/IPv6 destination parser.
 - Unit tests for ISO parsing/sector translation, firmware flash access, resource gates, scheduler, and VM reservations.
 - GitHub Actions build workflow configured for manual dispatch only.
 
@@ -104,7 +105,7 @@ Not implemented or not connected end to end yet:
 - VirtIO block boot from a real ISO has not been verified end to end.
 - Full CFI flash command semantics and persistent EDK2 variable-store writes are not implemented.
 - Full CFI flash command semantics, persistent EDK2 variable-store writes, and verified OpenSBI-to-EDK2-to-ISO boot.
-- VirtIO network device, host packet transport, NAT, DNS handling, and real guest internet access.
+- Host-side Ethernet egress transport, DHCP/DNS services, TCP/UDP user-mode NAT, and real guest internet access.
 - Persistent VM state across server restarts, VM status/console streaming, and a VM settings/configuration screen for advanced resource policy.
 
 The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. The O-key screen sends control packets; server creation is operator-only and uses server-side firmware/ISO directories. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
