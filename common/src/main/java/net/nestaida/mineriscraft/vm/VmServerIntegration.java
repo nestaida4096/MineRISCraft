@@ -115,6 +115,10 @@ public final class VmServerIntegration {
             return manager;
         }
 
+        public VmExecutionWorker worker() {
+            return worker;
+        }
+
         public Path firmwareDirectory() {
             return firmwareDirectory;
         }
