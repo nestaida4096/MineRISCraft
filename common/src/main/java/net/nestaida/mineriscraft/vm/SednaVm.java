@@ -1,29 +1,36 @@
 package net.nestaida.mineriscraft.vm;
 
+import li.cil.sedna.Sedna;
+import li.cil.sedna.api.DeviceBus;
 import li.cil.sedna.api.debug.CPUDebugInterface;
 import li.cil.sedna.api.device.PhysicalMemory;
+import li.cil.sedna.api.device.serial.SerialDevice;
+import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.api.memory.MemoryMap;
 import li.cil.sedna.device.memory.Memory;
-import li.cil.sedna.memory.SimpleMemoryMap;
+import li.cil.sedna.device.serial.UART16550A;
 import li.cil.sedna.riscv.R5;
-import li.cil.sedna.riscv.R5CPU;
+import li.cil.sedna.riscv.R5Board;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
 /**
- * A single-hart RV64GC Sedna machine with bounded guest RAM.
+ * A single-hart RV64GC Sedna virtual platform.
  *
- * <p>This is the CPU/RAM core only. Platform devices, SBI, firmware setup,
- * VirtIO storage/network and device-tree generation are supplied by later
- * machine-platform layers.</p>
+ * <p>Uses Sedna's R5Board for the CPU, CLINT, PLIC, system controller,
+ * boot trampoline and flattened device tree. MineRISCraft adds bounded RAM
+ * and a 16550A UART at the conventional QEMU virt address.</p>
  */
 public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, AutoCloseable {
     public static final long RAM_BASE = 0x80000000L;
+    public static final long UART_BASE = 0x10000000L;
+    public static final int UART_INTERRUPT = 10;
+
     private final PhysicalMemory ram;
-    private final MemoryMap memoryMap;
-    private final R5CPU cpu;
+    private final R5Board board;
+    private final UART16550A uart;
     private boolean closed;
 
     public SednaVm(int ramMiB, VmResourceLimits limits) {
@@ -36,24 +43,48 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             throw new IllegalArgumentException("Sedna physical memory must fit in a signed Java int.");
         }
 
+        Sedna.initialize();
+        board = new R5Board();
         ram = Memory.create((int) bytes);
-        memoryMap = new SimpleMemoryMap();
-        if (!memoryMap.addDevice(RAM_BASE, ram)) {
-            try {
-                ram.close();
-            } catch (Exception ignored) {
-            }
-            throw new IllegalStateException("Could not map guest RAM at the RISC-V physical memory base.");
+        uart = new UART16550A();
+
+        if (!board.addDevice(RAM_BASE, ram)) {
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map guest RAM at 0x80000000.");
+        }
+        if (!board.addDevice(UART_BASE, uart)) {
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the guest 16550A UART.");
         }
 
-        cpu = R5CPU.create(memoryMap);
-        cpu.setXLEN(R5.XLEN_64);
-        cpu.reset(true, RAM_BASE);
+        uart.getInterrupt().set(UART_INTERRUPT, board.getInterruptController());
+        board.setStandardOutputDevice(uart);
+        board.setBootArguments("console=ttyS0");
+
+        try {
+            board.getCpu().setXLEN(R5.XLEN_64);
+            board.initialize(RAM_BASE);
+            board.setRunning(true);
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(uart);
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not initialize the RISC-V virtual platform.", exception);
+        }
+    }
+
+    private void closeRamAfterConstructionFailure() {
+        try {
+            ram.close();
+        } catch (Exception ignored) {
+            // Preserve the construction failure.
+        }
     }
 
     /**
-     * Loads a bounded firmware or test payload into guest RAM. The caller must
-     * validate the image format and choose a platform-correct load address.
+     * Loads a bounded firmware or test payload into guest RAM.
+     * The platform boot trampoline starts at 0x1000 and jumps to RAM_BASE.
      */
     public synchronized void writePhysicalMemory(long address, byte[] data) {
         ensureOpen();
@@ -65,7 +96,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
         try {
             ram.store((int) offset, ByteBuffer.wrap(data));
-            cpu.invalidateCaches();
+            board.getCpu().invalidateCaches();
         } catch (IOException exception) {
             throw new IllegalStateException("Could not write guest physical memory.", exception);
         }
@@ -73,45 +104,84 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     @Override
     public synchronized VmExecutionScheduler.StepResult executeOneInstruction() {
-        if (closed || cpu.isHalted()) {
+        if (closed || board.getCpu().isHalted()) {
             return VmExecutionScheduler.StepResult.HALTED;
         }
-        // Sedna's debug single-step path executes one instruction. Steppable.step(1)
-        // is intentionally not used: its trace interpreter may run ahead and repay
-        // cycle debt on later calls, which would defeat a strict instruction budget.
-        cpu.getDebugInterface().step();
-        return cpu.isHalted()
+        // Debug stepping executes exactly one instruction; board.step(0) then
+        // updates CLINT/UART device state without allowing the CPU to run ahead.
+        board.getCpu().getDebugInterface().step();
+        board.step(0);
+        return board.getCpu().isHalted()
                 ? VmExecutionScheduler.StepResult.HALTED
                 : VmExecutionScheduler.StepResult.EXECUTED;
     }
 
     public synchronized long instructionsRetired() {
         ensureOpen();
-        return cpu.getInstructionsRetired();
+        return board.getCpu().getInstructionsRetired();
     }
 
     public synchronized long programCounter() {
         ensureOpen();
-        return cpu.getDebugInterface().getProgramCounter();
+        return board.getCpu().getDebugInterface().getProgramCounter();
     }
 
     public synchronized long[] generalRegisters() {
         ensureOpen();
-        return cpu.getGeneralRegisters().clone();
+        return board.getCpu().getGeneralRegisters().clone();
     }
 
     public synchronized CPUDebugInterface debugInterface() {
         ensureOpen();
-        return cpu.getDebugInterface();
+        return board.getCpu().getDebugInterface();
+    }
+
+    public synchronized MemoryMap memoryMap() {
+        ensureOpen();
+        return board.getMemoryMap();
+    }
+
+    public DeviceBus deviceBus() {
+        ensureOpen();
+        return board.getDeviceBus();
+    }
+
+    public SerialDevice serialDevice() {
+        ensureOpen();
+        return uart;
+    }
+
+    public synchronized boolean writeSerialInput(byte[] input) {
+        ensureOpen();
+        Objects.requireNonNull(input, "input");
+        for (byte value : input) {
+            if (!uart.canPutByte()) {
+                return false;
+            }
+            uart.putByte(value);
+        }
+        return true;
+    }
+
+    public synchronized byte[] readSerialOutput(int maximumBytes) {
+        ensureOpen();
+        if (maximumBytes < 0) {
+            throw new IllegalArgumentException("Maximum byte count must not be negative.");
+        }
+        byte[] result = new byte[maximumBytes];
+        int count = 0;
+        while (count < maximumBytes) {
+            int value = uart.read();
+            if (value < 0) {
+                break;
+            }
+            result[count++] = (byte) value;
+        }
+        return java.util.Arrays.copyOf(result, count);
     }
 
     public synchronized boolean isHalted() {
-        return closed || cpu.isHalted();
-    }
-
-    public MemoryMap memoryMap() {
-        ensureOpen();
-        return memoryMap;
+        return closed || board.getCpu().isHalted();
     }
 
     private void ensureOpen() {
@@ -126,6 +196,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             return;
         }
         closed = true;
+        board.setRunning(false);
+        board.removeDevice(uart);
+        board.removeDevice(ram);
         try {
             ram.close();
         } catch (Exception exception) {
