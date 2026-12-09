@@ -14,6 +14,7 @@ import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.device.serial.UART16550A;
 import li.cil.sedna.device.virtio.VirtIOBlockDevice;
 import li.cil.sedna.device.virtio.VirtIONetworkDevice;
+import li.cil.sedna.device.virtio.VirtIOKeyboardDevice;
 import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import li.cil.sedna.riscv.R5;
@@ -38,6 +39,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final int VIRTIO_BLOCK_INTERRUPT = 1;
     public static final long VIRTIO_NETWORK_BASE = 0x10002000L;
     public static final int VIRTIO_NETWORK_INTERRUPT = 2;
+    public static final long VIRTIO_KEYBOARD_BASE = 0x10003000L;
+    public static final int VIRTIO_KEYBOARD_INTERRUPT = 3;
     public static final long FIRMWARE_CODE_BASE = 0x20000000L;
     public static final long FIRMWARE_VARIABLES_BASE = 0x22000000L;
 
@@ -46,6 +49,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private final UART16550A uart;
     private VirtIOBlockDevice virtioBlock;
     private VirtIONetworkDevice virtioNetwork;
+    private VirtIOKeyboardDevice virtioKeyboard;
     private FirmwareFlashDevice firmwareCode;
     private FirmwareFlashDevice firmwareVariables;
     private boolean firmwareInstalled;
@@ -66,6 +70,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(FirmwareFlashDevice.class, new FirmwareFlashDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIOBlockDevice.class, new VirtIOBlockDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
+        DeviceTreeRegistry.putProvider(VirtIOKeyboardDevice.class, new VirtIOKeyboardDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
         board = new R5Board();
         ram = Memory.create((int) bytes);
@@ -80,6 +85,20 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             closeRamAfterConstructionFailure();
             throw new IllegalStateException("Could not map the guest 16550A UART.");
         }
+
+        VirtIOKeyboardDevice keyboard = new VirtIOKeyboardDevice(board.getMemoryMap());
+        if (!board.addDevice(VIRTIO_KEYBOARD_BASE, keyboard)) {
+            board.removeDevice(uart);
+        if (virtioKeyboard != null) {
+            board.removeDevice(virtioKeyboard);
+            virtioKeyboard = null;
+        }
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the VirtIO keyboard device.");
+        }
+        keyboard.getInterrupt().set(VIRTIO_KEYBOARD_INTERRUPT, board.getInterruptController());
+        virtioKeyboard = keyboard;
 
         uart.getInterrupt().set(UART_INTERRUPT, board.getInterruptController());
         board.setStandardOutputDevice(uart);
@@ -249,6 +268,19 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             board.removeDevice(device);
             throw new IllegalStateException("Could not update the guest device tree for VirtIO network.", exception);
         }
+    }
+
+    public synchronized boolean hasKeyboardDevice() {
+        ensureOpen();
+        return virtioKeyboard != null;
+    }
+
+    public synchronized void sendKeyboardEvent(int evdevKeyCode, boolean pressed) {
+        ensureOpen();
+        if (virtioKeyboard == null || evdevKeyCode < 0 || evdevKeyCode > 0x2ff) {
+            return;
+        }
+        virtioKeyboard.sendKeyEvent(evdevKeyCode, pressed);
     }
 
     public synchronized boolean hasNetworkDevice() {
