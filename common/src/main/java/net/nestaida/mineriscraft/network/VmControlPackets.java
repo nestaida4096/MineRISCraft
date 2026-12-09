@@ -164,8 +164,7 @@ public final class VmControlPackets {
                 continue;
             }
             if (entries.length() > 0) {
-                entries.append('
-');
+                entries.append('\n');
             }
             entries.append(handle.id()).append('|')
                     .append(handle.ramMiB()).append('|')
