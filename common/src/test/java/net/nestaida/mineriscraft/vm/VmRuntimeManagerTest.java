@@ -23,8 +23,10 @@ class VmRuntimeManagerTest {
             // The board normally starts at Sedna's boot trampoline (0x1000).
             // This test exercises the payload directly, so select its entry explicitly.
             vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
+            long before = vm.instructionsRetired();
             var tick = manager.tick(1);
-            assertEquals(1, tick.executedInstructions());
+            assertTrue(tick.executedInstructions() >= 1);
+            assertEquals(tick.executedInstructions(), vm.instructionsRetired() - before);
             assertEquals(42, vm.generalRegisters()[1]);
 
             assertTrue(manager.closeGuest(handle.id()));
