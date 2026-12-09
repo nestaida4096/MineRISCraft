@@ -30,6 +30,6 @@ public record VmResourceLimits(
      */
     public static VmResourceLimits multiplayerDefaults() {
         return new VmResourceLimits(1, 1, 512, 512,
-                200_000, 2L * 1024 * 1024, 256L * 1024);
+                500_000, 2L * 1024 * 1024, 256L * 1024);
     }
 }
