@@ -129,12 +129,32 @@ public final class VmExecutionWorker implements AutoCloseable {
         }
     }
 
+    public int queuedSerialBytes(UUID guestId) {
+        IoMailbox mailbox = mailboxes.get(guestId);
+        return mailbox == null ? 0 : queuedBytes(mailbox.serial);
+    }
+
+    public int queuedAudioBytes(UUID guestId) {
+        IoMailbox mailbox = mailboxes.get(guestId);
+        return mailbox == null ? 0 : queuedBytes(mailbox.audio);
+    }
+
+    private static int queuedBytes(ArrayBlockingQueue<byte[]> queue) {
+        int total = 0;
+        for (byte[] chunk : queue) {
+            total = Math.min(Integer.MAX_VALUE, total + chunk.length);
+        }
+        return total;
+    }
+
     public byte[] drainSerial(UUID guestId, int maximumBytes) {
-        return drain(mailboxes.get(guestId) == null ? null : mailboxes.get(guestId).serial, maximumBytes);
+        IoMailbox mailbox = mailboxes.get(guestId);
+        return drain(mailbox == null ? null : mailbox.serial, maximumBytes);
     }
 
     public byte[] drainAudio(UUID guestId, int maximumBytes) {
-        return drain(mailboxes.get(guestId) == null ? null : mailboxes.get(guestId).audio, maximumBytes);
+        IoMailbox mailbox = mailboxes.get(guestId);
+        return drain(mailbox == null ? null : mailbox.audio, maximumBytes);
     }
 
     private static byte[] drain(ArrayBlockingQueue<byte[]> queue, int maximumBytes) {
