@@ -156,7 +156,6 @@ public final class VmControlPackets {
             NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
             NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
             NetworkManager.registerS2CPayloadType(FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC);
-        NetworkManager.registerS2CPayloadType(PCM_AUDIO, PCM_AUDIO_CODEC);
             NetworkManager.registerS2CPayloadType(PCM_AUDIO, PCM_AUDIO_CODEC);
         }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, ATTACH_ISO, ATTACH_ISO_CODEC, (payload, context) -> {
@@ -200,6 +199,7 @@ public final class VmControlPackets {
         NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
         NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
         NetworkManager.registerS2CPayloadType(FRAMEBUFFER_FRAME, FRAMEBUFFER_FRAME_CODEC);
+        NetworkManager.registerS2CPayloadType(PCM_AUDIO, PCM_AUDIO_CODEC);
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_LIST, VM_LIST_CODEC,
                 (payload, context) -> context.queue(() -> lastVmList = payload.entries()));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, VM_STATUS_CODEC,
