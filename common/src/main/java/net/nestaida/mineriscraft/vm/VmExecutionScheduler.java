@@ -47,8 +47,8 @@ public final class VmExecutionScheduler {
     }
 
     /**
-     * Runs a bounded round-robin slice. Must be called from the logical server
-     * thread; guest callbacks must not perform blocking host I/O.
+     * Runs a bounded round-robin slice. Guest callbacks must not perform
+     * blocking host I/O; callers serialize access to this scheduler.
      */
     public TickResult tick(long serverTick) {
         return tick(serverTick, Long.MAX_VALUE);
@@ -68,9 +68,10 @@ public final class VmExecutionScheduler {
         List<UUID> halted = new ArrayList<>();
         List<GuestFailure> failures = new ArrayList<>();
         long executed = 0;
+        long attempted = 0;
         int idleVisits = 0;
 
-        while (executed < maximumInstructions && budget.remainingInstructions() > 0 && !active.isEmpty()
+        while (attempted < maximumInstructions && budget.remainingInstructions() > 0 && !active.isEmpty()
                 && idleVisits < active.size()) {
             if (roundRobinCursor >= active.size()) {
                 roundRobinCursor = 0;
@@ -83,6 +84,7 @@ public final class VmExecutionScheduler {
             if (!budget.tryConsumeInstructions(1)) {
                 break;
             }
+            attempted++;
 
             try {
                 StepResult result = Objects.requireNonNull(guest.executor.executeOneInstruction(),
