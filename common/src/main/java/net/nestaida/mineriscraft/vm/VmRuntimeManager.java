@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
+import net.nestaida.mineriscraft.net.GuestNetworkBridge;
 
 /**
  * Owns the complete server-side lifecycle for Sedna guests: reservation,
@@ -42,6 +43,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         SednaVm vm = null;
         try {
             vm = new SednaVm(ramMiB, limits);
+            vm.attachNetworkDevice();
             if (!scheduler.register(slot.id(), vm)) {
                 vm.close();
                 reservations.release(slot.id());
@@ -110,6 +112,18 @@ public final class VmRuntimeManager implements AutoCloseable {
         return guest != null && guest.vm().detachIso();
     }
 
+
+
+    public synchronized Optional<GuestNetworkBridge> createNetworkBridge(
+            UUID guestId, GuestNetworkBridge.FrameSink sink) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null || !guest.vm().hasNetworkDevice()) {
+            return Optional.empty();
+        }
+        return Optional.of(new GuestNetworkBridge(
+                guest.vm().networkDevice(), scheduler.budget(), sink));
+    }
 
     public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
         ensureOpen();
