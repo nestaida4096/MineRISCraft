@@ -21,11 +21,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     private final boolean readOnly;
 
     public FirmwareFlashDevice(byte[] image, boolean readOnly) {
-        Objects.requireNonNull(image, "image");
-        if (image.length != IMAGE_SIZE) {
-            throw new IllegalArgumentException("RISC-V virt flash images must be exactly 32 MiB.");
-        }
-        this(ByteBuffer.wrap(image), readOnly);
+        this(ByteBuffer.wrap(Objects.requireNonNull(image, "image")), readOnly);
     }
 
     public FirmwareFlashDevice(ByteBuffer image, boolean readOnly) {
