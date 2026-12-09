@@ -99,8 +99,8 @@ class Iso9660ImageTest {
         data.put(pvd, (byte) 1);
         putCd001(data, pvd);
         data.put(pvd + 6, (byte) 1);
-        data.putInt(pvd + 80, sectors);
-        data.putInt(pvd + 84, Integer.reverseBytes(sectors));
+        data.putInt(pvd + 80, Integer.reverseBytes(sectors));
+        data.putInt(pvd + 84, sectors);
         data.putShort(pvd + 128, Short.reverseBytes((short) Iso9660Image.SECTOR_SIZE));
         data.putShort(pvd + 130, (short) Iso9660Image.SECTOR_SIZE);
 
