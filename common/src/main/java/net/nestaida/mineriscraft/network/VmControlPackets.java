@@ -43,12 +43,14 @@ public final class VmControlPackets {
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, (buffer, context) -> {
             int ramMiB = buffer.readVarInt();
             String isoName = buffer.readUtf(128);
-            context.queue(() -> createVm(context.getPlayer(), ramMiB, isoName));
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> createVm(player, ramMiB, isoName));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CLOSE_VM, (buffer, context) -> {
             UUID guestId = new UUID(buffer.readLong(), buffer.readLong());
-            context.queue(() -> closeVm(context.getPlayer(), guestId));
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> closeVm(player, guestId));
         });
     }
 
@@ -74,6 +76,10 @@ public final class VmControlPackets {
             return;
         }
         MinecraftServer server = serverPlayer.serverLevel().getServer();
+        if (ramMiB < 64 || ramMiB > 512 || ramMiB % 64 != 0) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: RAM must be 64–512 MiB in 64 MiB increments."));
+            return;
+        }
         if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())) {
             serverPlayer.sendSystemMessage(Component.literal("MineRISCraft VM creation requires operator permission."));
             return;
@@ -126,12 +132,16 @@ public final class VmControlPackets {
         if (!fileName.toLowerCase(Locale.ROOT).endsWith(".iso")) {
             throw new IOException("Only .iso files are accepted.");
         }
-        Path root = isoDirectory.toAbsolutePath().normalize();
+        Path root = isoDirectory.toRealPath();
         Path candidate = root.resolve(fileName).normalize();
         if (!root.equals(candidate.getParent())) {
             throw new IOException("ISO path is outside the configured server image directory.");
         }
-        return candidate;
+        Path realCandidate = candidate.toRealPath();
+        if (!root.equals(realCandidate.getParent()) || !Files.isRegularFile(realCandidate)) {
+            throw new IOException("ISO must be a regular file inside the configured server image directory.");
+        }
+        return realCandidate;
     }
 
     private static void closeVm(net.minecraft.world.entity.player.Player player, UUID guestId) {
