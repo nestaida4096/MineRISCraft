@@ -269,6 +269,73 @@ public final class VmControlScreen extends Screen {
         return null;
     }
 
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (consoleInputField != null && consoleInputField.isFocused()) {
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+        int evdev = toEvdevKey(keyCode);
+        if (selectedVm != null && evdev >= 0) {
+            VmControlPackets.requestKeyboardInput(selectedVm, evdev, true);
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        if (consoleInputField != null && consoleInputField.isFocused()) {
+            return super.keyReleased(keyCode, scanCode, modifiers);
+        }
+        int evdev = toEvdevKey(keyCode);
+        if (selectedVm != null && evdev >= 0) {
+            VmControlPackets.requestKeyboardInput(selectedVm, evdev, false);
+            return true;
+        }
+        return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    private static int toEvdevKey(int keyCode) {
+        if (keyCode >= 65 && keyCode <= 90) {
+            char key = (char) (keyCode + 32);
+            String row1 = "qwertyuiop";
+            String row2 = "asdfghjkl";
+            String row3 = "zxcvbnm";
+            int index = row1.indexOf(key);
+            if (index >= 0) return 16 + index;
+            index = row2.indexOf(key);
+            if (index >= 0) return 30 + index;
+            index = row3.indexOf(key);
+            if (index >= 0) return 44 + index;
+        }
+        if (keyCode >= 49 && keyCode <= 57) return keyCode - 47;
+        if (keyCode == 48) return 11;
+        return switch (keyCode) {
+            case 32 -> 57;
+            case 256 -> 1;
+            case 257 -> 28;
+            case 258 -> 15;
+            case 259 -> 14;
+            case 260 -> 110;
+            case 261 -> 111;
+            case 262 -> 106;
+            case 263 -> 105;
+            case 264 -> 108;
+            case 265 -> 103;
+            case 266 -> 104;
+            case 267 -> 109;
+            case 268 -> 102;
+            case 269 -> 107;
+            case 340 -> 42;
+            case 341 -> 29;
+            case 342 -> 56;
+            case 344 -> 54;
+            case 345 -> 97;
+            case 346 -> 100;
+            default -> -1;
+        };
+    }
+
     private static String formatUptime(String value) {
         try {
             long seconds = Long.parseLong(value);
