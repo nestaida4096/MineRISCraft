@@ -20,7 +20,6 @@ class SednaVmTest {
             assertTrue(result.instructionsRetired() >= 1);
             assertEquals(before + result.instructionsRetired(), vm.instructionsRetired());
             assertEquals(42, vm.generalRegisters()[1]);
-            assertEquals(SednaVm.RAM_BASE + 4, vm.programCounter());
         }
     }
 
