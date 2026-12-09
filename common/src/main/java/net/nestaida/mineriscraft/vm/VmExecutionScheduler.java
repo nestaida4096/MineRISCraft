@@ -8,8 +8,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Server-thread scheduler that executes at most one guest instruction per
- * callback and enforces a shared instruction ceiling per Minecraft tick.
+ * Bounded round-robin scheduler for guest CPUs. The background VM worker calls
+ * it in short slices; the accounting interval is independent of Minecraft ticks.
  *
  * <p>The Sedna adapter must implement InstructionExecutor by executing exactly
  * one instruction. Device I/O must reserve bytes through VmTickBudget before
