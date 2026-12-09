@@ -125,6 +125,7 @@ public final class VmControlPackets {
         if (Platform.getEnvironment() == Env.SERVER) {
             NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
             NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
+            NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
         NetworkManager.registerS2CPayloadType(CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC);
         }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, ATTACH_ISO, ATTACH_ISO_CODEC, (payload, context) -> {
