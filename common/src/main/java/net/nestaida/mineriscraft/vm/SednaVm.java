@@ -142,6 +142,24 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
+
+    public synchronized boolean detachIso() {
+        ensureOpen();
+        if (bootStarted || virtioBlock == null) {
+            return false;
+        }
+        VirtIOBlockDevice device = virtioBlock;
+        virtioBlock = null;
+        board.removeDevice(device);
+        try {
+            device.close();
+            board.initialize(RAM_BASE);
+            return true;
+        } catch (IOException | MemoryAccessException | RuntimeException exception) {
+            throw new IllegalStateException("Could not detach the guest ISO device cleanly.", exception);
+        }
+    }
+
     public synchronized boolean hasIsoAttached() {
         ensureOpen();
         return virtioBlock != null;
