@@ -86,7 +86,7 @@ public final class VmControlScreen extends Screen {
                 .bounds(formLeft, top + 208, (formWidth - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Eject ISO"), button -> detachIso())
                 .bounds(formLeft + (formWidth + 6) / 2, top + 208, (formWidth - 6) / 2, 20).build());
-        int consoleY = Math.max(top + 238, height - 30);
+        int consoleY = Math.max(top + 238, height - 56);
         consoleInputField = new EditBox(font, 18, consoleY, Math.max(100, width - 112), 20,
                 Component.literal("UART console input"));
         consoleInputField.setMaxLength(256);
