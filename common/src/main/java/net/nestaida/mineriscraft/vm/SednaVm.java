@@ -360,20 +360,22 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
         closed = true;
         board.setRunning(false);
+        RuntimeException failure = null;
+
         if (virtioBlock != null) {
             board.removeDevice(virtioBlock);
             try {
                 virtioBlock.close();
             } catch (IOException exception) {
-                throw new IllegalStateException("Failed to close the guest ISO block device.", exception);
+                failure = new IllegalStateException("Failed to close the guest ISO block device.", exception);
             }
             virtioBlock = null;
         }
-        board.removeDevice(uart);
         if (virtioNetwork != null) {
             board.removeDevice(virtioNetwork);
             virtioNetwork = null;
         }
+        board.removeDevice(uart);
         if (firmwareVariables != null) {
             board.removeDevice(firmwareVariables);
             firmwareVariables = null;
@@ -386,7 +388,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         try {
             ram.close();
         } catch (Exception exception) {
-            throw new IllegalStateException("Failed to release guest RAM.", exception);
+            RuntimeException memoryFailure =
+                    new IllegalStateException("Failed to release guest RAM.", exception);
+            if (failure == null) {
+                failure = memoryFailure;
+            } else {
+                failure.addSuppressed(memoryFailure);
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 }
