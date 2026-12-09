@@ -76,9 +76,11 @@ public final class VmControlPackets {
     }
 
     private static void report(ServerPlayer player, String message) {
-        player.sendSystemMessage(Component.literal(message));
+        String boundedMessage = message == null ? "MineRISCraft request failed."
+                : message.substring(0, Math.min(message.length(), 256));
+        player.sendSystemMessage(Component.literal(boundedMessage));
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
-        buffer.writeUtf(message, 256);
+        buffer.writeUtf(boundedMessage, 256);
         NetworkManager.sendToPlayer(player, VM_STATUS, buffer);
     }
 
