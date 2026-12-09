@@ -18,7 +18,8 @@ public final class VmControlScreen extends Screen {
     private EditBox ramField;
     private EditBox isoField;
     private EditBox guestIdField;
-    private String status = "VM operations are performed by the server.";
+    private String status = "Select a VM to inspect its details.";
+    private UUID selectedVm;
 
     public VmControlScreen() {
         this(VmUiDefinition.load());
@@ -121,14 +122,16 @@ public final class VmControlScreen extends Screen {
             int y = 116;
             for (int i = 0; i < entries.length && i < 7; i++) {
                 String[] fields = entries[i].split("\\|", -1);
-                if (fields.length >= 7) {
+                if (fields.length >= 9) {
                     graphics.drawString(font, fields[2] + "  " + fields[1] + " MiB",
                             listLeft, y, fields[2].equals("RUNNING") ? 0x55FF55 : 0xAAAAAA);
                     graphics.drawString(font, fields[0], listLeft, y + 12, 0xD0D0D0);
-                    graphics.drawString(font, "PC " + fields[3] + "  insn " + fields[4]
-                                    + "  " + fields[5] + "  " + fields[6],
+                    graphics.drawString(font, "PC " + fields[3] + "  insn " + fields[4],
                             listLeft, y + 24, 0x909090);
-                    y += 42;
+                    graphics.drawString(font, "Uptime " + formatUptime(fields[5]) + "  "
+                                    + fields[6] + "  " + fields[7] + "  " + fields[8],
+                            listLeft, y + 34, 0x909090);
+                    y += 48;
                 } else {
                     graphics.drawString(font, entries[i], listLeft, y, 0xA0A0A0);
                     y += 16;
@@ -143,7 +146,72 @@ public final class VmControlScreen extends Screen {
         graphics.drawString(font, "RAM (MiB)", formLeft, top + 12, 0xA0A0A0);
         graphics.drawString(font, "ISO file name on the server", formLeft, top + 54, 0xA0A0A0);
         graphics.drawString(font, "Guest UUID to delete / stop", formLeft, top + 138, 0xA0A0A0);
+        if (selectedVm != null) {
+            graphics.drawString(font, "Selected VM details", formLeft, top + 238, 0xFFFFFF);
+            String[] selected = findSelectedEntry(VmControlPackets.lastVmList());
+            if (selected != null && selected.length >= 9) {
+                graphics.drawString(font, "UUID: " + selected[0], formLeft, top + 252, 0xD0D0D0);
+                graphics.drawString(font, "State: " + selected[2] + " / RAM: " + selected[1] + " MiB",
+                        formLeft, top + 264, 0xD0D0D0);
+                graphics.drawString(font, "Uptime: " + formatUptime(selected[5]),
+                        formLeft, top + 276, 0xD0D0D0);
+                graphics.drawString(font, "Firmware: " + selected[6] + " / Disk: " + selected[7],
+                        formLeft, top + 288, 0xD0D0D0);
+                graphics.drawString(font, "Network: " + selected[8], formLeft, top + 300, 0xD0D0D0);
+            } else {
+                graphics.drawString(font, "VM details are no longer available.",
+                        formLeft, top + 252, 0xA0A0A0);
+            }
+        }
         graphics.drawCenteredString(font, VmControlPackets.lastStatusOr(status),
-                width / 2, Math.min(height - 12, top + 246), 0xFFFFFF);
+                width / 2, Math.min(height - 12, top + 320), 0xFFFFFF);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        int listLeft = 18;
+        int listWidth = Math.max(180, width >= 680 ? width / 2 - 42 : width - 36);
+        if (button == 0 && mouseX >= listLeft && mouseX <= listLeft + listWidth
+                && mouseY >= 116 && mouseY < 116 + 7 * 48) {
+            int row = (int) ((mouseY - 116) / 48);
+            String[] lines = VmControlPackets.lastVmList().split("\\n");
+            if (row >= 0 && row < lines.length) {
+                String[] fields = lines[row].split("\\|", -1);
+                if (fields.length >= 9) {
+                    try {
+                        selectedVm = UUID.fromString(fields[0]);
+                        status = "Selected VM " + selectedVm;
+                        return true;
+                    } catch (IllegalArgumentException ignored) {
+                        // Ignore malformed server list entries.
+                    }
+                }
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private String[] findSelectedEntry(String list) {
+        if (list == null || selectedVm == null) {
+            return null;
+        }
+        for (String line : list.split("\\n")) {
+            String[] fields = line.split("\\|", -1);
+            if (fields.length >= 9 && selectedVm.toString().equals(fields[0])) {
+                return fields;
+            }
+        }
+        return null;
+    }
+
+    private static String formatUptime(String value) {
+        try {
+            long seconds = Long.parseLong(value);
+            long hours = seconds / 3600;
+            long minutes = (seconds % 3600) / 60;
+            return hours + "h " + minutes + "m " + (seconds % 60) + "s";
+        } catch (NumberFormatException ignored) {
+            return "unknown";
+        }
     }
 }
