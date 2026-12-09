@@ -32,6 +32,9 @@ processResources {
 }
 shadowJar {
     configurations = [project.configurations.shadowCommon]
+    // Do not embed Apache packages (including Log4j); the Minecraft runtime
+    // supplies its own logging implementation and duplicate classes conflict.
+    exclude "org/apache/**"
     archiveClassifier.set("fabric-dev-shadow")
 }
 remapJar {
