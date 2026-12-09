@@ -64,7 +64,7 @@ public final class VmServerConfig {
             int maxVmsPerOwner = integer(properties, "maxVmsPerOwner", 1);
             int maxGuestRamMiB = integer(properties, "maxGuestRamMiB", 512);
             int maxTotalGuestRamMiB = integer(properties, "maxTotalGuestRamMiB", 512);
-            long maxInstructionsPerTick = longValue(properties, "maxInstructionsPerTick", 200_000);
+            long maxInstructionsPerTick = longValue(properties, "maxInstructionsPerTick", 500_000);
             long maxDiskBytesPerTick = longValue(properties, "maxDiskBytesPerTick", 2L * 1024 * 1024);
             long maxNetworkBytesPerTick = longValue(properties, "maxNetworkBytesPerTick", 256L * 1024);
             long maxIsoBytes = longValue(properties, "maxIsoBytes", 2L * 1024 * 1024 * 1024);
