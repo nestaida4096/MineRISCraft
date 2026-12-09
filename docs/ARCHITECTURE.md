@@ -6,7 +6,7 @@
 - Java: 21
 - Loaders: Fabric and NeoForge
 - Shared implementation: Architectury common module
-- Emulator: Maven Central `li.cil.sedna:sedna:2.0.10`
+- Emulator: Maven Central `li.cil.sedna:sedna:5.2.0`
 
 ## Runtime ownership
 
@@ -75,6 +75,8 @@ Storage and network operations require independent queues and quotas. A slow ISO
 Implemented in the feature branch:
 - Architectury common/Fabric/NeoForge project structure and Sedna dependency declaration.
 - Server-side VM reservation ledger with count and RAM caps.
+- Sedna RV64GC CPU/RAM machine core with exact one-instruction debug stepping.
+- Server-side VM lifecycle manager with reservation, scheduler registration, halt/fault cleanup and RAM release.
 - Round-robin instruction scheduler with a shared per-tick instruction ceiling.
 - Per-tick CPU, disk and network byte accounting.
 - Read-only ISO-9660 block reader and El Torito EFI boot-entry validation.
@@ -84,7 +86,7 @@ Implemented in the feature branch:
 - GitHub Actions build workflow configured for manual dispatch only.
 
 Not implemented or not connected end to end yet:
-- Sedna CPU/machine construction and a concrete one-instruction adapter for the scheduler.
+- Full platform machine: UART, CLINT/PLIC wiring, SBI implementation and device-tree generation.
 - VirtIO block device integration with the ISO reader.
 - RISC-V UEFI firmware image, firmware execution, and successful ISO boot.
 - VirtIO network device, host packet transport, NAT, DNS handling, and real guest internet access.
