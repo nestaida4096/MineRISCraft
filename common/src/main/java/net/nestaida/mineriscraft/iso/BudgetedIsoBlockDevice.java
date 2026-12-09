@@ -23,7 +23,14 @@ public final class BudgetedIsoBlockDevice {
         if (blockCount < 0) {
             throw new IllegalArgumentException("Block count must not be negative.");
         }
+        if (firstLba < 0 || firstLba > image.sectorCount()
+                || blockCount > image.sectorCount() - firstLba) {
+            throw new IllegalArgumentException("ISO block range is outside the image.");
+        }
         long bytes = (long) blockCount * Iso9660Image.SECTOR_SIZE;
+        if (bytes > destination.remaining()) {
+            throw new IllegalArgumentException("Destination buffer is too small.");
+        }
         if (!budget.tryConsumeDiskBytes(bytes)) {
             throw new IOException("Guest disk I/O budget for this server tick is exhausted.");
         }
