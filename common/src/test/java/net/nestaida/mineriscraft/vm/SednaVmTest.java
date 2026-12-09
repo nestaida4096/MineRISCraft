@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SednaVmTest {
     @Test
-    void createsSednaPlatformAndExecutesExactlyOneInstruction() {
+    void createsSednaPlatformAndExecutesInstructionBatch() {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
         try (SednaVm vm = new SednaVm(16, limits)) {
             // addi x1, x0, 42 (0x02A00093), little-endian in guest RAM.
@@ -16,8 +16,9 @@ class SednaVmTest {
             vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
 
             long before = vm.instructionsRetired();
-            assertEquals(VmExecutionScheduler.StepResult.EXECUTED, vm.executeOneInstruction());
-            assertEquals(before + 1, vm.instructionsRetired());
+            VmExecutionScheduler.BatchResult result = vm.executeInstructions(1);
+            assertTrue(result.instructionsRetired() >= 1);
+            assertEquals(before + result.instructionsRetired(), vm.instructionsRetired());
             assertEquals(42, vm.generalRegisters()[1]);
             assertEquals(SednaVm.RAM_BASE + 4, vm.programCounter());
         }
@@ -29,9 +30,8 @@ class SednaVmTest {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
         try (SednaVm vm = new SednaVm(16, limits)) {
             assertEquals(0x1000L, vm.programCounter());
-            for (int instruction = 0; instruction < 4; instruction++) {
-                assertEquals(VmExecutionScheduler.StepResult.EXECUTED, vm.executeOneInstruction());
-            }
+            VmExecutionScheduler.BatchResult result = vm.executeInstructions(4);
+            assertTrue(result.instructionsRetired() >= 4);
             assertEquals(SednaVm.RAM_BASE, vm.programCounter());
             assertEquals(SednaVm.RAM_BASE, vm.generalRegisters()[5]);
             assertNotEquals(0L, vm.generalRegisters()[11]); // a1 receives the generated DTB address.
