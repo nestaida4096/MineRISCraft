@@ -212,7 +212,11 @@ public final class VmControlPackets {
                     .append(info.uptimeSeconds()).append('|')
                     .append(info.firmwareInstalled() ? "FW" : "NO-FW").append('|')
                     .append(info.isoAttached() ? "ISO" : "NO-ISO").append('|')
-                    .append(info.networkAttached() ? "NET" : "NO-NET");
+                    .append(info.networkAttached() ? "NET" : "NO-NET").append('|')
+                    .append("UART@0x10000000/IRQ10").append('|')
+                    .append(info.isoAttached() ? "VIRTIO-BLOCK@0x10001000/IRQ1" : "NO-BLOCK").append('|')
+                    .append(info.networkAttached() ? "VIRTIO-NET@0x10002000/IRQ2" : "NO-NET-DEVICE").append('|')
+                    .append(info.firmwareInstalled() ? "PFLASH@0x20000000+0x02000000" : "NO-PFLASH");
         }
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
