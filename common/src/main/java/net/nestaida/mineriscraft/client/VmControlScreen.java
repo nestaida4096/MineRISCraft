@@ -84,8 +84,6 @@ public final class VmControlScreen extends Screen {
                 .bounds(formLeft, top + 208, (formWidth - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Eject ISO"), button -> detachIso())
                 .bounds(formLeft + (formWidth + 6) / 2, top + 208, (formWidth - 6) / 2, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
-                .bounds(formLeft, top + 238, formWidth, 20).build());
     }
 
     private void createVm() {
