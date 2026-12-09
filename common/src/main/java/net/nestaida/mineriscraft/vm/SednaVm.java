@@ -89,10 +89,6 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         VirtIOKeyboardDevice keyboard = new VirtIOKeyboardDevice(board.getMemoryMap());
         if (!board.addDevice(VIRTIO_KEYBOARD_BASE, keyboard)) {
             board.removeDevice(uart);
-        if (virtioKeyboard != null) {
-            board.removeDevice(virtioKeyboard);
-            virtioKeyboard = null;
-        }
             board.removeDevice(ram);
             closeRamAfterConstructionFailure();
             throw new IllegalStateException("Could not map the VirtIO keyboard device.");
@@ -410,6 +406,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             virtioNetwork = null;
         }
         board.removeDevice(uart);
+        if (virtioKeyboard != null) {
+            board.removeDevice(virtioKeyboard);
+            virtioKeyboard = null;
+        }
         if (firmwareVariables != null) {
             board.removeDevice(firmwareVariables);
             firmwareVariables = null;
