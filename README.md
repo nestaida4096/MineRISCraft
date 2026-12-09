@@ -28,13 +28,15 @@ Sedna currently documents that its atomic operations do not lock underlying memo
 
 ## Development status
 
-The current feature branch includes an ISO-9660 / El Torito metadata reader, a read-only ISO block interface, a bounded round-robin VM scheduler, per-tick resource accounting, and a conservative guest egress policy. The Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation) is connected to bounded guest RAM, a 16550A serial console, and the server-side lifecycle manager. This is not yet a complete bootable VM: SBI firmware/runtime, VirtIO storage/network, RISC-V UEFI firmware, host NAT transport, and in-game server event/network wiring are still in progress.
+The current feature branch includes an ISO-9660 / El Torito metadata reader, a read-only ISO block interface, a bounded round-robin VM scheduler, per-tick resource accounting, and a conservative guest egress policy. The Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation) is connected to bounded guest RAM, a 16550A serial console, and the server-side lifecycle manager. This is not yet a complete bootable VM: The ISO reader is connected to Sedna VirtIO Block, and a local OpenSBI/EDK2 firmware build-and-staging path is included. Full CFI flash semantics and a verified UEFI ISO boot are still outstanding, as are VirtIO networking/NAT and in-game server event/network wiring.
 
 ## Build
 
 Build execution is intentionally manual. Open the repository's **Actions** tab, select **Manual Build**, and choose **Run workflow**. The workflow does not run automatically on pushes or pull requests.
 
-For a local build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle installation:
+To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. The generated images are kept under `run/firmware/` and are not committed.
+
+For a local mod build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle installation:
 
     gradle build
 
