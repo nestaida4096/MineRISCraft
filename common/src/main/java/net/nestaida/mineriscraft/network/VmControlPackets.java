@@ -29,7 +29,6 @@ public final class VmControlPackets {
             new ResourceLocation(MineRISCraft.MOD_ID, "close_vm");
     private static final ResourceLocation VM_STATUS =
             new ResourceLocation(MineRISCraft.MOD_ID, "vm_status");
-    private static final long MAX_ISO_BYTES = 2L * 1024 * 1024 * 1024;
 
     private static boolean initialized;
     private static boolean clientInitialized;
@@ -106,25 +105,30 @@ public final class VmControlPackets {
             return;
         }
         MinecraftServer server = serverPlayer.serverLevel().getServer();
-        if (ramMiB < 64 || ramMiB > 512 || ramMiB % 64 != 0) {
-            report(serverPlayer, "MineRISCraft: RAM must be 64–512 MiB in 64 MiB increments.");
-            return;
-        }
-        if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())) {
-            report(serverPlayer, "MineRISCraft VM creation requires operator permission.");
-            return;
-        }
-
         VmServerIntegration.ServerState state = VmServerIntegration.get(server);
         if (state == null) {
             report(serverPlayer, "MineRISCraft server runtime is not available.");
+            return;
+        }
+        if (!state.config().enabled()) {
+            report(serverPlayer, "MineRISCraft VM creation is disabled by the server administrator.");
+            return;
+        }
+        int maxRamMiB = state.config().limits().maxGuestRamMiB();
+        if (ramMiB < 64 || ramMiB > maxRamMiB || ramMiB % 64 != 0) {
+            report(serverPlayer, "MineRISCraft: RAM must be 64–" + maxRamMiB + " MiB in 64 MiB increments.");
+            return;
+        }
+        if (state.config().requireOperator()
+                && !server.getPlayerList().isOp(serverPlayer.getGameProfile())) {
+            report(serverPlayer, "MineRISCraft VM creation requires operator permission.");
             return;
         }
 
         Path isoPath;
         try {
             isoPath = resolveIso(state.isoDirectory(), isoFileName);
-            if (!Files.isRegularFile(isoPath) || Files.size(isoPath) > MAX_ISO_BYTES) {
+            if (!Files.isRegularFile(isoPath) || Files.size(isoPath) > state.config().maxIsoBytes()) {
                 throw new IOException("ISO file is missing or exceeds the 2 GiB server limit.");
             }
         } catch (IOException | RuntimeException exception) {
@@ -142,7 +146,7 @@ public final class VmControlPackets {
         VmRuntimeManager.GuestHandle guest = created.get();
         try {
             manager.installFirmware(guest.id(), state.firmwareDirectory());
-            manager.attachIso(guest.id(), isoPath, MAX_ISO_BYTES);
+            manager.attachIso(guest.id(), isoPath, state.config().maxIsoBytes());
             report(serverPlayer,
                     "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
         } catch (IOException | RuntimeException exception) {
