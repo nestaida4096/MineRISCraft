@@ -1,6 +1,8 @@
 package net.nestaida.mineriscraft.network;
 
 import dev.architectury.networking.NetworkManager;
+import dev.architectury.platform.Platform;
+import dev.architectury.utils.Env;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -65,7 +67,11 @@ public final class VmControlPackets {
         }
         initialized = true;
 
-        NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
+        // The client registers this payload together with its receiver in initializeClient().
+        // Register it here only on a dedicated server, where no client receiver exists.
+        if (Platform.getEnvironment() == Env.SERVER) {
+            NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
+        }
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, CREATE_VM_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
             context.queue(() -> createVm(player, payload.ramMiB(), payload.isoFileName()));
