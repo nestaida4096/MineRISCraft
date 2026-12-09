@@ -25,7 +25,15 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
         if (image.length != IMAGE_SIZE) {
             throw new IllegalArgumentException("RISC-V virt flash images must be exactly 32 MiB.");
         }
-        this.data = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
+        this(ByteBuffer.wrap(image), readOnly);
+    }
+
+    public FirmwareFlashDevice(ByteBuffer image, boolean readOnly) {
+        Objects.requireNonNull(image, "image");
+        if (image.remaining() != IMAGE_SIZE) {
+            throw new IllegalArgumentException("RISC-V virt flash images must be exactly 32 MiB.");
+        }
+        this.data = image.slice().order(ByteOrder.LITTLE_ENDIAN);
         this.readOnly = readOnly;
     }
 
@@ -51,8 +59,8 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             return 0L;
         }
         return switch (sizeLog2) {
-            case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedLong(data.get(offset));
-            case Sizes.SIZE_16_LOG2 -> Short.toUnsignedLong(data.getShort(offset));
+            case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedInt(data.get(offset));
+            case Sizes.SIZE_16_LOG2 -> Short.toUnsignedInt(data.getShort(offset));
             case Sizes.SIZE_32_LOG2 -> Integer.toUnsignedLong(data.getInt(offset));
             case Sizes.SIZE_64_LOG2 -> data.getLong(offset);
             default -> throw new IllegalArgumentException("Unsupported flash access size.");
