@@ -30,7 +30,7 @@ class GuestNetworkBridgeTest {
         GuestNetworkBridge bridge = new GuestNetworkBridge(device, budget, frame -> {
         });
 
-        assertEquals(0, bridge.pumpOutbound(0));
+        assertEquals(0, assertDoesNotThrow(() -> bridge.pumpOutbound(0)));
         assertThrows(IllegalArgumentException.class, () -> bridge.pumpOutbound(257));
     }
 }
