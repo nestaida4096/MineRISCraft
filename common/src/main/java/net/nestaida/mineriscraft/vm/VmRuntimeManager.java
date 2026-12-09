@@ -15,13 +15,14 @@ import java.util.UUID;
  * <p>All methods are intended to be called from the logical server thread.</p>
  */
 public final class VmRuntimeManager implements AutoCloseable {
+    private final VmResourceLimits limits;
     private final VmReservationManager reservations;
     private final VmExecutionScheduler scheduler;
     private final Map<UUID, RunningGuest> guests = new LinkedHashMap<>();
     private boolean closed;
 
     public VmRuntimeManager(VmResourceLimits limits) {
-        Objects.requireNonNull(limits, "limits");
+        this.limits = Objects.requireNonNull(limits, "limits");
         reservations = new VmReservationManager(limits);
         scheduler = new VmExecutionScheduler(limits);
     }
@@ -36,7 +37,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         VmReservationManager.Reservation slot = reservation.get();
         SednaVm vm = null;
         try {
-            vm = new SednaVm(ramMiB, limitsForVm());
+            vm = new SednaVm(ramMiB, limits);
             if (!scheduler.register(slot.id(), vm)) {
                 vm.close();
                 reservations.release(slot.id());
@@ -96,12 +97,6 @@ public final class VmRuntimeManager implements AutoCloseable {
     public synchronized int reservedRamMiB() {
         return reservations.reservedRamMiB();
     }
-
-    private VmResourceLimits limitsForVm() {
-        return limits;
-    }
-
-    private final VmResourceLimits limits = null;
 
     private void ensureOpen() {
         if (closed) {
