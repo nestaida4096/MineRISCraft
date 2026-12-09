@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK_DIR="${WORK_DIR:-$ROOT_DIR/.firmware-build}"
+OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/run/firmware}"
+CROSS_COMPILE="${CROSS_COMPILE:-riscv64-linux-gnu-}"
+OPEN_SBI_REF="${OPEN_SBI_REF:-master}"
+EDK2_REF="${EDK2_REF:-master}"
+JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+FLASH_SIZE=$((32 * 1024 * 1024))
+
+require_command() {
+    command -v "$1" >/dev/null 2>&1 || {
+        echo "Missing required command: $1" >&2
+        exit 1
+    }
+}
+
+clone_or_checkout() {
+    local url="$1"
+    local directory="$2"
+    local ref="$3"
+
+    if [[ ! -d "$directory/.git" ]]; then
+        git clone --recurse-submodules "$url" "$directory"
+    else
+        git -C "$directory" fetch --all --tags
+        git -C "$directory" submodule update --init --recursive
+    fi
+    git -C "$directory" checkout "$ref"
+    git -C "$directory" submodule update --init --recursive
+}
+
+require_command git
+require_command make
+require_command python3
+require_command "${CROSS_COMPILE}gcc"
+
+mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
+
+OPEN_SBI_DIR="$WORK_DIR/opensbi"
+EDK2_DIR="$WORK_DIR/edk2"
+
+clone_or_checkout "https://github.com/riscv-software-src/opensbi.git" "$OPEN_SBI_DIR" "$OPEN_SBI_REF"
+clone_or_checkout "https://github.com/tianocore/edk2.git" "$EDK2_DIR" "$EDK2_REF"
+
+echo "[1/3] Building OpenSBI fw_jump for the EDK2 pflash entry at 0x20000000"
+make -C "$OPEN_SBI_DIR" clean
+make -C "$OPEN_SBI_DIR" -j"$JOBS" \
+    CROSS_COMPILE="$CROSS_COMPILE" \
+    PLATFORM=generic \
+    FW_JUMP_ADDR=0x20000000
+
+OPENSBI_IMAGE="$OPEN_SBI_DIR/build/platform/generic/firmware/fw_jump.bin"
+if [[ ! -s "$OPENSBI_IMAGE" ]]; then
+    echo "OpenSBI fw_jump.bin was not produced." >&2
+    exit 1
+fi
+
+echo "[2/3] Building EDK2 RISC-V virt UEFI payload"
+export WORKSPACE="$EDK2_DIR"
+export GCC_RISCV64_PREFIX="$CROSS_COMPILE"
+export PACKAGES_PATH="$EDK2_DIR"
+export EDK_TOOLS_PATH="$EDK2_DIR/BaseTools"
+
+# EDK2's build environment is configured by these scripts.
+# shellcheck disable=SC1091
+source "$EDK2_DIR/edksetup.sh" --reconfig
+make -C "$EDK2_DIR/BaseTools" -j"$JOBS"
+# shellcheck disable=SC1091
+source "$EDK2_DIR/edksetup.sh" BaseTools
+
+(
+    cd "$EDK2_DIR"
+    build -a RISCV64 --buildtarget RELEASE \
+        -p OvmfPkg/RiscVVirt/RiscVVirtQemu.dsc -t GCC
+)
+
+CODE_IMAGE="$(find "$EDK2_DIR/Build" -type f -name RISCV_VIRT_CODE.fd -print -quit)"
+VARS_IMAGE="$(find "$EDK2_DIR/Build" -type f -name RISCV_VIRT_VARS.fd -print -quit)"
+if [[ -z "$CODE_IMAGE" || -z "$VARS_IMAGE" ]]; then
+    echo "EDK2 RISC-V virt code/variables images were not produced." >&2
+    exit 1
+fi
+
+for image in "$CODE_IMAGE" "$VARS_IMAGE"; do
+    size="$(wc -c < "$image")"
+    if (( size > FLASH_SIZE )); then
+        echo "EDK2 image is larger than the 32 MiB RISC-V virt flash window: $image" >&2
+        exit 1
+    fi
+done
+
+echo "[3/3] Staging firmware images in $OUTPUT_DIR"
+install -m 0644 "$OPENSBI_IMAGE" "$OUTPUT_DIR/fw_jump.bin"
+install -m 0644 "$CODE_IMAGE" "$OUTPUT_DIR/RISCV_VIRT_CODE.fd"
+install -m 0644 "$VARS_IMAGE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
+truncate -s "$FLASH_SIZE" "$OUTPUT_DIR/RISCV_VIRT_CODE.fd"
+truncate -s "$FLASH_SIZE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
+
+{
+    echo "OpenSBI ref: $OPEN_SBI_REF"
+    echo "OpenSBI commit: $(git -C "$OPEN_SBI_DIR" rev-parse HEAD)"
+    echo "EDK2 ref: $EDK2_REF"
+    echo "EDK2 commit: $(git -C "$EDK2_DIR" rev-parse HEAD)"
+    echo "OpenSBI jump address: 0x20000000"
+    echo "EDK2 code/vars flash size: 32 MiB each"
+} > "$OUTPUT_DIR/BUILD-MANIFEST.txt"
+
+echo "Firmware bundle created:"
+ls -lh "$OUTPUT_DIR"

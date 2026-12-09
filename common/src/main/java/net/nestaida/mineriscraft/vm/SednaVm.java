@@ -1,0 +1,404 @@
+package net.nestaida.mineriscraft.vm;
+
+import li.cil.sedna.Sedna;
+import li.cil.sedna.devicetree.DeviceTreeRegistry;
+import net.nestaida.mineriscraft.firmware.FirmwareFlashDevice;
+import net.nestaida.mineriscraft.firmware.FirmwareFlashDeviceProvider;
+import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
+import li.cil.sedna.api.DeviceBus;
+import li.cil.sedna.api.debug.CPUDebugInterface;
+import li.cil.sedna.api.device.PhysicalMemory;
+import li.cil.sedna.api.device.serial.SerialDevice;
+import li.cil.sedna.api.memory.MemoryAccessException;
+import li.cil.sedna.api.memory.MemoryMap;
+import li.cil.sedna.device.memory.Memory;
+import li.cil.sedna.device.serial.UART16550A;
+import li.cil.sedna.device.virtio.VirtIOBlockDevice;
+import li.cil.sedna.device.virtio.VirtIONetworkDevice;
+import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
+import net.nestaida.mineriscraft.iso.Iso9660Image;
+import li.cil.sedna.riscv.R5;
+import li.cil.sedna.riscv.R5Board;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.Objects;
+
+/**
+ * A single-hart RV64GC Sedna virtual platform.
+ *
+ * <p>Uses Sedna's R5Board for the CPU, CLINT, PLIC, system controller,
+ * boot trampoline and flattened device tree. MineRISCraft adds bounded RAM
+ * and a 16550A UART at the conventional QEMU virt address.</p>
+ */
+public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, AutoCloseable {
+    public static final long RAM_BASE = 0x80000000L;
+    public static final long UART_BASE = 0x10000000L;
+    public static final int UART_INTERRUPT = 10;
+    public static final long VIRTIO_BLOCK_BASE = 0x10001000L;
+    public static final int VIRTIO_BLOCK_INTERRUPT = 1;
+    public static final long VIRTIO_NETWORK_BASE = 0x10002000L;
+    public static final int VIRTIO_NETWORK_INTERRUPT = 2;
+    public static final long FIRMWARE_CODE_BASE = 0x20000000L;
+    public static final long FIRMWARE_VARIABLES_BASE = 0x22000000L;
+
+    private final PhysicalMemory ram;
+    private final R5Board board;
+    private final UART16550A uart;
+    private VirtIOBlockDevice virtioBlock;
+    private VirtIONetworkDevice virtioNetwork;
+    private FirmwareFlashDevice firmwareCode;
+    private FirmwareFlashDevice firmwareVariables;
+    private boolean firmwareInstalled;
+    private boolean bootStarted;
+    private boolean closed;
+
+    public SednaVm(int ramMiB, VmResourceLimits limits) {
+        Objects.requireNonNull(limits, "limits");
+        if (ramMiB < 1 || ramMiB > limits.maxGuestRamMiB()) {
+            throw new IllegalArgumentException("Guest RAM exceeds the configured per-VM limit.");
+        }
+        long bytes = (long) ramMiB * 1024L * 1024L;
+        if (bytes > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Sedna physical memory must fit in a signed Java int.");
+        }
+
+        Sedna.initialize();
+        DeviceTreeRegistry.putProvider(FirmwareFlashDevice.class, new FirmwareFlashDeviceProvider());
+        DeviceTreeRegistry.putProvider(VirtIOBlockDevice.class, new VirtIOBlockDeviceProvider());
+        DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
+        DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
+        board = new R5Board();
+        ram = Memory.create((int) bytes);
+        uart = new UART16550A();
+
+        if (!board.addDevice(RAM_BASE, ram)) {
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map guest RAM at 0x80000000.");
+        }
+        if (!board.addDevice(UART_BASE, uart)) {
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the guest 16550A UART.");
+        }
+
+        uart.getInterrupt().set(UART_INTERRUPT, board.getInterruptController());
+        board.setStandardOutputDevice(uart);
+        board.setBootArguments("console=ttyS0");
+
+        try {
+            board.getCpu().setXLEN(R5.XLEN_64);
+            board.initialize(RAM_BASE);
+            board.setRunning(true);
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(uart);
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not initialize the RISC-V virtual platform.", exception);
+        }
+    }
+
+    private void closeRamAfterConstructionFailure() {
+        try {
+            ram.close();
+        } catch (Exception ignored) {
+            // Preserve the construction failure.
+        }
+    }
+
+    /**
+     * Loads a bounded firmware or test payload into guest RAM.
+     * The platform boot trampoline starts at 0x1000 and jumps to RAM_BASE.
+     */
+    public synchronized void writePhysicalMemory(long address, byte[] data) {
+        ensureOpen();
+        Objects.requireNonNull(data, "data");
+        long offset = address - RAM_BASE;
+        if (address < RAM_BASE || offset > ram.getLength()
+                || data.length > ram.getLength() - offset) {
+            throw new IllegalArgumentException("Guest memory write is outside mapped RAM.");
+        }
+        try {
+            ram.store((int) offset, ByteBuffer.wrap(data));
+            board.getCpu().invalidateCaches();
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not write guest physical memory.", exception);
+        }
+    }
+
+
+    /**
+     * Installs OpenSBI in guest RAM and EDK2 code/variable images in the
+     * QEMU-virt-compatible pflash windows. Must be called before first guest step.
+     */
+    public synchronized void installFirmware(RiscVFirmwareBundle bundle) {
+        ensureOpen();
+        Objects.requireNonNull(bundle, "bundle");
+        if (bootStarted || firmwareInstalled) {
+            throw new IllegalStateException("Firmware can only be installed once, before guest execution.");
+        }
+
+        byte[] opensbiImage = bundle.opensbiImage();
+        writePhysicalMemory(RAM_BASE, opensbiImage);
+
+        FirmwareFlashDevice code = new FirmwareFlashDevice(bundle.edk2CodeImageBuffer(), true);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(bundle.edk2VariablesImageBuffer(), false);
+        if (!board.addDevice(FIRMWARE_CODE_BASE, code)) {
+            throw new IllegalStateException("Could not map EDK2 code flash at 0x20000000.");
+        }
+        if (!board.addDevice(FIRMWARE_VARIABLES_BASE, variables)) {
+            board.removeDevice(code);
+            throw new IllegalStateException("Could not map EDK2 variable flash at 0x22000000.");
+        }
+
+        try {
+            board.initialize(RAM_BASE);
+            firmwareCode = code;
+            firmwareVariables = variables;
+            firmwareInstalled = true;
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(variables);
+            board.removeDevice(code);
+            throw new IllegalStateException("Could not regenerate DTB for OpenSBI/EDK2 firmware.", exception);
+        }
+    }
+
+    public synchronized boolean isFirmwareInstalled() {
+        ensureOpen();
+        return firmwareInstalled;
+    }
+
+    public synchronized void attachIso(Iso9660Image image, VmTickBudget budget) {
+        ensureOpen();
+        if (bootStarted) {
+            throw new IllegalStateException("ISO media must be attached before guest firmware starts.");
+        }
+        if (virtioBlock != null) {
+            throw new IllegalStateException("A boot ISO is already attached.");
+        }
+        Iso9660BlockDevice backing = new Iso9660BlockDevice(image, budget);
+        VirtIOBlockDevice device = new VirtIOBlockDevice(board.getMemoryMap(), backing);
+        device.setMaxBytesPerThousandCycles(32);
+        if (!board.addDevice(VIRTIO_BLOCK_BASE, device)) {
+            try {
+                device.close();
+            } catch (IOException ignored) {
+            }
+            throw new IllegalStateException("Could not map the VirtIO block device.");
+        }
+        device.getInterrupt().set(VIRTIO_BLOCK_INTERRUPT, board.getInterruptController());
+        try {
+            board.initialize(RAM_BASE);
+            virtioBlock = device;
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(device);
+            try {
+                device.close();
+            } catch (IOException closeFailure) {
+                exception.addSuppressed(closeFailure);
+            }
+            throw new IllegalStateException("Could not update the guest device tree for the ISO.", exception);
+        }
+    }
+
+
+    public synchronized boolean detachIso() {
+        ensureOpen();
+        if (bootStarted || virtioBlock == null) {
+            return false;
+        }
+        VirtIOBlockDevice device = virtioBlock;
+        virtioBlock = null;
+        board.removeDevice(device);
+        try {
+            device.close();
+            board.initialize(RAM_BASE);
+            return true;
+        } catch (IOException | RuntimeException exception) {
+            throw new IllegalStateException("Could not detach the guest ISO device cleanly.", exception);
+        }
+    }
+
+
+    /**
+     * Adds the guest Ethernet interface before firmware starts. A host egress
+     * backend must consume frames from networkDevice() and enforce the shared
+     * byte budget before forwarding them.
+     */
+    public synchronized void attachNetworkDevice() {
+        ensureOpen();
+        if (bootStarted) {
+            throw new IllegalStateException("The network device must be attached before guest firmware starts.");
+        }
+        if (virtioNetwork != null) {
+            return;
+        }
+        VirtIONetworkDevice device = new VirtIONetworkDevice(board.getMemoryMap());
+        if (!board.addDevice(VIRTIO_NETWORK_BASE, device)) {
+            throw new IllegalStateException("Could not map the VirtIO network device.");
+        }
+        device.getInterrupt().set(VIRTIO_NETWORK_INTERRUPT, board.getInterruptController());
+        try {
+            board.initialize(RAM_BASE);
+            virtioNetwork = device;
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(device);
+            throw new IllegalStateException("Could not update the guest device tree for VirtIO network.", exception);
+        }
+    }
+
+    public synchronized boolean hasNetworkDevice() {
+        ensureOpen();
+        return virtioNetwork != null;
+    }
+
+    public synchronized VirtIONetworkDevice networkDevice() {
+        ensureOpen();
+        if (virtioNetwork == null) {
+            throw new IllegalStateException("No VirtIO network device is attached.");
+        }
+        return virtioNetwork;
+    }
+
+    public synchronized boolean hasIsoAttached() {
+        ensureOpen();
+        return virtioBlock != null;
+    }
+
+    @Override
+    public synchronized VmExecutionScheduler.StepResult executeOneInstruction() {
+        if (closed || board.getCpu().isHalted()) {
+            return VmExecutionScheduler.StepResult.HALTED;
+        }
+        bootStarted = true;
+        // Debug stepping executes exactly one instruction; board.step(0) then
+        // updates CLINT/UART device state without allowing the CPU to run ahead.
+        board.getCpu().getDebugInterface().step();
+        board.step(0);
+        return board.getCpu().isHalted()
+                ? VmExecutionScheduler.StepResult.HALTED
+                : VmExecutionScheduler.StepResult.EXECUTED;
+    }
+
+    public synchronized long instructionsRetired() {
+        ensureOpen();
+        return board.getCpu().getInstructionsRetired();
+    }
+
+    public synchronized long programCounter() {
+        ensureOpen();
+        return board.getCpu().getDebugInterface().getProgramCounter();
+    }
+
+    public synchronized long[] generalRegisters() {
+        ensureOpen();
+        return board.getCpu().getGeneralRegisters().clone();
+    }
+
+    public synchronized CPUDebugInterface debugInterface() {
+        ensureOpen();
+        return board.getCpu().getDebugInterface();
+    }
+
+    public synchronized MemoryMap memoryMap() {
+        ensureOpen();
+        return board.getMemoryMap();
+    }
+
+    public DeviceBus deviceBus() {
+        ensureOpen();
+        return board.getDeviceBus();
+    }
+
+    public SerialDevice serialDevice() {
+        ensureOpen();
+        return uart;
+    }
+
+    public synchronized boolean writeSerialInput(byte[] input) {
+        ensureOpen();
+        Objects.requireNonNull(input, "input");
+        for (byte value : input) {
+            if (!uart.canPutByte()) {
+                return false;
+            }
+            uart.putByte(value);
+        }
+        return true;
+    }
+
+    public synchronized byte[] readSerialOutput(int maximumBytes) {
+        ensureOpen();
+        if (maximumBytes < 0) {
+            throw new IllegalArgumentException("Maximum byte count must not be negative.");
+        }
+        byte[] result = new byte[maximumBytes];
+        int count = 0;
+        while (count < maximumBytes) {
+            int value = uart.read();
+            if (value < 0) {
+                break;
+            }
+            result[count++] = (byte) value;
+        }
+        return java.util.Arrays.copyOf(result, count);
+    }
+
+    public synchronized boolean isHalted() {
+        return closed || board.getCpu().isHalted();
+    }
+
+    private void ensureOpen() {
+        if (closed) {
+            throw new IllegalStateException("Guest VM is closed.");
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        board.setRunning(false);
+        RuntimeException failure = null;
+
+        if (virtioBlock != null) {
+            board.removeDevice(virtioBlock);
+            try {
+                virtioBlock.close();
+            } catch (IOException exception) {
+                failure = new IllegalStateException("Failed to close the guest ISO block device.", exception);
+            }
+            virtioBlock = null;
+        }
+        if (virtioNetwork != null) {
+            board.removeDevice(virtioNetwork);
+            virtioNetwork = null;
+        }
+        board.removeDevice(uart);
+        if (firmwareVariables != null) {
+            board.removeDevice(firmwareVariables);
+            firmwareVariables = null;
+        }
+        if (firmwareCode != null) {
+            board.removeDevice(firmwareCode);
+            firmwareCode = null;
+        }
+        board.removeDevice(ram);
+        try {
+            ram.close();
+        } catch (Exception exception) {
+            RuntimeException memoryFailure =
+                    new IllegalStateException("Failed to release guest RAM.", exception);
+            if (failure == null) {
+                failure = memoryFailure;
+            } else {
+                failure.addSuppressed(memoryFailure);
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+}

@@ -1,0 +1,46 @@
+package net.nestaida.mineriscraft.vm;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class VmRuntimeManagerTest {
+    @Test
+    void createsRunsAndReleasesSednaGuest() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 16, 4096, 4096);
+        try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+            UUID owner = UUID.randomUUID();
+            var handle = manager.create(owner, 16).orElseThrow();
+            assertEquals(1, manager.activeCount());
+            assertEquals(16, manager.reservedRamMiB());
+            assertTrue(manager.getVm(handle.id()).orElseThrow().hasNetworkDevice());
+
+            SednaVm vm = manager.getVm(handle.id()).orElseThrow();
+            vm.writePhysicalMemory(SednaVm.RAM_BASE,
+                    new byte[]{(byte) 0x93, 0x00, (byte) 0xA0, 0x02});
+            var tick = manager.tick(1);
+            assertEquals(1, tick.executedInstructions());
+            assertEquals(42, vm.generalRegisters()[1]);
+
+            assertTrue(manager.closeGuest(handle.id()));
+            assertFalse(manager.closeGuest(handle.id()));
+            assertEquals(0, manager.activeCount());
+            assertEquals(0, manager.reservedRamMiB());
+        }
+    }
+
+    @Test
+    void enforcesServerAndOwnerGuestCountLimits() {
+        VmRuntimeManager manager = new VmRuntimeManager(VmResourceLimits.multiplayerDefaults());
+        try {
+            UUID owner = UUID.randomUUID();
+            assertTrue(manager.create(owner, 128).isPresent());
+            assertTrue(manager.create(owner, 128).isEmpty());
+            assertTrue(manager.create(UUID.randomUUID(), 128).isEmpty());
+        } finally {
+            manager.close();
+        }
+    }
+}

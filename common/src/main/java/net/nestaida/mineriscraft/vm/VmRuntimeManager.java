@@ -1,0 +1,213 @@
+package net.nestaida.mineriscraft.vm;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.io.IOException;
+import java.nio.file.Path;
+import net.nestaida.mineriscraft.iso.Iso9660Image;
+import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
+import net.nestaida.mineriscraft.net.GuestNetworkBridge;
+
+/**
+ * Owns the complete server-side lifecycle for Sedna guests: reservation,
+ * allocation, scheduler registration, halt/fault cleanup and RAM release.
+ *
+ * <p>All methods are intended to be called from the logical server thread.</p>
+ */
+public final class VmRuntimeManager implements AutoCloseable {
+    private final VmResourceLimits limits;
+    private final VmReservationManager reservations;
+    private final VmExecutionScheduler scheduler;
+    private final Map<UUID, RunningGuest> guests = new LinkedHashMap<>();
+    private boolean closed;
+
+    public VmRuntimeManager(VmResourceLimits limits) {
+        this.limits = Objects.requireNonNull(limits, "limits");
+        reservations = new VmReservationManager(limits);
+        scheduler = new VmExecutionScheduler(limits);
+    }
+
+    public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB) {
+        ensureOpen();
+        Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
+        if (reservation.isEmpty()) {
+            return Optional.empty();
+        }
+
+        VmReservationManager.Reservation slot = reservation.get();
+        SednaVm vm = null;
+        try {
+            vm = new SednaVm(ramMiB, limits);
+            vm.attachNetworkDevice();
+            if (!scheduler.register(slot.id(), vm)) {
+                vm.close();
+                reservations.release(slot.id());
+                return Optional.empty();
+            }
+            guests.put(slot.id(), new RunningGuest(slot, vm));
+            return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
+        } catch (RuntimeException exception) {
+            if (vm != null) {
+                try {
+                    vm.close();
+                } catch (RuntimeException closeFailure) {
+                    exception.addSuppressed(closeFailure);
+                }
+            }
+            reservations.release(slot.id());
+            throw exception;
+        }
+    }
+
+
+
+    /**
+     * Installs administrator-built OpenSBI/EDK2 images before the guest boots.
+     */
+    public synchronized boolean installFirmware(UUID guestId, Path firmwareDirectory) throws IOException {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        guest.vm().installFirmware(RiscVFirmwareBundle.load(firmwareDirectory));
+        return true;
+    }
+
+    /**
+     * Attach an administrator-selected ISO before the guest executes its first
+     * instruction. The VM's DTB is regenerated so firmware can discover VirtIO.
+     */
+    public synchronized boolean attachIso(UUID guestId, Path isoPath, long maxIsoBytes) throws IOException {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        Iso9660Image image = Iso9660Image.open(isoPath, maxIsoBytes);
+        try {
+            if (image.efiBootEntry().isEmpty()) {
+                throw new IOException("The ISO does not contain a bootable EFI El Torito entry.");
+            }
+            guest.vm().attachIso(image, scheduler.budget());
+            return true;
+        } catch (IOException | RuntimeException exception) {
+            try {
+                image.close();
+            } catch (IOException closeFailure) {
+                exception.addSuppressed(closeFailure);
+            }
+            throw exception;
+        }
+    }
+
+    public synchronized boolean detachIso(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest != null && guest.vm().detachIso();
+    }
+
+
+
+    public synchronized Optional<GuestNetworkBridge> createNetworkBridge(
+            UUID guestId, GuestNetworkBridge.FrameSink sink) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null || !guest.vm().hasNetworkDevice()) {
+            return Optional.empty();
+        }
+        return Optional.of(new GuestNetworkBridge(
+                guest.vm().networkDevice(), scheduler.budget(), sink));
+    }
+
+    public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return Optional.empty();
+        }
+        VmReservationManager.Reservation reservation = guest.reservation();
+        return Optional.of(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB()));
+    }
+
+    public synchronized Optional<SednaVm> getVm(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest == null ? Optional.empty() : Optional.of(guest.vm());
+    }
+
+    public synchronized boolean closeGuest(UUID guestId) {
+        RunningGuest guest = guests.remove(guestId);
+        if (guest == null) {
+            return false;
+        }
+        scheduler.unregister(guestId);
+        try {
+            guest.vm().close();
+        } finally {
+            reservations.release(guestId);
+        }
+        return true;
+    }
+
+    public synchronized VmExecutionScheduler.TickResult tick(long serverTick) {
+        ensureOpen();
+        VmExecutionScheduler.TickResult result = scheduler.tick(serverTick);
+        for (UUID haltedId : result.haltedGuests()) {
+            closeGuest(haltedId);
+        }
+        for (VmExecutionScheduler.GuestFailure failure : result.failures()) {
+            closeGuest(failure.guestId());
+        }
+        return result;
+    }
+
+    public synchronized int activeCount() {
+        return guests.size();
+    }
+
+    public synchronized int reservedRamMiB() {
+        return reservations.reservedRamMiB();
+    }
+
+    private void ensureOpen() {
+        if (closed) {
+            throw new IllegalStateException("VM runtime manager is closed.");
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        List<UUID> ids = new ArrayList<>(guests.keySet());
+        RuntimeException failure = null;
+        for (UUID id : ids) {
+            try {
+                closeGuest(id);
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    public record GuestHandle(UUID id, UUID ownerId, int ramMiB) {
+    }
+
+    private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm) {
+    }
+}
