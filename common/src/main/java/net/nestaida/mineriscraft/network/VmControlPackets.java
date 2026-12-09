@@ -27,9 +27,13 @@ public final class VmControlPackets {
             new ResourceLocation(MineRISCraft.MOD_ID, "create_vm");
     private static final ResourceLocation CLOSE_VM =
             new ResourceLocation(MineRISCraft.MOD_ID, "close_vm");
+    private static final ResourceLocation VM_STATUS =
+            new ResourceLocation(MineRISCraft.MOD_ID, "vm_status");
     private static final long MAX_ISO_BYTES = 2L * 1024 * 1024 * 1024;
 
     private static boolean initialized;
+    private static boolean clientInitialized;
+    private static volatile String lastStatus = "";
 
     private VmControlPackets() {
     }
@@ -52,6 +56,30 @@ public final class VmControlPackets {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
             context.queue(() -> closeVm(player, guestId));
         });
+    }
+
+
+    public static synchronized void initializeClient() {
+        if (clientInitialized) {
+            return;
+        }
+        clientInitialized = true;
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, (buffer, context) -> {
+            String message = buffer.readUtf(256);
+            context.queue(() -> lastStatus = message);
+        });
+    }
+
+    public static String lastStatusOr(String fallback) {
+        String value = lastStatus;
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static void report(ServerPlayer player, String message) {
+        player.sendSystemMessage(Component.literal(message));
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        buffer.writeUtf(message, 256);
+        NetworkManager.sendToPlayer(player, VM_STATUS, buffer);
     }
 
     /** Client entry point for the create-VM control packet. */
@@ -77,17 +105,17 @@ public final class VmControlPackets {
         }
         MinecraftServer server = serverPlayer.serverLevel().getServer();
         if (ramMiB < 64 || ramMiB > 512 || ramMiB % 64 != 0) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: RAM must be 64–512 MiB in 64 MiB increments."));
+            report(serverPlayer, "MineRISCraft: RAM must be 64–512 MiB in 64 MiB increments.");
             return;
         }
         if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft VM creation requires operator permission."));
+            report(serverPlayer, "MineRISCraft VM creation requires operator permission.");
             return;
         }
 
         VmServerIntegration.ServerState state = VmServerIntegration.get(server);
         if (state == null) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft server runtime is not available."));
+            report(serverPlayer, "MineRISCraft server runtime is not available.");
             return;
         }
 
@@ -98,14 +126,14 @@ public final class VmControlPackets {
                 throw new IOException("ISO file is missing or exceeds the 2 GiB server limit.");
             }
         } catch (IOException | RuntimeException exception) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: " + exception.getMessage()));
+            report(serverPlayer, "MineRISCraft: " + exception.getMessage());
             return;
         }
 
         VmRuntimeManager manager = state.manager();
         Optional<VmRuntimeManager.GuestHandle> created = manager.create(serverPlayer.getUUID(), ramMiB);
         if (created.isEmpty()) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: VM quota or RAM limit reached."));
+            report(serverPlayer, "MineRISCraft: VM quota or RAM limit reached.");
             return;
         }
 
@@ -113,12 +141,12 @@ public final class VmControlPackets {
         try {
             manager.installFirmware(guest.id(), state.firmwareDirectory());
             manager.attachIso(guest.id(), isoPath, MAX_ISO_BYTES);
-            serverPlayer.sendSystemMessage(Component.literal(
-                    "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM)."));
+            report(serverPlayer,
+                    "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
         } catch (IOException | RuntimeException exception) {
             manager.closeGuest(guest.id());
             MineRISCraft.LOGGER.warn("Rejected MineRISCraft VM boot request from {}.", serverPlayer.getGameProfile().getName(), exception);
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: VM boot setup failed: " + exception.getMessage()));
+            report(serverPlayer, "MineRISCraft: VM boot setup failed: " + exception.getMessage());
         }
     }
 
@@ -157,15 +185,15 @@ public final class VmControlPackets {
         VmRuntimeManager manager = state.manager();
         Optional<VmRuntimeManager.GuestHandle> guest = manager.getHandle(guestId);
         if (guest.isEmpty()) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: VM not found."));
+            report(serverPlayer, "MineRISCraft: VM not found.");
             return;
         }
         boolean operator = server.getPlayerList().isOp(serverPlayer.getGameProfile());
         if (!operator && !guest.get().ownerId().equals(serverPlayer.getUUID())) {
-            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: You do not own this VM."));
+            report(serverPlayer, "MineRISCraft: You do not own this VM.");
             return;
         }
         manager.closeGuest(guestId);
-        serverPlayer.sendSystemMessage(Component.literal("MineRISCraft VM stopped: " + guestId));
+        report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
     }
 }
