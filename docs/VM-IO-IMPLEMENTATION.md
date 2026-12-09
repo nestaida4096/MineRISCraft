@@ -6,7 +6,7 @@ This document records the current implementation on `feature/xml-vm-manager-ui`.
 
 ### UART console
 - The existing 16550A UART remains mapped at `0x10000000`, PLIC source 10.
-- The server drains at most 256 UART output bytes per VM every two server ticks.
+- The VM worker samples up to 256 UART output bytes per VM every 50 ms; the server sends queued output when its packet pump runs.
 - Output is sent only to the VM owner's currently connected player.
 - Console input is limited to 256 characters, receives a CR terminator, and is accepted only from the VM owner or an operator.
 - Client output is kept in a bounded per-VM text buffer (8 KiB, at most 32 VMs).
@@ -63,7 +63,7 @@ Important: this is a custom MMIO PCM endpoint, not the standard VirtIO-Sound dev
 - Framebuffer memory is copied and reduced to a 160x120 PNG thumbnail by the VM worker once per second. Only the newest pending frame is retained per guest.
 - The server tick thread now only drains these bounded mailboxes, applies the shared network-byte budget, resolves the owning player and sends packets. It no longer reads UART/framebuffer/audio device state or performs PNG encoding.
 - Mailboxes are cleared when the worker shuts down. Entries for guests removed by halt/fault/close are pruned during sampling.
-- The VM runtime manager serializes worker CPU steps, worker-side device sampling and server-thread guest operations. This avoids concurrent Sedna device access, but a large framebuffer copy/PNG encode can briefly delay a CPU slice because the manager lock is shared.
+- The scheduler registry is protected separately from the runtime-manager lock, so the whole instruction slice does not hold the manager lock and does not block ordinary server-side VM lookups. Each Sedna VM operation is synchronized on that VM, preventing simultaneous CPU/device access. A framebuffer copy/PNG encode still briefly pauses that guest's next instruction while its VM lock is held.
 
 ## Not yet complete
 
