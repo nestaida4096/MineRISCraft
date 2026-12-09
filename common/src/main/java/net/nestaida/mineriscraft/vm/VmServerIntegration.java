@@ -33,6 +33,7 @@ public final class VmServerIntegration {
         Path configRoot = server.getServerDirectory().resolve("config").resolve("mineriscraft");
         Path firmwareDirectory = configRoot.resolve("firmware");
         Path isoDirectory = configRoot.resolve("isos");
+        Path configFile = configRoot.resolve("server.properties");
         try {
             Files.createDirectories(firmwareDirectory);
             Files.createDirectories(isoDirectory);
@@ -40,10 +41,18 @@ public final class VmServerIntegration {
             MineRISCraft.LOGGER.error("Could not create MineRISCraft server data directories.", exception);
         }
 
+        VmServerConfig config;
+        try {
+            config = VmServerConfig.loadOrCreate(configFile);
+        } catch (IOException exception) {
+            MineRISCraft.LOGGER.error("Invalid MineRISCraft server configuration; VM creation is disabled.", exception);
+            config = VmServerConfig.disabledDefaults();
+        }
+
         synchronized (SERVERS) {
             SERVERS.put(server, new ServerState(
-                    new VmRuntimeManager(VmResourceLimits.multiplayerDefaults()),
-                    firmwareDirectory, isoDirectory));
+                    new VmRuntimeManager(config.limits()),
+                    firmwareDirectory, isoDirectory, config));
         }
         MineRISCraft.LOGGER.info("MineRISCraft VM runtime attached to the dedicated/integrated server.");
     }
@@ -85,12 +94,15 @@ public final class VmServerIntegration {
         private final VmRuntimeManager manager;
         private final Path firmwareDirectory;
         private final Path isoDirectory;
+        private final VmServerConfig config;
         private long tick;
 
-        private ServerState(VmRuntimeManager manager, Path firmwareDirectory, Path isoDirectory) {
+        private ServerState(VmRuntimeManager manager, Path firmwareDirectory, Path isoDirectory,
+                            VmServerConfig config) {
             this.manager = manager;
             this.firmwareDirectory = firmwareDirectory;
             this.isoDirectory = isoDirectory;
+            this.config = config;
         }
 
         public VmRuntimeManager manager() {
@@ -103,6 +115,10 @@ public final class VmServerIntegration {
 
         public Path isoDirectory() {
             return isoDirectory;
+        }
+
+        public VmServerConfig config() {
+            return config;
         }
     }
 }
