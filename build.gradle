@@ -18,6 +18,9 @@ architectury {
 allprojects {
     group = rootProject.maven_group
     version = "${rootProject.mod_version}+mc${rootProject.minecraft_version}"
+    tasks.withType(AbstractArchiveTask).configureEach {
+        archiveBaseName.set(rootProject.archives_base_name)
+    }
     repositories {
         mavenCentral()
         maven { url = "https://maven.architectury.dev/" }
