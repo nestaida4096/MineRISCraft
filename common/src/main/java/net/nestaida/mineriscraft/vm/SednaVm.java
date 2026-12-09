@@ -9,6 +9,9 @@ import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.api.memory.MemoryMap;
 import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.device.serial.UART16550A;
+import li.cil.sedna.device.virtio.VirtIOBlockDevice;
+import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
+import net.nestaida.mineriscraft.iso.Iso9660Image;
 import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5Board;
 
@@ -27,10 +30,14 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final long RAM_BASE = 0x80000000L;
     public static final long UART_BASE = 0x10000000L;
     public static final int UART_INTERRUPT = 10;
+    public static final long VIRTIO_BLOCK_BASE = 0x10001000L;
+    public static final int VIRTIO_BLOCK_INTERRUPT = 1;
 
     private final PhysicalMemory ram;
     private final R5Board board;
     private final UART16550A uart;
+    private VirtIOBlockDevice virtioBlock;
+    private boolean bootStarted;
     private boolean closed;
 
     public SednaVm(int ramMiB, VmResourceLimits limits) {
@@ -102,11 +109,50 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
+    public synchronized void attachIso(Iso9660Image image, VmTickBudget budget) {
+        ensureOpen();
+        if (bootStarted) {
+            throw new IllegalStateException("ISO media must be attached before guest firmware starts.");
+        }
+        if (virtioBlock != null) {
+            throw new IllegalStateException("A boot ISO is already attached.");
+        }
+        Iso9660BlockDevice backing = new Iso9660BlockDevice(image, budget);
+        VirtIOBlockDevice device = new VirtIOBlockDevice(board.getMemoryMap(), backing);
+        device.setMaxBytesPerThousandCycles(32);
+        if (!board.addDevice(VIRTIO_BLOCK_BASE, device)) {
+            try {
+                device.close();
+            } catch (IOException ignored) {
+            }
+            throw new IllegalStateException("Could not map the VirtIO block device.");
+        }
+        device.getInterrupt().set(VIRTIO_BLOCK_INTERRUPT, board.getInterruptController());
+        try {
+            board.initialize(RAM_BASE);
+            virtioBlock = device;
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(device);
+            try {
+                device.close();
+            } catch (IOException closeFailure) {
+                exception.addSuppressed(closeFailure);
+            }
+            throw new IllegalStateException("Could not update the guest device tree for the ISO.", exception);
+        }
+    }
+
+    public synchronized boolean hasIsoAttached() {
+        ensureOpen();
+        return virtioBlock != null;
+    }
+
     @Override
     public synchronized VmExecutionScheduler.StepResult executeOneInstruction() {
         if (closed || board.getCpu().isHalted()) {
             return VmExecutionScheduler.StepResult.HALTED;
         }
+        bootStarted = true;
         // Debug stepping executes exactly one instruction; board.step(0) then
         // updates CLINT/UART device state without allowing the CPU to run ahead.
         board.getCpu().getDebugInterface().step();
@@ -197,6 +243,15 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
         closed = true;
         board.setRunning(false);
+        if (virtioBlock != null) {
+            board.removeDevice(virtioBlock);
+            try {
+                virtioBlock.close();
+            } catch (IOException exception) {
+                throw new IllegalStateException("Failed to close the guest ISO block device.", exception);
+            }
+            virtioBlock = null;
+        }
         board.removeDevice(uart);
         board.removeDevice(ram);
         try {
