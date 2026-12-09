@@ -59,6 +59,13 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private boolean firmwareInstalled;
     private boolean bootStarted;
     private boolean closed;
+    private long executionBatches;
+    private long executionNanos;
+    private long lastBatchNanos;
+    private long maxBatchNanos;
+    private long lastBatchRetired;
+    private long lastBatchStartPc;
+    private long lastBatchEndPc;
 
     public SednaVm(int ramMiB, VmResourceLimits limits) {
         Objects.requireNonNull(limits, "limits");
@@ -360,6 +367,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
 
         bootStarted = true;
+        long batchStarted = System.nanoTime();
+        long startPc = board.getCpu().getDebugInterface().getProgramCounter();
         long before = board.getCpu().getInstructionsRetired();
 
         // R5Board.step(cycles) enters Sedna's normal interpreter loop. Sedna
@@ -368,6 +377,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         board.step(maximumInstructions);
 
         long retired = Math.max(0L, board.getCpu().getInstructionsRetired() - before);
+        long endPc = board.getCpu().getDebugInterface().getProgramCounter();
+        long elapsed = Math.max(0L, System.nanoTime() - batchStarted);
+        executionBatches++;
+        executionNanos = Math.addExact(executionNanos, elapsed);
+        lastBatchNanos = elapsed;
+        maxBatchNanos = Math.max(maxBatchNanos, elapsed);
+        lastBatchRetired = retired;
+        lastBatchStartPc = startPc;
+        lastBatchEndPc = endPc;
+
         // Sedna 2.1's R5CPU interface does not expose isHalted().
         // R5Board's running flag is the supported platform stop signal.
         boolean halted = !board.isRunning();
@@ -377,6 +396,17 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public synchronized long instructionsRetired() {
         ensureOpen();
         return board.getCpu().getInstructionsRetired();
+    }
+
+    public synchronized ExecutionMetrics executionMetrics() {
+        ensureOpen();
+        return new ExecutionMetrics(executionBatches, executionNanos, lastBatchNanos,
+                maxBatchNanos, lastBatchRetired, lastBatchStartPc, lastBatchEndPc);
+    }
+
+    public record ExecutionMetrics(long batches, long totalNanos, long lastBatchNanos,
+                                   long maxBatchNanos, long lastBatchRetired,
+                                   long lastBatchStartPc, long lastBatchEndPc) {
     }
 
     public synchronized long programCounter() {
