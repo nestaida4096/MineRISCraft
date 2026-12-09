@@ -94,7 +94,7 @@ public final class VmRuntimeManager implements AutoCloseable {
             }
             guest.vm().attachIso(image, scheduler.budget());
             return true;
-        } catch (RuntimeException exception) {
+        } catch (IOException | RuntimeException exception) {
             try {
                 image.close();
             } catch (IOException closeFailure) {
