@@ -47,6 +47,15 @@ Important: this is the host-side software framebuffer and preview path. It is no
 
 Important: this is a custom MMIO PCM endpoint, not the standard VirtIO-Sound device. A guest firmware/OS driver is still required to discover this ABI and write PCM samples. The Java Sound path is separate from Minecraft's normal sound mixer and may not be available on every client audio environment.
 
+## VM execution scheduling
+
+- Guest CPU execution now runs on a dedicated daemon worker named `MineRISCraft-VM-CPU`, not inside `SERVER_POST`.
+- The worker uses 2.5 ms fixed-delay slices. Up to 20 slices share one monotonic 50 ms accounting interval.
+- Each slice is capped at one twentieth of `maxInstructionsPerTick`; the full interval remains capped by the configured instruction, disk and network budgets.
+- The scheduler remains round-robin across guests. Sedna VM operations are serialized through the runtime manager and VM methods, so a worker slice can briefly contend with a server-thread device operation. The slice cap bounds, but does not eliminate, that contention.
+- UART, framebuffer and PCM polling still run from the Minecraft server tick because packet sending and player lookup must remain on the logical server thread. VM CPU execution no longer waits for those polls.
+- Server shutdown stops and joins the worker before releasing guest devices and RAM.
+
 ## Not yet complete
 
 - A firmware-side UEFI GOP driver for the MineRISCraft framebuffer.
