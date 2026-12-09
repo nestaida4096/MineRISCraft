@@ -125,6 +125,17 @@ public final class VmRuntimeManager implements AutoCloseable {
                 guest.vm().networkDevice(), scheduler.budget(), sink));
     }
 
+    /** Returns a stable snapshot of currently registered guests. */
+    public synchronized List<GuestHandle> listHandles() {
+        ensureOpen();
+        List<GuestHandle> result = new ArrayList<>(guests.size());
+        for (RunningGuest guest : guests.values()) {
+            VmReservationManager.Reservation reservation = guest.reservation();
+            result.add(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB()));
+        }
+        return List.copyOf(result);
+    }
+
     public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
