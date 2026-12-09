@@ -159,6 +159,17 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.hasAudioDevice()));
     }
 
+    public synchronized int queuedAudioBytes(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest == null ? 0 : guest.vm().queuedAudioBytes();
+    }
+
+    public synchronized boolean tryConsumeNetworkBytes(long amount) {
+        ensureOpen();
+        return scheduler.budget().tryConsumeNetworkBytes(amount);
+    }
+
     public synchronized byte[] drainAudio(UUID guestId, int maximumBytes) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
