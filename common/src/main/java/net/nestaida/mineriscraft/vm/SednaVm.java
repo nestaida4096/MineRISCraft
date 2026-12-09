@@ -103,6 +103,14 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         virtioKeyboard = keyboard;
 
         framebuffer = new GuestFramebufferDevice();
+        if (!board.addDevice(FRAMEBUFFER_BASE, framebuffer)) {
+            board.removeDevice(keyboard);
+            board.removeDevice(uart);
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the guest framebuffer.");
+        }
+
         audioDevice = new GuestPcmAudioDevice();
         if (!board.addDevice(AUDIO_BASE, audioDevice)) {
             board.removeDevice(framebuffer);
@@ -111,14 +119,6 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             board.removeDevice(ram);
             closeRamAfterConstructionFailure();
             throw new IllegalStateException("Could not map the guest PCM audio device.");
-        }
-
-        if (!board.addDevice(FRAMEBUFFER_BASE, framebuffer)) {
-            board.removeDevice(keyboard);
-            board.removeDevice(uart);
-            board.removeDevice(ram);
-            closeRamAfterConstructionFailure();
-            throw new IllegalStateException("Could not map the guest framebuffer.");
         }
 
         uart.getInterrupt().set(UART_INTERRUPT, board.getInterruptController());
@@ -130,6 +130,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             board.initialize(RAM_BASE);
             board.setRunning(true);
         } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(audioDevice);
+            board.removeDevice(framebuffer);
+            board.removeDevice(virtioKeyboard);
             board.removeDevice(uart);
             board.removeDevice(ram);
             closeRamAfterConstructionFailure();
