@@ -33,6 +33,23 @@ class VmExecutionSchedulerTest {
     }
 
     @Test
+    void boundsEachWorkerSliceWithoutResettingTheSharedIntervalBudget() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 128, 128, 5, 1024, 1024);
+        VmExecutionScheduler scheduler = new VmExecutionScheduler(limits);
+        AtomicInteger steps = new AtomicInteger();
+        assertTrue(scheduler.register(UUID.randomUUID(), () -> {
+            steps.incrementAndGet();
+            return VmExecutionScheduler.StepResult.EXECUTED;
+        }));
+
+        assertEquals(2, scheduler.tick(20, 2).executedInstructions());
+        assertEquals(3, scheduler.tick(20, 3).executedInstructions());
+        assertEquals(0, scheduler.tick(20, 2).executedInstructions());
+        assertEquals(5, steps.get());
+        assertEquals(5, scheduler.tick(21, 5).executedInstructions());
+    }
+
+    @Test
     void removesHaltedAndFaultedGuestsWithoutStoppingOthers() {
         VmExecutionScheduler scheduler = new VmExecutionScheduler(
                 new VmResourceLimits(3, 3, 128, 384, 20, 1024, 1024));
