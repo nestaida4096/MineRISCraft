@@ -156,6 +156,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.isHalted(),
                 vm.programCounter(),
                 vm.instructionsRetired(),
+                vm.executionMetrics(),
                 vm.hasFirmwareInstalled(),
                 vm.hasIsoAttached(),
                 vm.hasNetworkDevice(),
@@ -305,6 +306,7 @@ public final class VmRuntimeManager implements AutoCloseable {
 
     public record GuestInfo(GuestHandle handle, long uptimeSeconds, boolean halted,
                             long programCounter, long instructionsRetired,
+                            SednaVm.ExecutionMetrics executionMetrics,
                             boolean firmwareInstalled, boolean isoAttached,
                             boolean networkAttached, boolean keyboardAttached,
                             boolean framebufferAttached, boolean audioAttached) {
