@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class VmRuntimeManagerTest {
     @Test
     void createsRunsAndReleasesSednaGuest() {
-        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 16, 4096, 4096);
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 1, 4096, 4096);
         try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
             UUID owner = UUID.randomUUID();
             var handle = manager.create(owner, 16).orElseThrow();
