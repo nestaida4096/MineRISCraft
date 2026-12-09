@@ -10,11 +10,12 @@ This document records the current implementation on `feature/xml-vm-manager-ui`.
 - Output is sent only to the VM owner's currently connected player.
 - Console input is limited to 256 characters, receives a CR terminator, and is accepted only from the VM owner or an operator.
 - Client output is kept in a bounded per-VM text buffer (8 KiB, at most 32 VMs).
+- The VM manager opens a separate console screen for output, text input and opt-in keyboard capture.
 
 ### VirtIO keyboard
 - Sedna's VirtIO input keyboard is mapped at `0x10003000`, PLIC source 3.
 - Its device-tree provider advertises a VirtIO-MMIO transport.
-- The VM screen forwards a basic GLFW-to-Linux-evdev key mapping only after the user explicitly enables the Keyboard capture toggle. Text fields retain normal text editing.
+- The dedicated UART console screen forwards a basic GLFW-to-Linux-evdev key mapping only after the user explicitly enables the Keyboard capture toggle. Its text field retains normal text editing.
 - Keyboard packets contain a guest UUID, evdev key code and pressed/released state. The server checks VM ownership/operator permission before injection.
 
 ### Device inventory
