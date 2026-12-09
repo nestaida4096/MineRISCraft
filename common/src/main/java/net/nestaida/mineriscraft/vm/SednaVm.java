@@ -8,6 +8,7 @@ import li.cil.sedna.memory.SimpleMemoryMap;
 import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5CPU;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
@@ -62,8 +63,12 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
                 || data.length > ram.getLength() - offset) {
             throw new IllegalArgumentException("Guest memory write is outside mapped RAM.");
         }
-        ram.store((int) offset, ByteBuffer.wrap(data));
-        cpu.invalidateCaches();
+        try {
+            ram.store((int) offset, ByteBuffer.wrap(data));
+            cpu.invalidateCaches();
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not write guest physical memory.", exception);
+        }
     }
 
     @Override
