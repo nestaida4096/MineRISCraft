@@ -239,6 +239,13 @@ public final class VmRuntimeManager implements AutoCloseable {
     public record GuestHandle(UUID id, UUID ownerId, int ramMiB) {
     }
 
-    private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm) {
+    public record GuestInfo(GuestHandle handle, long uptimeSeconds, boolean halted,
+                            long programCounter, long instructionsRetired,
+                            boolean firmwareInstalled, boolean isoAttached,
+                            boolean networkAttached) {
+    }
+
+    private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm,
+                                long createdAtNanos) {
     }
 }
