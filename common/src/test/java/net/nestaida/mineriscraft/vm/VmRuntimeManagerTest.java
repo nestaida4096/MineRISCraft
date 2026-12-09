@@ -15,6 +15,7 @@ class VmRuntimeManagerTest {
             var handle = manager.create(owner, 16).orElseThrow();
             assertEquals(1, manager.activeCount());
             assertEquals(16, manager.reservedRamMiB());
+            assertTrue(manager.getVm(handle.id()).orElseThrow().hasNetworkDevice());
 
             SednaVm vm = manager.getVm(handle.id()).orElseThrow();
             vm.writePhysicalMemory(SednaVm.RAM_BASE,
