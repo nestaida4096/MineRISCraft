@@ -51,6 +51,14 @@ public final class VmExecutionScheduler {
      * thread; guest callbacks must not perform blocking host I/O.
      */
     public TickResult tick(long serverTick) {
+        return tick(serverTick, Long.MAX_VALUE);
+    }
+
+    /** Runs one bounded execution slice without exceeding the shared interval budget. */
+    public TickResult tick(long serverTick, long maximumInstructions) {
+        if (maximumInstructions < 1) {
+            throw new IllegalArgumentException("Maximum instructions per slice must be positive.");
+        }
         budget.beginTick(serverTick);
         if (guests.isEmpty()) {
             return new TickResult(0, List.of(), List.of());
@@ -62,7 +70,7 @@ public final class VmExecutionScheduler {
         long executed = 0;
         int idleVisits = 0;
 
-        while (budget.remainingInstructions() > 0 && !active.isEmpty()
+        while (executed < maximumInstructions && budget.remainingInstructions() > 0 && !active.isEmpty()
                 && idleVisits < active.size()) {
             if (roundRobinCursor >= active.size()) {
                 roundRobinCursor = 0;
