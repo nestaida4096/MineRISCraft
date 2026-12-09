@@ -14,7 +14,7 @@ This document records the current implementation on `feature/xml-vm-manager-ui`.
 ### VirtIO keyboard
 - Sedna's VirtIO input keyboard is mapped at `0x10003000`, PLIC source 3.
 - Its device-tree provider advertises a VirtIO-MMIO transport.
-- The VM screen forwards a basic GLFW-to-Linux-evdev key mapping while a VM is selected. The console text field retains normal text editing.
+- The VM screen forwards a basic GLFW-to-Linux-evdev key mapping only after the user explicitly enables the Keyboard capture toggle. Text fields retain normal text editing.
 - Keyboard packets contain a guest UUID, evdev key code and pressed/released state. The server checks VM ownership/operator permission before injection.
 
 ### Device inventory
@@ -31,7 +31,7 @@ The VM snapshot now reports actual attached devices and their current MMIO addre
 - A 640x480 XRGB8888 software framebuffer is mapped as a guest-visible MMIO memory region at `0x30000000`.
 - Its device-tree node advertises `simple-framebuffer`, width, height, stride and format.
 - Once every 20 server ticks (approximately once per second), the server copies the guest framebuffer, encodes a PNG and sends it to the owning client.
-- PNG frame payloads are limited to 1 MiB. Client caches are limited to 16 VMs.
+- PNG frame payloads are limited to 1 MiB and charged against the shared per-tick VM network byte budget. Client caches are limited to 16 VMs.
 - The client uploads received frames as dynamic Minecraft textures and renders the selected VM's preview in the details panel.
 - Before the guest writes pixels, the preview displays "No display signal".
 
@@ -41,7 +41,7 @@ Important: this is the host-side software framebuffer and preview path. It is no
 - A MineRISCraft-specific polling PCM MMIO device is mapped at `0x10005000`.
 - Register values identify the endpoint as `MRSA`, 48 kHz, signed 16-bit little-endian stereo.
 - Guest reads the format registers at offsets `0x00`–`0x10`; writes to the data window at offset `0x100` enter a bounded 64 KiB FIFO.
-- The server drains at most 12 KiB per VM per server tick and sends PCM packets to the owner.
+- The server drains at most 12 KiB per VM per server tick and sends PCM packets to the owner, subject to the shared per-tick VM network byte budget.
 - The client uses a bounded queue and a Java Sound playback worker.
 
 Important: this is a custom MMIO PCM endpoint, not the standard VirtIO-Sound device. A guest firmware/OS driver is still required to discover this ABI and write PCM samples. The Java Sound path is separate from Minecraft's normal sound mixer and may not be available on every client audio environment.
