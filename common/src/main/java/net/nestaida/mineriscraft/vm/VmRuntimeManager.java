@@ -235,8 +235,12 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     public synchronized VmExecutionScheduler.TickResult tick(long serverTick) {
+        return tick(serverTick, Long.MAX_VALUE);
+    }
+
+    public synchronized VmExecutionScheduler.TickResult tick(long interval, long maximumInstructions) {
         ensureOpen();
-        VmExecutionScheduler.TickResult result = scheduler.tick(serverTick);
+        VmExecutionScheduler.TickResult result = scheduler.tick(interval, maximumInstructions);
         for (UUID haltedId : result.haltedGuests()) {
             closeGuest(haltedId);
         }
