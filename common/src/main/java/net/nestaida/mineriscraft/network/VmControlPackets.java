@@ -34,6 +34,8 @@ public final class VmControlPackets {
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "attach_iso"));
     private static final CustomPacketPayload.Type<DetachIsoPayload> DETACH_ISO =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "detach_iso"));
+    private static final CustomPacketPayload.Type<KeyboardInputPayload> KEYBOARD_INPUT =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "keyboard_input"));
     private static final CustomPacketPayload.Type<ConsoleInputPayload> CONSOLE_INPUT =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "console_input"));
     private static final CustomPacketPayload.Type<ConsoleOutputPayload> CONSOLE_OUTPUT =
@@ -78,6 +80,16 @@ public final class VmControlPackets {
                     },
                     buffer -> new DetachIsoPayload(new UUID(buffer.readLong(), buffer.readLong())));
 
+    private static final StreamCodec<RegistryFriendlyByteBuf, KeyboardInputPayload> KEYBOARD_INPUT_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                        buffer.writeVarInt(payload.keyCode());
+                        buffer.writeBoolean(payload.pressed());
+                    },
+                    buffer -> new KeyboardInputPayload(new UUID(buffer.readLong(), buffer.readLong()),
+                            buffer.readVarInt(), buffer.readBoolean()));
     private static final StreamCodec<RegistryFriendlyByteBuf, ConsoleInputPayload> CONSOLE_INPUT_CODEC =
             StreamCodec.of(
                     (buffer, payload) -> {
@@ -137,6 +149,10 @@ public final class VmControlPackets {
             context.queue(() -> detachIso(player, payload.guestId()));
         });
 
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, KEYBOARD_INPUT, KEYBOARD_INPUT_CODEC, (payload, context) -> {
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> keyboardInput(player, payload.guestId(), payload.keyCode(), payload.pressed()));
+        });
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CONSOLE_INPUT, CONSOLE_INPUT_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
             context.queue(() -> consoleInput(player, payload.guestId(), payload.text()));
@@ -170,6 +186,12 @@ public final class VmControlPackets {
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, CONSOLE_OUTPUT, CONSOLE_OUTPUT_CODEC,
                 (payload, context) -> context.queue(() ->
                         net.nestaida.mineriscraft.client.VmConsoleBuffer.append(payload.guestId(), payload.text())));
+    }
+
+    public static void requestKeyboardInput(UUID guestId, int keyCode, boolean pressed) {
+        if (guestId != null && keyCode >= 0 && keyCode <= 0x2ff) {
+            NetworkManager.sendToServer(new KeyboardInputPayload(guestId, keyCode, pressed));
+        }
     }
 
     public static void requestConsoleInput(UUID guestId, String text) {
@@ -278,6 +300,24 @@ public final class VmControlPackets {
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
                 new VmListPayload(value.substring(0, Math.min(value.length(), 4096))));
+    }
+
+    private static void keyboardInput(net.minecraft.world.entity.player.Player player,
+                                      UUID guestId, int keyCode, boolean pressed) {
+        if (!(player instanceof ServerPlayer serverPlayer) || keyCode < 0 || keyCode > 0x2ff) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+        VmRuntimeManager.GuestHandle guest = state.manager().getHandle(guestId).orElse(null);
+        if (guest == null || (!server.getPlayerList().isOp(serverPlayer.getGameProfile())
+                && !guest.ownerId().equals(serverPlayer.getUUID()))) {
+            return;
+        }
+        state.manager().sendKeyboardEvent(guestId, keyCode, pressed);
     }
 
     private static void consoleInput(net.minecraft.world.entity.player.Player player,
@@ -484,6 +524,13 @@ public final class VmControlPackets {
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return DETACH_ISO;
+        }
+    }
+
+    private record KeyboardInputPayload(UUID guestId, int keyCode, boolean pressed) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return KEYBOARD_INPUT;
         }
     }
 
