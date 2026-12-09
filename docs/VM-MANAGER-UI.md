@@ -1,28 +1,37 @@
 # MineRISCraft VM Manager UI
 
-The VM manager is defined by `assets/mineriscraft/ui/vm_manager.xml`. The XML file owns navigation labels and feature availability metadata. Java remains responsible for Minecraft widgets, packet handling, authorization, VM execution, device emulation, and rendering. XML must never name arbitrary Java classes or invoke methods.
+The VM manager is defined by `assets/mineriscraft/ui/vm_manager.xml`. XML owns navigation labels and feature availability metadata. Java remains responsible for Minecraft widgets, packet handling, authorization, VM execution, device emulation, and rendering. XML must never name arbitrary Java classes or invoke methods.
 
-## Implemented in the initial UI phase
+## Implemented so far
 
 - O-key opens the XML-defined manager shell.
 - The Machines view requests a server-side VM snapshot on open and on Refresh.
-- The list shows UUID, RAM, run state, guest PC, retired instruction count, ISO attachment, and network-device presence.
+- VM rows can be selected by clicking them.
+- Snapshots show UUID, RAM, run state, guest PC, retired instruction count, uptime, firmware presence, ISO attachment, and network-device presence.
+- The selected VM details show the currently configured UART, VirtIO block, VirtIO network, and pflash MMIO/IRQ descriptors.
 - VM list results are filtered on the server: operators can inspect all guests; other players see only guests they own.
-- Existing create and stop/close requests remain server-authorized.
+- Create and stop/close requests remain server-authorized.
+- ISO attach and eject requests are available for an existing selected VM. The current virtual block device implementation permits eject only before guest firmware execution starts; it is not hot-unplug.
+- ISO paths are resolved only under the server's configured `config/mineriscraft/isos` directory.
 - XML parsing disables DTDs, external entities, external DTD access, external schema access, XInclude, and entity expansion.
 
-## Planned pages
+## Remaining milestones
 
-| Page | Planned responsibility |
-| --- | --- |
-| Machines | VM creation, list, selection, deletion |
-| VM Details | UUID, owner, CPU, RAM, uptime, execution state |
-| Devices | Enumerate registered devices, MMIO ranges, IRQs |
-| Storage | List ISO and virtual disks; attach/eject media |
-| Display | Guest framebuffer backed by a virtual display device; first target is UEFI GOP / 2D framebuffer |
-| Console | UART output and bounded keyboard input |
-| Audio | Guest PCM output and Minecraft-side playback |
-| Settings | Per-VM configuration and resource limits |
+| Order | Feature | Status |
+| --- | --- | --- |
+| 1 | VM selection, detailed information, uptime | Initial implementation |
+| 1 | Periodic live-frame thumbnails | Blocked on guest display/framebuffer |
+| 2 | Device inventory and disk attach/eject | Partial: static current-device descriptors; ISO attach/eject before boot |
+| 3 | UART console and guest keyboard input | Not implemented |
+| 4 | Guest-visible software framebuffer device | Not implemented |
+| 5 | UEFI GOP integration and Minecraft texture streaming | Not implemented |
+| 6 | Guest audio device, PCM transport and playback | Not implemented |
+
+## Thumbnail policy
+
+A VM thumbnail must be derived from that VM's actual guest display output. It must not be a generated placeholder, a VM icon, or a static image chosen by VM name.
+
+After the framebuffer pipeline exists, capture a bounded preview frame periodically (initial target: at most once per second per VM), downscale it to a small preview size, and use the latest successfully received frame in the VM list. The preview transport must be size-limited and rate-limited. Before the first valid frame, show an explicit "No display signal" state. A halted VM may retain its last captured frame, marked stale.
 
 ## Display implementation direction
 
@@ -30,13 +39,17 @@ Start with a software framebuffer and a guest-visible device interface. The gues
 
 3D acceleration is out of scope for the first display milestone.
 
+## Console implementation direction
+
+UART output must be drained with a bounded byte budget and delivered to authorized clients. Keyboard input must be sent to the server, checked against VM ownership/operator permissions, and injected through the existing 16550A UART input path. Input packets need strict length limits.
+
 ## Audio implementation direction
 
 Audio requires a guest-visible virtual audio device, a bounded PCM ring buffer, server/client transport, and client playback. A UI volume slider alone is not an audio implementation.
 
 ## Current limitations
 
-- VM registrations are currently runtime-only and are lost when the Minecraft server stops.
+- VM registrations are runtime-only and are lost when the Minecraft server stops.
 - The current create screen accepts a server-side ISO filename and RAM amount.
 - The current stop/close operation releases the VM; it is not a persistent VM-library delete operation.
 - No VM thumbnail, virtual display, guest audio device, disk hot-plug after boot, or guest keyboard console path is implemented yet.
@@ -44,4 +57,4 @@ Audio requires a guest-visible virtual audio device, a bounded PCM ring buffer, 
 
 ## Verification
 
-No Gradle build or GitHub Actions run is performed as part of this change. Build and runtime compatibility must be checked by the project owner before treating the UI phase as verified.
+No Gradle build or GitHub Actions run is performed as part of this change. Build and runtime compatibility must be checked by the project owner before treating these changes as verified.
