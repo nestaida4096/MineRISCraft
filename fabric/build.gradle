@@ -14,9 +14,13 @@ dependencies {
     modApi "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_api_version}"
     modImplementation "dev.architectury:architectury-fabric:${rootProject.architectury_api_version}"
     modImplementation "li.cil.sedna:sedna:${rootProject.sedna_version}"
-    // Bundle Sedna itself, but keep its transitive libraries in the loader-managed
-    // dependency graph. Shading ASM/fastutil duplicates breaks class loading.
-    shadowCommon("li.cil.sedna:sedna:${rootProject.sedna_version}") { transitive false }
+    // Bundle Sedna and its runtime dependencies. ASM and fastutil are provided by
+    // Minecraft/Fabric and must not be shaded again, as duplicate copies cause
+    // class-loader constraints and module export conflicts.
+    shadowCommon("li.cil.sedna:sedna:${rootProject.sedna_version}") {
+        exclude group: "org.ow2.asm"
+        exclude group: "it.unimi.dsi"
+    }
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
     shadowCommon(project(path: ":common", configuration: "transformProductionFabric")) { transitive false }
 }
