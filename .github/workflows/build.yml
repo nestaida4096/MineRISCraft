@@ -1,9 +1,6 @@
-name: Build
+name: Manual Build
 
 on:
-  push:
-    branches: [main, "feature/**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
