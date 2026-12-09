@@ -25,7 +25,7 @@ The first multiplayer profile is intentionally conservative:
 | Internet egress budget | 256 KiB/tick |
 | Guest CPU topology | 1 vCPU |
 
-The CPU scheduler and I/O gates now enforce these ceilings when used by their adapters. The Sedna CPU adapter and VirtIO network transport still need to be connected before the limits cover a running guest end to end.
+The Sedna CPU/RAM core is connected to the round-robin scheduler, which executes one instruction per callback and enforces the shared instruction ceiling. ISO reads and outbound packet authorization have quota gates. These are not yet end-to-end limits for a running guest OS because the complete platform and network devices are not connected.
 
 Sedna documents that its atomics do not lock backing memory and its FENCE/FENCE.I operations are no-ops. MineRISCraft therefore keeps SMP disabled. Do not expose multi-vCPU guests until emulator memory-ordering and atomic behavior has been verified or corrected upstream.
 
@@ -94,4 +94,3 @@ Not implemented or not connected end to end yet:
 
 The build and tests have not been executed. Run the workflow manually from the repository's Actions tab before treating this branch as build-verified. Do not describe the project as booting an ISO or having guest internet access until end-to-end tests pass on both loaders.
 
-Do not describe the project as booting an ISO or having internet access until the corresponding end-to-end tests pass on both loaders.
