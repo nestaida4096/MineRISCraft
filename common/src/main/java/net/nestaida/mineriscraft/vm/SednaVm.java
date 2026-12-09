@@ -162,7 +162,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
-    public synchronized boolean isFirmwareInstalled() {
+    public synchronized boolean hasFirmwareInstalled() {\n        ensureOpen();\n        return firmwareInstalled;\n    }\n\n    public synchronized boolean isFirmwareInstalled() {
         ensureOpen();
         return firmwareInstalled;
     }
