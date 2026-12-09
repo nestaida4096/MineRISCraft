@@ -80,8 +80,12 @@ public final class VmControlScreen extends Screen {
                     status = "VM list refresh requested.";
                 })
                 .bounds(formLeft + (formWidth + 6) / 2, top + 178, (formWidth - 6) / 2, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Attach ISO"), button -> attachIso())
+                .bounds(formLeft, top + 208, (formWidth - 6) / 2, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Eject ISO"), button -> detachIso())
+                .bounds(formLeft + (formWidth + 6) / 2, top + 208, (formWidth - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
-                .bounds(formLeft, top + 208, formWidth, 20).build());
+                .bounds(formLeft, top + 238, formWidth, 20).build());
     }
 
     private void createVm() {
@@ -94,9 +98,38 @@ public final class VmControlScreen extends Screen {
         }
     }
 
+    private UUID selectedOrEnteredVm() {
+        String value = guestIdField.getValue().trim();
+        return value.isBlank() ? selectedVm : UUID.fromString(value);
+    }
+
+    private void attachIso() {
+        try {
+            UUID guestId = selectedOrEnteredVm();
+            if (guestId == null) {
+                status = "Select a VM first.";
+                return;
+            }
+            VmControlPackets.requestAttachIso(guestId, isoField.getValue().trim());
+            status = "ISO attach request sent.";
+        } catch (IllegalArgumentException exception) {
+            status = "Enter or select a valid guest UUID.";
+        }
+    }
+
+    private void detachIso() {
+        UUID guestId = selectedVm;
+        if (guestId == null) {
+            status = "Select a VM first.";
+            return;
+        }
+        VmControlPackets.requestDetachIso(guestId);
+        status = "ISO eject request sent.";
+    }
+
     private void deleteVm() {
         try {
-            VmControlPackets.requestClose(UUID.fromString(guestIdField.getValue().trim()));
+            VmControlPackets.requestClose(selectedOrEnteredVm());
             status = "VM stop and removal request sent.";
         } catch (IllegalArgumentException exception) {
             status = "Enter a valid guest UUID.";
@@ -164,7 +197,7 @@ public final class VmControlScreen extends Screen {
             }
         }
         graphics.drawCenteredString(font, VmControlPackets.lastStatusOr(status),
-                width / 2, Math.min(height - 12, top + 320), 0xFFFFFF);
+                width / 2, Math.min(height - 12, top + 340), 0xFFFFFF);
     }
 
     @Override
