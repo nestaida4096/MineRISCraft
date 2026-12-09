@@ -22,7 +22,30 @@ jobs:
           gradle-version: "8.10.2"
 
       - name: Build Fabric and NeoForge
-        run: gradle build --no-daemon --stacktrace 2>&1 | tee build.log
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle build --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Verify common production JARs
+        shell: bash
+        run: |
+          set -euo pipefail
+          jars=(
+            "common/build/libs/common-0.1.0+mc1.21.1-transformProductionFabric.jar"
+            "common/build/libs/common-0.1.0+mc1.21.1-transformProductionNeoForge.jar"
+          )
+          for jar_file in "${jars[@]}"; do
+            if [[ ! -s "$jar_file" ]]; then
+              echo "::error::Missing or empty JAR: $jar_file"
+              exit 1
+            fi
+            if ! jar tf "$jar_file" | grep -qE '\\.class$'; then
+              echo "::error::No compiled class files found in: $jar_file"
+              exit 1
+            fi
+            ls -lh "$jar_file"
+          done
 
       - name: Upload Mod JARs and build diagnostics
         if: always()
