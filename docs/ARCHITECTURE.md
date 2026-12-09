@@ -6,7 +6,7 @@
 - Java: 21
 - Loaders: Fabric and NeoForge
 - Shared implementation: Architectury common module
-- Emulator: Maven Central `li.cil.sedna:sedna:5.2.0`
+- Emulator: Maven Central `li.cil.sedna:sedna:2.0.10`
 
 ## Runtime ownership
 
@@ -25,13 +25,15 @@ The first multiplayer profile is intentionally conservative:
 | Internet egress budget | 256 KiB/tick |
 | Guest CPU topology | 1 vCPU |
 
-The Sedna CPU/RAM core is connected to the round-robin scheduler, which executes one instruction per callback and enforces the shared instruction ceiling. ISO reads and outbound packet authorization have quota gates. These are not yet end-to-end limits for a running guest OS because the complete platform and network devices are not connected.
+Sedna's R5Board is now used as the platform foundation. It supplies the RV64 CPU, CLINT, PLIC, system controller, reset/power-off handling, boot trampoline and flattened device-tree generation. MineRISCraft maps bounded RAM at 0x80000000 and a 16550A UART at 0x10000000, routes the UART interrupt to PLIC source 10, and configures the serial console. The round-robin scheduler single-steps the CPU and advances platform devices without asking the CPU to run ahead. SBI firmware/runtime is still a separate boot-stage requirement.
 
 Sedna documents that its atomics do not lock backing memory and its FENCE/FENCE.I operations are no-ops. MineRISCraft therefore keeps SMP disabled. Do not expose multi-vCPU guests until emulator memory-ordering and atomic behavior has been verified or corrected upstream.
 
 ## Guest boot and storage
 
 The implemented ISO layer validates the ISO-9660 primary volume descriptor, locates an El Torito catalog, validates its checksum, identifies a bootable EFI-platform entry, and exposes the original image through a read-only 2048-byte-sector block interface. A budgeted wrapper charges reads against the per-tick disk quota. It does not yet emulate a complete VirtIO block device.
+
+The current platform uses the Sedna R5Board memory map: system controller at 0x01000000, CLINT at 0x02000000, PLIC at 0x0C000000, boot trampoline at 0x1000, UART at 0x10000000, and RAM at 0x80000000. The board builds a flattened device tree and places its address in the boot trampoline's a1 register. The UART is exposed as an ns16550a serial console and its interrupt is routed through PLIC source 10.
 
 The intended boot path is:
 
@@ -75,7 +77,9 @@ Storage and network operations require independent queues and quotas. A slow ISO
 Implemented in the feature branch:
 - Architectury common/Fabric/NeoForge project structure and Sedna dependency declaration.
 - Server-side VM reservation ledger with count and RAM caps.
-- Sedna RV64GC CPU/RAM machine core with exact one-instruction debug stepping.
+- Sedna R5Board platform integration: RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation.
+- Bounded guest RAM and 16550A UART mapping, UART interrupt routing and serial input/output.
+- Exact one-instruction CPU stepping with platform-device servicing.
 - Server-side VM lifecycle manager with reservation, scheduler registration, halt/fault cleanup and RAM release.
 - Round-robin instruction scheduler with a shared per-tick instruction ceiling.
 - Per-tick CPU, disk and network byte accounting.
@@ -86,7 +90,7 @@ Implemented in the feature branch:
 - GitHub Actions build workflow configured for manual dispatch only.
 
 Not implemented or not connected end to end yet:
-- Full platform machine: UART, CLINT/PLIC wiring, SBI implementation and device-tree generation.
+- SBI runtime/firmware integration (OpenSBI) and firmware handoff to UEFI.
 - VirtIO block device integration with the ISO reader.
 - RISC-V UEFI firmware image, firmware execution, and successful ISO boot.
 - VirtIO network device, host packet transport, NAT, DNS handling, and real guest internet access.
