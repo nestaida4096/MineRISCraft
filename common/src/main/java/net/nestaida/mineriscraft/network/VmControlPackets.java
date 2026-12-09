@@ -272,7 +272,8 @@ public final class VmControlPackets {
                     .append("UART@0x10000000/IRQ10").append('|')
                     .append(info.isoAttached() ? "VIRTIO-BLOCK@0x10001000/IRQ1" : "NO-BLOCK").append('|')
                     .append(info.networkAttached() ? "VIRTIO-NET@0x10002000/IRQ2" : "NO-NET-DEVICE").append('|')
-                    .append(info.firmwareInstalled() ? "PFLASH@0x20000000+0x02000000" : "NO-PFLASH");
+                    .append(info.firmwareInstalled() ? "PFLASH@0x20000000+0x02000000" : "NO-PFLASH").append('|')
+                    .append(info.keyboardAttached() ? "VIRTIO-KEYBOARD@0x10003000/IRQ3" : "NO-KEYBOARD");
         }
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
