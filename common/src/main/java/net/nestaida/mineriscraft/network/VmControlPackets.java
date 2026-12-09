@@ -30,6 +30,10 @@ public final class VmControlPackets {
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "create_vm"));
     private static final CustomPacketPayload.Type<CloseVmPayload> CLOSE_VM =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "close_vm"));
+    private static final CustomPacketPayload.Type<ListVmsPayload> LIST_VMS =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "list_vms"));
+    private static final CustomPacketPayload.Type<VmListPayload> VM_LIST =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "vm_list"));
     private static final CustomPacketPayload.Type<VmStatusPayload> VM_STATUS =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "vm_status"));
 
@@ -49,6 +53,13 @@ public final class VmControlPackets {
                     },
                     buffer -> new CloseVmPayload(new UUID(buffer.readLong(), buffer.readLong())));
 
+    private static final StreamCodec<RegistryFriendlyByteBuf, ListVmsPayload> LIST_VMS_CODEC =
+            StreamCodec.unit(new ListVmsPayload());
+    private static final StreamCodec<RegistryFriendlyByteBuf, VmListPayload> VM_LIST_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> buffer.writeUtf(payload.entries(), 4096),
+                    buffer -> new VmListPayload(buffer.readUtf(4096)));
+
     private static final StreamCodec<RegistryFriendlyByteBuf, VmStatusPayload> VM_STATUS_CODEC =
             StreamCodec.of(
                     (buffer, payload) -> buffer.writeUtf(payload.message(), 256),
@@ -56,7 +67,7 @@ public final class VmControlPackets {
 
     private static boolean initialized;
     private static boolean clientInitialized;
-    private static volatile String lastStatus = "";
+    private static volatile String lastStatus = "";\n    private static volatile String lastVmList = "";
 
     private VmControlPackets() {
     }
@@ -72,6 +83,11 @@ public final class VmControlPackets {
         if (Platform.getEnvironment() == Env.SERVER) {
             NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
         }
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, LIST_VMS, LIST_VMS_CODEC, (payload, context) -> {
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> listVms(player));
+        });
+
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, CREATE_VM_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
             context.queue(() -> createVm(player, payload.ramMiB(), payload.isoFileName()));
@@ -88,8 +104,19 @@ public final class VmControlPackets {
             return;
         }
         clientInitialized = true;
+        NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_LIST, VM_LIST_CODEC,
+                (payload, context) -> context.queue(() -> lastVmList = payload.entries()));
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, VM_STATUS_CODEC,
                 (payload, context) -> context.queue(() -> lastStatus = payload.message()));
+    }
+
+    public static void requestList() {
+        NetworkManager.sendToServer(new ListVmsPayload());
+    }
+
+    public static String lastVmList() {
+        return lastVmList;
     }
 
     public static String lastStatusOr(String fallback) {
@@ -112,6 +139,42 @@ public final class VmControlPackets {
     /** Client entry point for the close-VM control packet. */
     public static void requestClose(UUID guestId) {
         NetworkManager.sendToServer(new CloseVmPayload(guestId));
+    }
+
+    private static void listVms(net.minecraft.world.entity.player.Player player) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            report(serverPlayer, "MineRISCraft server runtime is not available.");
+            return;
+        }
+        boolean operator = server.getPlayerList().isOp(serverPlayer.getGameProfile());
+        StringBuilder entries = new StringBuilder();
+        for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
+            if (!operator && !handle.ownerId().equals(serverPlayer.getUUID())) {
+                continue;
+            }
+            net.nestaida.mineriscraft.vm.SednaVm vm = state.manager().getVm(handle.id()).orElse(null);
+            if (vm == null) {
+                continue;
+            }
+            if (entries.length() > 0) {
+                entries.append('\n');
+            }
+            entries.append(handle.id()).append('|')
+                    .append(handle.ramMiB()).append('|')
+                    .append(vm.isHalted() ? "HALTED" : "RUNNING").append('|')
+                    .append(Long.toUnsignedString(vm.programCounter(), 16)).append('|')
+                    .append(vm.instructionsRetired()).append('|')
+                    .append(vm.hasIsoAttached() ? "ISO" : "NO-ISO").append('|')
+                    .append(vm.hasNetworkDevice() ? "NET" : "NO-NET");
+        }
+        String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
+        NetworkManager.sendToPlayer(serverPlayer,
+                new VmListPayload(value.substring(0, Math.min(value.length(), 4096))));
     }
 
     private static void createVm(net.minecraft.world.entity.player.Player player,
@@ -217,6 +280,20 @@ public final class VmControlPackets {
         }
         manager.closeGuest(guestId);
         report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
+    }
+
+    private record ListVmsPayload() implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return LIST_VMS;
+        }
+    }
+
+    private record VmListPayload(String entries) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return VM_LIST;
+        }
     }
 
     private record CreateVmPayload(int ramMiB, String isoFileName) implements CustomPacketPayload {
