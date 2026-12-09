@@ -31,7 +31,7 @@ The VM snapshot now reports actual attached devices and their current MMIO addre
 ### Software framebuffer and thumbnails
 - A 640x480 XRGB8888 software framebuffer is mapped as a guest-visible MMIO memory region at `0x30000000`.
 - Its device-tree node advertises `simple-framebuffer`, width, height, stride and format.
-- Once every 20 server ticks (approximately once per second), the server copies the guest framebuffer, encodes a PNG and sends it to the owning client.
+- The VM worker copies the guest framebuffer, reduces it to a 160x120 PNG once per second and places only the newest frame in a bounded mailbox; the server tick sends it to the owning client.
 - PNG frame payloads are limited to 1 MiB and charged against the shared per-tick VM network byte budget. Client caches are limited to 16 VMs.
 - The client uploads received frames as dynamic Minecraft textures and renders the selected VM's preview in the details panel.
 - Before the guest writes pixels, the preview displays "No display signal".
@@ -50,11 +50,20 @@ Important: this is a custom MMIO PCM endpoint, not the standard VirtIO-Sound dev
 ## VM execution scheduling
 
 - Guest CPU execution now runs on a dedicated daemon worker named `MineRISCraft-VM-CPU`, not inside `SERVER_POST`.
-- The worker uses 2.5 ms fixed-delay slices. Up to 20 slices share one monotonic 50 ms accounting interval.
-- Each slice is capped at one twentieth of `maxInstructionsPerTick`; the full interval remains capped by the configured instruction, disk and network budgets.
+- The worker uses 1 ms fixed-delay slices. Each slice can request up to one twentieth of the 50 ms instruction budget; the full interval remains capped by the configured instruction, disk and network budgets.
+- The scheduler gives each guest a round-robin batch of at most 25,000 instructions per visit, while a worker slice may execute multiple guest batches up to one twentieth of `maxInstructionsPerTick`.
 - The scheduler remains round-robin across guests. Sedna VM operations are serialized through the runtime manager and VM methods, so a worker slice can briefly contend with a server-thread device operation. The slice cap bounds, but does not eliminate, that contention.
-- UART, framebuffer and PCM polling still run from the Minecraft server tick because packet sending and player lookup must remain on the logical server thread. VM CPU execution no longer waits for those polls.
+- UART, framebuffer and PCM device sampling run on the worker into bounded mailboxes. Packet sending and player lookup remain on the logical server thread. VM CPU execution no longer waits for those polls.
 - Server shutdown stops and joins the worker before releasing guest devices and RAM.
+
+### Batched interpreter execution
+
+- The previous worker invoked Sedna's debugger single-step API once per guest instruction. That path intentionally runs the interpreter in single-step mode and prevents Sedna from using its normal multi-instruction trace loop.
+- The worker now calls `R5Board.step(cycles)` through `SednaVm.executeInstructions`. Sedna's normal interpreter can execute sequential instructions inside a trace before returning to the scheduler.
+- Each scheduler visit is bounded to 25,000 requested cycles/instructions. The scheduler records actual retired instructions and shares the 50 ms accounting budget across guests.
+- Sedna can finish a trace past the requested cycle boundary and repay that cycle debt on a later call. Therefore actual retired instructions are accounted from the CPU counter rather than assumed equal to the requested batch size.
+- The default instruction budget is now 5,000,000 per 50 ms interval (a nominal ceiling of 100 million instructions/s); the server config hard ceiling is 20,000,000 per interval. This is a resource limit, not a speed guarantee. The previous observed 4.5–6 million instructions/s has not yet been remeasured with batched execution.
+- A Java interpreter remains fundamentally different from native RISC-V execution. Matching a physical CPU's throughput is not promised; JIT/native execution would be a separate major engineering project.
 
 ## Worker-side device I/O sampling
 
