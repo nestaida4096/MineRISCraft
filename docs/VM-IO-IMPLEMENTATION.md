@@ -40,8 +40,8 @@ Important: this is the host-side software framebuffer and preview path. It is no
 ### PCM audio endpoint
 - A MineRISCraft-specific polling PCM MMIO device is mapped at `0x10005000`.
 - Register values identify the endpoint as `MRSA`, 48 kHz, signed 16-bit little-endian stereo.
-- Guest writes to the data window at offset `0x100` enter a bounded 64 KiB FIFO.
-- The server drains at most 8 KiB per VM per server tick and sends PCM packets to the owner.
+- Guest reads the format registers at offsets `0x00`–`0x10`; writes to the data window at offset `0x100` enter a bounded 64 KiB FIFO.
+- The server drains at most 12 KiB per VM per server tick and sends PCM packets to the owner.
 - The client uses a bounded queue and a Java Sound playback worker.
 
 Important: this is a custom MMIO PCM endpoint, not the standard VirtIO-Sound device. A guest firmware/OS driver is still required to discover this ABI and write PCM samples. The Java Sound path is separate from Minecraft's normal sound mixer and may not be available on every client audio environment.
