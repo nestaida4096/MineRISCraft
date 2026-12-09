@@ -28,13 +28,17 @@ Sedna currently documents that its atomic operations do not lock underlying memo
 
 ## Development status
 
-The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation), bounded RAM, a 16550A serial console, and a round-robin server-side VM lifecycle. ISO-9660 / El Torito images are exposed through Sedna VirtIO Block. A local OpenSBI/EDK2 build-and-staging path maps OpenSBI and EDK2 code/variable images into the RISC-V virt memory map. Architectury server tick/lifecycle events, operator permission checks, multiplayer control/status packets, and an O-key VM control screen are wired up. Full CFI flash command semantics and a verified UEFI ISO boot are still outstanding. A VirtIO network interface and bounded frame/egress-policy bridge are now mapped into the guest, but the host-side NAT transport is not implemented yet.
+The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation), bounded RAM, a 16550A serial console, and a round-robin server-side VM lifecycle. ISO-9660 / El Torito images are exposed through Sedna VirtIO Block. A local OpenSBI/EDK2 build-and-staging path maps OpenSBI and EDK2 code/variable images into the RISC-V virt memory map. Architectury server tick/lifecycle events, configurable operator permission checks, multiplayer control/status packets, and an O-key VM control screen are wired up. Server policy is stored in `config/mineriscraft/server.properties`; firmware and ISO files are stored in the sibling `firmware/` and `isos/` directories. Full CFI flash command semantics and a verified UEFI ISO boot are still outstanding. A VirtIO network interface and bounded frame/egress-policy bridge are now mapped into the guest, but the host-side NAT transport is not implemented yet.
 
 ## Build
 
 Build execution is intentionally manual. Open the repository's **Actions** tab, select **Manual Build**, and choose **Run workflow**. The workflow does not run automatically on pushes or pull requests.
 
 To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. Copy the generated `run/firmware/` files to the Minecraft server's `config/mineriscraft/firmware/` directory. Put bootable EFI ISO files in `config/mineriscraft/isos/`. The generated firmware images are not committed.
+
+The server creates a conservative `server.properties` on first startup. Defaults allow one guest, 512 MiB guest RAM, 200,000 instructions/tick, 2 MiB disk reads/tick, 256 KiB network accounting/tick, and operator-only creation. Changes require a server restart; hard safety ceilings are enforced even if the file is edited.
+
+Press **O** in-game to open the VM control screen. Only authorized players can create guests; owners or operators can stop them.
 
 For a local mod build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle installation:
 
