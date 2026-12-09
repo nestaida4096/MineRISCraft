@@ -30,6 +30,10 @@ public final class VmControlPackets {
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "create_vm"));
     private static final CustomPacketPayload.Type<CloseVmPayload> CLOSE_VM =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "close_vm"));
+    private static final CustomPacketPayload.Type<AttachIsoPayload> ATTACH_ISO =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "attach_iso"));
+    private static final CustomPacketPayload.Type<DetachIsoPayload> DETACH_ISO =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "detach_iso"));
     private static final CustomPacketPayload.Type<ListVmsPayload> LIST_VMS =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "list_vms"));
     private static final CustomPacketPayload.Type<VmListPayload> VM_LIST =
@@ -52,6 +56,23 @@ public final class VmControlPackets {
                         buffer.writeLong(payload.guestId().getLeastSignificantBits());
                     },
                     buffer -> new CloseVmPayload(new UUID(buffer.readLong(), buffer.readLong())));
+
+    private static final StreamCodec<RegistryFriendlyByteBuf, AttachIsoPayload> ATTACH_ISO_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                        buffer.writeUtf(payload.isoFileName(), 128);
+                    },
+                    buffer -> new AttachIsoPayload(
+                            new UUID(buffer.readLong(), buffer.readLong()), buffer.readUtf(128)));
+    private static final StreamCodec<RegistryFriendlyByteBuf, DetachIsoPayload> DETACH_ISO_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                    },
+                    buffer -> new DetachIsoPayload(new UUID(buffer.readLong(), buffer.readLong())));
 
     private static final StreamCodec<RegistryFriendlyByteBuf, ListVmsPayload> LIST_VMS_CODEC =
             StreamCodec.unit(new ListVmsPayload());
@@ -85,6 +106,15 @@ public final class VmControlPackets {
             NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
             NetworkManager.registerS2CPayloadType(VM_LIST, VM_LIST_CODEC);
         }
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, ATTACH_ISO, ATTACH_ISO_CODEC, (payload, context) -> {
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> attachIso(player, payload.guestId(), payload.isoFileName()));
+        });
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, DETACH_ISO, DETACH_ISO_CODEC, (payload, context) -> {
+            net.minecraft.world.entity.player.Player player = context.getPlayer();
+            context.queue(() -> detachIso(player, payload.guestId()));
+        });
+
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, LIST_VMS, LIST_VMS_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
             context.queue(() -> listVms(player));
@@ -115,6 +145,14 @@ public final class VmControlPackets {
 
     public static void requestList() {
         NetworkManager.sendToServer(new ListVmsPayload());
+    }
+
+    public static void requestAttachIso(UUID guestId, String isoFileName) {
+        NetworkManager.sendToServer(new AttachIsoPayload(guestId, isoFileName));
+    }
+
+    public static void requestDetachIso(UUID guestId) {
+        NetworkManager.sendToServer(new DetachIsoPayload(guestId));
     }
 
     public static String lastVmList() {
@@ -179,6 +217,68 @@ public final class VmControlPackets {
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
                 new VmListPayload(value.substring(0, Math.min(value.length(), 4096))));
+    }
+
+    private static void attachIso(net.minecraft.world.entity.player.Player player,
+                                   UUID guestId, String isoFileName) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            report(serverPlayer, "MineRISCraft server runtime is not available.");
+            return;
+        }
+        Optional<VmRuntimeManager.GuestHandle> guest = state.manager().getHandle(guestId);
+        if (guest.isEmpty()) {
+            report(serverPlayer, "MineRISCraft: VM not found.");
+            return;
+        }
+        if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())
+                && !guest.get().ownerId().equals(serverPlayer.getUUID())) {
+            report(serverPlayer, "MineRISCraft: You do not own this VM.");
+            return;
+        }
+        try {
+            Path isoPath = resolveIso(state.isoDirectory(), isoFileName);
+            if (!Files.isRegularFile(isoPath) || Files.size(isoPath) > state.config().maxIsoBytes()) {
+                throw new IOException("ISO file is missing or exceeds the configured server limit.");
+            }
+            if (!state.manager().attachIso(guestId, isoPath, state.config().maxIsoBytes())) {
+                report(serverPlayer, "MineRISCraft: ISO could not be attached.");
+                return;
+            }
+            report(serverPlayer, "MineRISCraft: ISO attached to " + guestId + ".");
+        } catch (IOException | RuntimeException exception) {
+            report(serverPlayer, "MineRISCraft: " + exception.getMessage());
+        }
+    }
+
+    private static void detachIso(net.minecraft.world.entity.player.Player player, UUID guestId) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+        Optional<VmRuntimeManager.GuestHandle> guest = state.manager().getHandle(guestId);
+        if (guest.isEmpty()) {
+            report(serverPlayer, "MineRISCraft: VM not found.");
+            return;
+        }
+        if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())
+                && !guest.get().ownerId().equals(serverPlayer.getUUID())) {
+            report(serverPlayer, "MineRISCraft: You do not own this VM.");
+            return;
+        }
+        if (!state.manager().detachIso(guestId)) {
+            report(serverPlayer, "MineRISCraft: ISO cannot be detached after guest firmware execution has started.");
+            return;
+        }
+        report(serverPlayer, "MineRISCraft: ISO detached from " + guestId + ".");
     }
 
     private static void createVm(net.minecraft.world.entity.player.Player player,
@@ -284,6 +384,20 @@ public final class VmControlPackets {
         }
         manager.closeGuest(guestId);
         report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
+    }
+
+    private record AttachIsoPayload(UUID guestId, String isoFileName) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return ATTACH_ISO;
+        }
+    }
+
+    private record DetachIsoPayload(UUID guestId) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return DETACH_ISO;
+        }
     }
 
     private record ListVmsPayload() implements CustomPacketPayload {
