@@ -32,11 +32,11 @@ public final class VmControlScreen extends Screen {
     @Override
     protected void init() {
         clearWidgets();
-        int center = width / 2;
-        int navWidth = Math.min(118, Math.max(82, (width - 24) / Math.max(1, definition.tabs().size())));
+        VmControlPackets.requestList();
+
+        int navWidth = Math.min(150, Math.max(82, (width - 24) / Math.max(1, definition.tabs().size())));
         int navTotal = navWidth * definition.tabs().size();
         int navLeft = (width - navTotal) / 2;
-
         for (int i = 0; i < definition.tabs().size(); i++) {
             VmUiDefinition.Tab tab = definition.tabs().get(i);
             addRenderableWidget(Button.builder(Component.literal(tab.label()), button -> {
@@ -48,33 +48,39 @@ public final class VmControlScreen extends Screen {
                     .build());
         }
 
-        int formWidth = Math.min(360, width - 32);
-        int left = center - formWidth / 2;
-        int top = Math.max(82, height / 2 - 104);
+        int formWidth = Math.min(320, Math.max(190, width / 3));
+        int formLeft = width >= 680 ? width / 2 + 18 : (width - formWidth) / 2;
+        formWidth = Math.min(formWidth, width - formLeft - 12);
+        int top = 112;
 
-        ramField = new EditBox(font, left, top + 24, formWidth, 20,
+        ramField = new EditBox(font, formLeft, top + 24, formWidth, 20,
                 Component.literal("Guest RAM MiB"));
         ramField.setMaxLength(4);
         ramField.setValue("512");
         addRenderableWidget(ramField);
 
-        isoField = new EditBox(font, left, top + 66, formWidth, 20,
+        isoField = new EditBox(font, formLeft, top + 66, formWidth, 20,
                 Component.literal("ISO file name"));
         isoField.setMaxLength(128);
         addRenderableWidget(isoField);
 
         addRenderableWidget(Button.builder(Component.literal("Create VM"), button -> createVm())
-                .bounds(left, top + 94, formWidth, 20).build());
+                .bounds(formLeft, top + 94, formWidth, 20).build());
 
-        guestIdField = new EditBox(font, left, top + 150, formWidth, 20,
+        guestIdField = new EditBox(font, formLeft, top + 150, formWidth, 20,
                 Component.literal("Guest UUID"));
         guestIdField.setMaxLength(36);
         addRenderableWidget(guestIdField);
 
         addRenderableWidget(Button.builder(Component.literal("Delete / Stop VM"), button -> deleteVm())
-                .bounds(left, top + 178, (formWidth - 6) / 2, 20).build());
+                .bounds(formLeft, top + 178, (formWidth - 6) / 2, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Refresh"), button -> {
+                    VmControlPackets.requestList();
+                    status = "VM list refresh requested.";
+                })
+                .bounds(formLeft + (formWidth + 6) / 2, top + 178, (formWidth - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
-                .bounds(left + (formWidth + 6) / 2, top + 178, (formWidth - 6) / 2, 20).build());
+                .bounds(formLeft, top + 208, formWidth, 20).build());
     }
 
     private void createVm() {
@@ -101,16 +107,43 @@ public final class VmControlScreen extends Screen {
         renderBackground(graphics, mouseX, mouseY, partialTick);
         super.render(graphics, mouseX, mouseY, partialTick);
 
-        int center = width / 2;
-        int formWidth = Math.min(360, width - 32);
-        int left = center - formWidth / 2;
-        int top = Math.max(82, height / 2 - 104);
+        graphics.drawCenteredString(font, title, width / 2, 22, 0xFFFFFF);
+        int listLeft = 18;
+        int listWidth = Math.max(180, width >= 680 ? width / 2 - 42 : width - 36);
+        graphics.drawString(font, "Registered virtual machines", listLeft, 88, 0xFFFFFF);
+        graphics.fill(listLeft, 103, listLeft + listWidth, 104, 0xFF707070);
 
-        graphics.drawCenteredString(font, title, center, 22, 0xFFFFFF);
-        graphics.drawString(font, "RAM (MiB)", left, top + 12, 0xA0A0A0);
-        graphics.drawString(font, "ISO file name on the server", left, top + 54, 0xA0A0A0);
-        graphics.drawString(font, "Guest UUID to delete / stop", left, top + 138, 0xA0A0A0);
+        String list = VmControlPackets.lastVmList();
+        if (list == null || list.isBlank()) {
+            graphics.drawString(font, "Waiting for server VM list...", listLeft, 116, 0xA0A0A0);
+        } else {
+            String[] entries = list.split("\\n");
+            int y = 116;
+            for (int i = 0; i < entries.length && i < 10; i++) {
+                String[] fields = entries[i].split("\\|", -1);
+                if (fields.length >= 7) {
+                    graphics.drawString(font, fields[2] + "  " + fields[1] + " MiB",
+                            listLeft, y, fields[2].equals("RUNNING") ? 0x55FF55 : 0xAAAAAA);
+                    graphics.drawString(font, fields[0], listLeft, y + 12, 0xD0D0D0);
+                    graphics.drawString(font, "PC " + fields[3] + "  insn " + fields[4]
+                                    + "  " + fields[5] + "  " + fields[6],
+                            listLeft, y + 24, 0x909090);
+                    y += 42;
+                } else {
+                    graphics.drawString(font, entries[i], listLeft, y, 0xA0A0A0);
+                    y += 16;
+                }
+            }
+        }
+
+        int formWidth = Math.min(320, Math.max(190, width / 3));
+        int formLeft = width >= 680 ? width / 2 + 18 : (width - formWidth) / 2;
+        int top = 112;
+        graphics.drawString(font, "Create virtual machine", formLeft, top + 12, 0xFFFFFF);
+        graphics.drawString(font, "RAM (MiB)", formLeft, top + 12, 0xA0A0A0);
+        graphics.drawString(font, "ISO file name on the server", formLeft, top + 54, 0xA0A0A0);
+        graphics.drawString(font, "Guest UUID to delete / stop", formLeft, top + 138, 0xA0A0A0);
         graphics.drawCenteredString(font, VmControlPackets.lastStatusOr(status),
-                center, Math.min(height - 18, top + 214), 0xFFFFFF);
+                width / 2, Math.min(height - 12, top + 246), 0xFFFFFF);
     }
 }
