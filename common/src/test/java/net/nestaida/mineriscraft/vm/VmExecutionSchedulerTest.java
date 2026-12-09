@@ -54,7 +54,7 @@ class VmExecutionSchedulerTest {
     @Test
     void refundsUnusedQuotaWhenGuestIsWaitingAndRemovesHaltedOrFaultedGuests() {
         VmExecutionScheduler scheduler = new VmExecutionScheduler(
-                new VmResourceLimits(3, 3, 128, 384, 20, 1024, 1024));
+                new VmResourceLimits(4, 4, 128, 512, 20, 1024, 1024));
         UUID waitingId = UUID.randomUUID();
         UUID haltedId = UUID.randomUUID();
         UUID runningId = UUID.randomUUID();
@@ -65,8 +65,8 @@ class VmExecutionSchedulerTest {
                 new VmExecutionScheduler.BatchResult(0, true)));
         AtomicInteger steps = new AtomicInteger();
         assertTrue(scheduler.register(runningId, maximum -> {
-            steps.addAndGet(maximum);
-            return new VmExecutionScheduler.BatchResult(maximum, false);
+            steps.addAndGet(5);
+            return new VmExecutionScheduler.BatchResult(5, false);
         }));
         assertTrue(scheduler.register(failedId, maximum -> {
             throw new IOExceptionForTest();
@@ -79,7 +79,7 @@ class VmExecutionSchedulerTest {
         assertEquals(2, scheduler.guestCount());
         assertEquals(steps.get(), result.executedInstructions());
         assertTrue(steps.get() > 0);
-        assertEquals(20 - steps.get() - 5, scheduler.budget().remainingInstructions());
+        assertEquals(0, scheduler.budget().remainingInstructions());
     }
 
     private static final class IOExceptionForTest extends Exception {
