@@ -105,7 +105,7 @@ public final class VmControlPackets {
     private static final StreamCodec<RegistryFriendlyByteBuf, PcmAudioPayload> PCM_AUDIO_CODEC =
             StreamCodec.of(
                     (buffer, payload) -> buffer.writeByteArray(payload.pcm()),
-                    buffer -> new PcmAudioPayload(buffer.readByteArray(8192)));
+                    buffer -> new PcmAudioPayload(buffer.readByteArray(12288)));
     private static final StreamCodec<RegistryFriendlyByteBuf, FramebufferFramePayload> FRAMEBUFFER_FRAME_CODEC =
             StreamCodec.of(
                     (buffer, payload) -> {
@@ -237,7 +237,7 @@ public final class VmControlPackets {
             if (owner == null) {
                 continue;
             }
-            byte[] pcm = state.manager().drainAudio(handle.id(), 8192);
+            byte[] pcm = state.manager().drainAudio(handle.id(), 12288);
             if (pcm.length > 0) {
                 NetworkManager.sendToPlayer(owner, new PcmAudioPayload(pcm));
             }
@@ -263,7 +263,7 @@ public final class VmControlPackets {
             }
             try {
                 java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
-                        640, 480, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                        160, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
                 int[] argb = new int[640 * 480];
                 for (int i = 0, p = 0; i < argb.length; i++, p += 4) {
                     int blue = pixels[p] & 0xff;
@@ -271,7 +271,13 @@ public final class VmControlPackets {
                     int red = pixels[p + 2] & 0xff;
                     argb[i] = 0xff000000 | red << 16 | green << 8 | blue;
                 }
-                image.setRGB(0, 0, 640, 480, argb, 0, 640);
+                int[] thumbnail = new int[160 * 120];
+                for (int y = 0; y < 120; y++) {
+                    for (int x = 0; x < 160; x++) {
+                        thumbnail[y * 160 + x] = argb[(y * 4) * 640 + x * 4];
+                    }
+                }
+                image.setRGB(0, 0, 160, 120, thumbnail, 0, 160);
                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream(32768);
                 javax.imageio.ImageIO.write(image, "png", output);
                 byte[] png = output.toByteArray();
