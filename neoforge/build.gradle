@@ -16,7 +16,9 @@ dependencies {
     neoForge "net.neoforged:neoforge:${rootProject.neoforge_version}"
     modImplementation "dev.architectury:architectury-neoforge:${rootProject.architectury_api_version}"
     modImplementation "li.cil.sedna:sedna:${rootProject.sedna_version}"
-    shadowCommon "li.cil.sedna:sedna:${rootProject.sedna_version}"
+    // Bundle Sedna itself, but keep its transitive libraries in the loader-managed
+    // dependency graph. Shading ASM/fastutil duplicates breaks module/class loading.
+    shadowCommon("li.cil.sedna:sedna:${rootProject.sedna_version}") { transitive false }
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
     shadowCommon(project(path: ":common", configuration: "transformProductionNeoForge")) { transitive false }
 }
