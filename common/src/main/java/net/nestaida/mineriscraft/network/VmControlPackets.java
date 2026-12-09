@@ -159,8 +159,8 @@ public final class VmControlPackets {
             if (!operator && !handle.ownerId().equals(serverPlayer.getUUID())) {
                 continue;
             }
-            net.nestaida.mineriscraft.vm.SednaVm vm = state.manager().getVm(handle.id()).orElse(null);
-            if (vm == null) {
+            VmRuntimeManager.GuestInfo info = state.manager().getGuestInfo(handle.id()).orElse(null);
+            if (info == null) {
                 continue;
             }
             if (entries.length() > 0) {
@@ -168,11 +168,13 @@ public final class VmControlPackets {
             }
             entries.append(handle.id()).append('|')
                     .append(handle.ramMiB()).append('|')
-                    .append(vm.isHalted() ? "HALTED" : "RUNNING").append('|')
-                    .append(Long.toUnsignedString(vm.programCounter(), 16)).append('|')
-                    .append(vm.instructionsRetired()).append('|')
-                    .append(vm.hasIsoAttached() ? "ISO" : "NO-ISO").append('|')
-                    .append(vm.hasNetworkDevice() ? "NET" : "NO-NET");
+                    .append(info.halted() ? "HALTED" : "RUNNING").append('|')
+                    .append(Long.toUnsignedString(info.programCounter(), 16)).append('|')
+                    .append(info.instructionsRetired()).append('|')
+                    .append(info.uptimeSeconds()).append('|')
+                    .append(info.firmwareInstalled() ? "FW" : "NO-FW").append('|')
+                    .append(info.isoAttached() ? "ISO" : "NO-ISO").append('|')
+                    .append(info.networkAttached() ? "NET" : "NO-NET");
         }
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
