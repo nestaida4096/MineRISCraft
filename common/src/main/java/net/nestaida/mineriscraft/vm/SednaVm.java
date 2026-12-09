@@ -132,12 +132,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
 
         byte[] opensbiImage = bundle.opensbiImage();
-        byte[] codeImage = bundle.edk2CodeImage();
-        byte[] variablesImage = bundle.edk2VariablesImage();
         writePhysicalMemory(RAM_BASE, opensbiImage);
 
-        FirmwareFlashDevice code = new FirmwareFlashDevice(codeImage, true);
-        FirmwareFlashDevice variables = new FirmwareFlashDevice(variablesImage, false);
+        FirmwareFlashDevice code = new FirmwareFlashDevice(bundle.edk2CodeImageBuffer(), true);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(bundle.edk2VariablesImageBuffer(), false);
         if (!board.addDevice(FIRMWARE_CODE_BASE, code)) {
             throw new IllegalStateException("Could not map EDK2 code flash at 0x20000000.");
         }
