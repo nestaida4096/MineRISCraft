@@ -155,7 +155,14 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.hasIsoAttached(),
                 vm.hasNetworkDevice(),
                 vm.hasKeyboardDevice(),
-                vm.hasFramebufferDevice()));
+                vm.hasFramebufferDevice(),
+                vm.hasAudioDevice()));
+    }
+
+    public synchronized byte[] drainAudio(UUID guestId, int maximumBytes) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest == null ? new byte[0] : guest.vm().drainAudio(maximumBytes);
     }
 
     public synchronized byte[] captureFramebuffer(UUID guestId) {
@@ -273,7 +280,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                             long programCounter, long instructionsRetired,
                             boolean firmwareInstalled, boolean isoAttached,
                             boolean networkAttached, boolean keyboardAttached,
-                            boolean framebufferAttached) {
+                            boolean framebufferAttached, boolean audioAttached) {
     }
 
     private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm,
