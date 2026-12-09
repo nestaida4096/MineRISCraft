@@ -1,0 +1,161 @@
+package net.nestaida.mineriscraft.network;
+
+import dev.architectury.networking.NetworkManager;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.chat.Component;
+import net.nestaida.mineriscraft.MineRISCraft;
+import net.nestaida.mineriscraft.vm.VmRuntimeManager;
+import net.nestaida.mineriscraft.vm.VmServerIntegration;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Multiplayer VM control protocol. Clients send only RAM values, ISO file
+ * names and guest UUIDs; they can never submit host filesystem paths.
+ */
+public final class VmControlPackets {
+    private static final ResourceLocation CREATE_VM =
+            new ResourceLocation(MineRISCraft.MOD_ID, "create_vm");
+    private static final ResourceLocation CLOSE_VM =
+            new ResourceLocation(MineRISCraft.MOD_ID, "close_vm");
+    private static final long MAX_ISO_BYTES = 2L * 1024 * 1024 * 1024;
+
+    private static boolean initialized;
+
+    private VmControlPackets() {
+    }
+
+    public static synchronized void initialize() {
+        if (initialized) {
+            return;
+        }
+        initialized = true;
+
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, (buffer, context) -> {
+            int ramMiB = buffer.readVarInt();
+            String isoName = buffer.readUtf(128);
+            context.queue(() -> createVm(context.getPlayer(), ramMiB, isoName));
+        });
+
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CLOSE_VM, (buffer, context) -> {
+            UUID guestId = new UUID(buffer.readLong(), buffer.readLong());
+            context.queue(() -> closeVm(context.getPlayer(), guestId));
+        });
+    }
+
+    /** Client entry point for the create-VM control packet. */
+    public static void requestCreate(int ramMiB, String isoFileName) {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        buffer.writeVarInt(ramMiB);
+        buffer.writeUtf(isoFileName, 128);
+        NetworkManager.sendToServer(CREATE_VM, buffer);
+    }
+
+    /** Client entry point for the close-VM control packet. */
+    public static void requestClose(UUID guestId) {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        buffer.writeLong(guestId.getMostSignificantBits());
+        buffer.writeLong(guestId.getLeastSignificantBits());
+        NetworkManager.sendToServer(CLOSE_VM, buffer);
+    }
+
+    private static void createVm(net.minecraft.world.entity.player.Player player,
+                                 int ramMiB, String isoFileName) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        if (!server.getPlayerList().isOp(serverPlayer.getGameProfile())) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft VM creation requires operator permission."));
+            return;
+        }
+
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft server runtime is not available."));
+            return;
+        }
+
+        Path isoPath;
+        try {
+            isoPath = resolveIso(state.isoDirectory(), isoFileName);
+            if (!Files.isRegularFile(isoPath) || Files.size(isoPath) > MAX_ISO_BYTES) {
+                throw new IOException("ISO file is missing or exceeds the 2 GiB server limit.");
+            }
+        } catch (IOException | RuntimeException exception) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: " + exception.getMessage()));
+            return;
+        }
+
+        VmRuntimeManager manager = state.manager();
+        Optional<VmRuntimeManager.GuestHandle> created = manager.create(serverPlayer.getUUID(), ramMiB);
+        if (created.isEmpty()) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: VM quota or RAM limit reached."));
+            return;
+        }
+
+        VmRuntimeManager.GuestHandle guest = created.get();
+        try {
+            manager.installFirmware(guest.id(), state.firmwareDirectory());
+            manager.attachIso(guest.id(), isoPath, MAX_ISO_BYTES);
+            serverPlayer.sendSystemMessage(Component.literal(
+                    "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM)."));
+        } catch (IOException | RuntimeException exception) {
+            manager.closeGuest(guest.id());
+            MineRISCraft.LOGGER.warn("Rejected MineRISCraft VM boot request from {}.", serverPlayer.getGameProfile().getName(), exception);
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: VM boot setup failed: " + exception.getMessage()));
+        }
+    }
+
+    private static Path resolveIso(Path isoDirectory, String fileName) throws IOException {
+        if (fileName == null || fileName.isBlank() || fileName.length() > 128
+                || fileName.equals(".") || fileName.equals("..")
+                || fileName.contains("/") || fileName.contains("\\")
+                || fileName.contains(":")) {
+            throw new IOException("Select an ISO by its file name only.");
+        }
+        if (!fileName.toLowerCase(Locale.ROOT).endsWith(".iso")) {
+            throw new IOException("Only .iso files are accepted.");
+        }
+        Path root = isoDirectory.toAbsolutePath().normalize();
+        Path candidate = root.resolve(fileName).normalize();
+        if (!root.equals(candidate.getParent())) {
+            throw new IOException("ISO path is outside the configured server image directory.");
+        }
+        return candidate;
+    }
+
+    private static void closeVm(net.minecraft.world.entity.player.Player player, UUID guestId) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.serverLevel().getServer();
+        VmServerIntegration.ServerState state = VmServerIntegration.get(server);
+        if (state == null) {
+            return;
+        }
+
+        VmRuntimeManager manager = state.manager();
+        Optional<VmRuntimeManager.GuestHandle> guest = manager.getHandle(guestId);
+        if (guest.isEmpty()) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: VM not found."));
+            return;
+        }
+        boolean operator = server.getPlayerList().isOp(serverPlayer.getGameProfile());
+        if (!operator && !guest.get().ownerId().equals(serverPlayer.getUUID())) {
+            serverPlayer.sendSystemMessage(Component.literal("MineRISCraft: You do not own this VM."));
+            return;
+        }
+        manager.closeGuest(guestId);
+        serverPlayer.sendSystemMessage(Component.literal("MineRISCraft VM stopped: " + guestId));
+    }
+}
