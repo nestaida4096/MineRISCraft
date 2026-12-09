@@ -66,6 +66,7 @@ public final class VmServerIntegration {
         try {
             state.manager.tick(state.tick);
             net.nestaida.mineriscraft.network.VmControlPackets.pollConsoleOutput(server, state.tick);
+            net.nestaida.mineriscraft.network.VmControlPackets.pollFramebuffer(server, state.tick);
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.error("MineRISCraft VM scheduler failed during server tick {}.", state.tick, exception);
         }
