@@ -40,4 +40,4 @@ For a local build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle installat
 
 ## Third-party dependency
 
-Sedna is consumed from Maven Central as li.cil.sedna:sedna:2.0.10. See https://github.com/fnuecke/sedna and its MIT license. Sedna is a dependency of this project; no code is taken from the separate RISC-V-VM-for-Rhino repository.
+Sedna is consumed from Maven Central as li.cil.sedna:sedna:5.2.0. See https://github.com/fnuecke/sedna and its MIT license. Sedna is a dependency of this project; no code is taken from the separate RISC-V-VM-for-Rhino repository.
