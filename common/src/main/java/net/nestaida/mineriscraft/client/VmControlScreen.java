@@ -21,6 +21,7 @@ public final class VmControlScreen extends Screen {
     private EditBox consoleInputField;
     private String status = "Select a VM to inspect its details.";
     private UUID selectedVm;
+    private boolean keyboardCaptureEnabled;
 
     public VmControlScreen() {
         this(VmUiDefinition.load());
@@ -92,6 +93,14 @@ public final class VmControlScreen extends Screen {
         addRenderableWidget(consoleInputField);
         addRenderableWidget(Button.builder(Component.literal("Send"), button -> sendConsoleInput())
                 .bounds(width - 86, consoleY, 68, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Keyboard: Off"), button -> {
+                    keyboardCaptureEnabled = !keyboardCaptureEnabled;
+                    button.setMessage(Component.literal(keyboardCaptureEnabled ? "Keyboard: On" : "Keyboard: Off"));
+                    status = keyboardCaptureEnabled
+                            ? "Keyboard input is captured for the selected VM."
+                            : "Keyboard capture is disabled.";
+                })
+                .bounds(width - 178, consoleY, 86, 20).build());
     }
 
     private void createVm() {
@@ -281,7 +290,7 @@ public final class VmControlScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (consoleInputField != null && consoleInputField.isFocused()) {
+        if (isTextFieldFocused() || !keyboardCaptureEnabled || selectedVm == null) {
             return super.keyPressed(keyCode, scanCode, modifiers);
         }
         int evdev = toEvdevKey(keyCode);
@@ -303,6 +312,13 @@ public final class VmControlScreen extends Screen {
             return true;
         }
         return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    private boolean isTextFieldFocused() {
+        return (ramField != null && ramField.isFocused())
+                || (isoField != null && isoField.isFocused())
+                || (guestIdField != null && guestIdField.isFocused())
+                || (consoleInputField != null && consoleInputField.isFocused());
     }
 
     private static int toEvdevKey(int keyCode) {
