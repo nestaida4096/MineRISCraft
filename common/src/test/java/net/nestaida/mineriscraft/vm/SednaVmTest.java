@@ -23,6 +23,21 @@ class SednaVmTest {
         }
     }
 
+
+    @Test
+    void sednaBootTrampolinePassesDtbAndJumpsToFirmwareEntry() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            assertEquals(0x1000L, vm.programCounter());
+            for (int instruction = 0; instruction < 4; instruction++) {
+                assertEquals(VmExecutionScheduler.StepResult.EXECUTED, vm.executeOneInstruction());
+            }
+            assertEquals(SednaVm.RAM_BASE, vm.programCounter());
+            assertEquals(SednaVm.RAM_BASE, vm.generalRegisters()[5]);
+            assertNotEquals(0L, vm.generalRegisters()[11]); // a1 receives the generated DTB address.
+        }
+    }
+
     @Test
     void mapsRamUartClintAndPlicAndConnectsSerialInputOutput() throws Exception {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
