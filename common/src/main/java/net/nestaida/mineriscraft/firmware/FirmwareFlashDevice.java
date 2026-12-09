@@ -48,7 +48,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     @Override
     public synchronized long load(int offset, int sizeLog2) {
         if (!isValidRange(offset, sizeLog2)) {
-            return -1L;
+            return 0L;
         }
         return switch (sizeLog2) {
             case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedLong(data.get(offset));
