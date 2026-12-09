@@ -225,88 +225,41 @@ public final class VmControlPackets {
 
     public static void pollAudio(MinecraftServer server) {
         VmServerIntegration.ServerState state = VmServerIntegration.get(server);
-        if (state == null) {
-            return;
-        }
+        if (state == null) return;
         for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
             ServerPlayer owner = server.getPlayerList().getPlayer(handle.ownerId());
-            if (owner == null) {
-                continue;
-            }
-            int queued = Math.min(state.manager().queuedAudioBytes(handle.id()), 12288);
+            if (owner == null) continue;
+            int queued = Math.min(state.worker().queuedAudioBytes(handle.id()), 12288);
             queued -= queued % 4;
-            if (queued <= 0 || !state.manager().tryConsumeNetworkBytes(queued)) {
-                continue;
-            }
-            byte[] pcm = state.manager().drainAudio(handle.id(), queued);
-            if (pcm.length > 0) {
-                NetworkManager.sendToPlayer(owner, new PcmAudioPayload(pcm));
-            }
+            if (queued <= 0 || !state.manager().tryConsumeNetworkBytes(queued)) continue;
+            byte[] pcm = state.worker().drainAudio(handle.id(), queued);
+            if (pcm.length > 0) NetworkManager.sendToPlayer(owner, new PcmAudioPayload(pcm));
         }
     }
 
     public static void pollFramebuffer(MinecraftServer server, long tick) {
-        if (tick % 20L != 0L) {
-            return;
-        }
         VmServerIntegration.ServerState state = VmServerIntegration.get(server);
-        if (state == null) {
-            return;
-        }
+        if (state == null) return;
         for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
             ServerPlayer owner = server.getPlayerList().getPlayer(handle.ownerId());
-            if (owner == null) {
-                continue;
-            }
-            byte[] pixels = state.manager().captureFramebuffer(handle.id());
-            if (pixels.length != 640 * 480 * 4) {
-                continue;
-            }
-            try {
-                java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
-                        160, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                int[] argb = new int[640 * 480];
-                for (int i = 0, p = 0; i < argb.length; i++, p += 4) {
-                    int blue = pixels[p] & 0xff;
-                    int green = pixels[p + 1] & 0xff;
-                    int red = pixels[p + 2] & 0xff;
-                    argb[i] = 0xff000000 | red << 16 | green << 8 | blue;
-                }
-                int[] thumbnail = new int[160 * 120];
-                for (int y = 0; y < 120; y++) {
-                    for (int x = 0; x < 160; x++) {
-                        thumbnail[y * 160 + x] = argb[(y * 4) * 640 + x * 4];
-                    }
-                }
-                image.setRGB(0, 0, 160, 120, thumbnail, 0, 160);
-                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream(32768);
-                javax.imageio.ImageIO.write(image, "png", output);
-                byte[] png = output.toByteArray();
-                if (png.length > 1024 * 1024 || !state.manager().tryConsumeNetworkBytes(png.length)) {
-                    continue;
-                }
-                NetworkManager.sendToPlayer(owner, new FramebufferFramePayload(handle.id(), png));
-            } catch (java.io.IOException exception) {
-                MineRISCraft.LOGGER.debug("Could not encode guest framebuffer preview for {}.", handle.id(), exception);
-            }
+            if (owner == null) continue;
+            byte[] png = state.worker().takeFramebuffer(handle.id());
+            if (png.length == 0 || png.length > 1024 * 1024
+                    || !state.manager().tryConsumeNetworkBytes(png.length)) continue;
+            NetworkManager.sendToPlayer(owner, new FramebufferFramePayload(handle.id(), png));
         }
     }
 
     public static void pollConsoleOutput(MinecraftServer server, long tick) {
-        if ((tick & 1L) != 0L) {
-            return;
-        }
         VmServerIntegration.ServerState state = VmServerIntegration.get(server);
-        if (state == null) {
-            return;
-        }
+        if (state == null) return;
         for (VmRuntimeManager.GuestHandle handle : state.manager().listHandles()) {
-            byte[] bytes = state.manager().readSerialOutput(handle.id(), 256);
-            if (bytes.length == 0) {
-                continue;
-            }
             ServerPlayer owner = server.getPlayerList().getPlayer(handle.ownerId());
-            if (owner != null) {
+            if (owner == null) continue;
+            int queued = Math.min(state.worker().queuedSerialBytes(handle.id()), 256);
+            if (queued <= 0 || !state.manager().tryConsumeNetworkBytes(queued)) continue;
+            byte[] bytes = state.worker().drainSerial(handle.id(), queued);
+            if (bytes.length > 0) {
                 NetworkManager.sendToPlayer(owner, new ConsoleOutputPayload(handle.id(),
                         new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
             }
