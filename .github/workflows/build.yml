@@ -41,7 +41,7 @@ jobs:
               exit 1
             fi
             jar tf "$jar_file" > jar-contents.txt
-            if ! grep -E '\\.class$' jar-contents.txt >/dev/null; then
+            if ! grep -F '.class' jar-contents.txt >/dev/null; then
               echo "::error::No compiled class files found in: $jar_file"
               exit 1
             fi
