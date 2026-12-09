@@ -25,6 +25,28 @@ class SednaVmTest {
 
 
     @Test
+    void recordsBoundedExecutionBatchMetricsAndProgramCounterTransitions() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            vm.writePhysicalMemory(SednaVm.RAM_BASE,
+                    new byte[]{(byte) 0x93, 0x00, (byte) 0xA0, 0x02});
+            vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
+
+            vm.executeInstructions(1);
+            vm.executeInstructions(1);
+
+            SednaVm.ExecutionMetrics metrics = vm.executionMetrics();
+            assertEquals(2, metrics.batches());
+            assertTrue(metrics.totalNanos() > 0);
+            assertTrue(metrics.lastBatchNanos() > 0);
+            assertTrue(metrics.maxBatchNanos() >= metrics.lastBatchNanos());
+            assertTrue(metrics.lastBatchRetired() >= 1);
+            assertEquals(SednaVm.RAM_BASE, metrics.lastBatchStartPc());
+            assertEquals(SednaVm.RAM_BASE + 4, metrics.lastBatchEndPc());
+        }
+    }
+
+    @Test
     void sednaBootTrampolinePassesDtbAndJumpsToFirmwareEntry() {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
         try (SednaVm vm = new SednaVm(16, limits)) {
