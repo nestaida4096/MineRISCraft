@@ -241,7 +241,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         return true;
     }
 
-    public synchronized VmExecutionScheduler.TickResult tick(long serverTick) {
+    public VmExecutionScheduler.TickResult tick(long serverTick) {
         return tick(serverTick, Long.MAX_VALUE);
     }
 
