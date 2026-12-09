@@ -50,9 +50,10 @@ public final class VmServerIntegration {
         }
 
         synchronized (SERVERS) {
+            VmRuntimeManager manager = new VmRuntimeManager(config.limits());
+            VmExecutionWorker worker = new VmExecutionWorker(manager, config.limits());
             SERVERS.put(server, new ServerState(
-                    new VmRuntimeManager(config.limits()),
-                    firmwareDirectory, isoDirectory, config));
+                    manager, worker, firmwareDirectory, isoDirectory, config));
         }
         MineRISCraft.LOGGER.info("MineRISCraft VM runtime attached to the dedicated/integrated server.");
     }
@@ -64,7 +65,6 @@ public final class VmServerIntegration {
         }
         state.tick++;
         try {
-            state.manager.tick(state.tick);
             net.nestaida.mineriscraft.network.VmControlPackets.pollConsoleOutput(server, state.tick);
             net.nestaida.mineriscraft.network.VmControlPackets.pollFramebuffer(server, state.tick);
             net.nestaida.mineriscraft.network.VmControlPackets.pollAudio(server);
@@ -80,6 +80,7 @@ public final class VmServerIntegration {
         }
         if (state != null) {
             try {
+                state.worker.close();
                 state.manager.close();
             } catch (RuntimeException exception) {
                 MineRISCraft.LOGGER.error("Failed to release MineRISCraft VMs during server shutdown.", exception);
@@ -95,14 +96,16 @@ public final class VmServerIntegration {
 
     public static final class ServerState {
         private final VmRuntimeManager manager;
+        private final VmExecutionWorker worker;
         private final Path firmwareDirectory;
         private final Path isoDirectory;
         private final VmServerConfig config;
         private long tick;
 
-        private ServerState(VmRuntimeManager manager, Path firmwareDirectory, Path isoDirectory,
-                            VmServerConfig config) {
+        private ServerState(VmRuntimeManager manager, VmExecutionWorker worker,
+                            Path firmwareDirectory, Path isoDirectory, VmServerConfig config) {
             this.manager = manager;
+            this.worker = worker;
             this.firmwareDirectory = firmwareDirectory;
             this.isoDirectory = isoDirectory;
             this.config = config;
