@@ -1,6 +1,10 @@
 package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.Sedna;
+import li.cil.sedna.devicetree.DeviceTreeRegistry;
+import net.nestaida.mineriscraft.firmware.FirmwareFlashDevice;
+import net.nestaida.mineriscraft.firmware.FirmwareFlashDeviceProvider;
+import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
 import li.cil.sedna.api.DeviceBus;
 import li.cil.sedna.api.debug.CPUDebugInterface;
 import li.cil.sedna.api.device.PhysicalMemory;
@@ -32,11 +36,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final int UART_INTERRUPT = 10;
     public static final long VIRTIO_BLOCK_BASE = 0x10001000L;
     public static final int VIRTIO_BLOCK_INTERRUPT = 1;
+    public static final long FIRMWARE_CODE_BASE = 0x20000000L;
+    public static final long FIRMWARE_VARIABLES_BASE = 0x22000000L;
 
     private final PhysicalMemory ram;
     private final R5Board board;
     private final UART16550A uart;
     private VirtIOBlockDevice virtioBlock;
+    private FirmwareFlashDevice firmwareCode;
+    private FirmwareFlashDevice firmwareVariables;
+    private boolean firmwareInstalled;
     private boolean bootStarted;
     private boolean closed;
 
@@ -51,6 +60,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
 
         Sedna.initialize();
+        DeviceTreeRegistry.putProvider(FirmwareFlashDevice.class, new FirmwareFlashDeviceProvider());
         board = new R5Board();
         ram = Memory.create((int) bytes);
         uart = new UART16550A();
@@ -107,6 +117,50 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         } catch (IOException exception) {
             throw new IllegalStateException("Could not write guest physical memory.", exception);
         }
+    }
+
+
+    /**
+     * Installs OpenSBI in guest RAM and EDK2 code/variable images in the
+     * QEMU-virt-compatible pflash windows. Must be called before first guest step.
+     */
+    public synchronized void installFirmware(RiscVFirmwareBundle bundle) {
+        ensureOpen();
+        Objects.requireNonNull(bundle, "bundle");
+        if (bootStarted || firmwareInstalled) {
+            throw new IllegalStateException("Firmware can only be installed once, before guest execution.");
+        }
+
+        byte[] opensbiImage = bundle.opensbiImage();
+        byte[] codeImage = bundle.edk2CodeImage();
+        byte[] variablesImage = bundle.edk2VariablesImage();
+        writePhysicalMemory(RAM_BASE, opensbiImage);
+
+        FirmwareFlashDevice code = new FirmwareFlashDevice(codeImage, true);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(variablesImage, false);
+        if (!board.addDevice(FIRMWARE_CODE_BASE, code)) {
+            throw new IllegalStateException("Could not map EDK2 code flash at 0x20000000.");
+        }
+        if (!board.addDevice(FIRMWARE_VARIABLES_BASE, variables)) {
+            board.removeDevice(code);
+            throw new IllegalStateException("Could not map EDK2 variable flash at 0x22000000.");
+        }
+
+        try {
+            board.initialize(RAM_BASE);
+            firmwareCode = code;
+            firmwareVariables = variables;
+            firmwareInstalled = true;
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(variables);
+            board.removeDevice(code);
+            throw new IllegalStateException("Could not regenerate DTB for OpenSBI/EDK2 firmware.", exception);
+        }
+    }
+
+    public synchronized boolean isFirmwareInstalled() {
+        ensureOpen();
+        return firmwareInstalled;
     }
 
     public synchronized void attachIso(Iso9660Image image, VmTickBudget budget) {
@@ -271,6 +325,14 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             virtioBlock = null;
         }
         board.removeDevice(uart);
+        if (firmwareVariables != null) {
+            board.removeDevice(firmwareVariables);
+            firmwareVariables = null;
+        }
+        if (firmwareCode != null) {
+            board.removeDevice(firmwareCode);
+            firmwareCode = null;
+        }
         board.removeDevice(ram);
         try {
             ram.close();
