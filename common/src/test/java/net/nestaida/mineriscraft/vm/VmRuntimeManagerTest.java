@@ -20,6 +20,9 @@ class VmRuntimeManagerTest {
             SednaVm vm = manager.getVm(handle.id()).orElseThrow();
             vm.writePhysicalMemory(SednaVm.RAM_BASE,
                     new byte[]{(byte) 0x93, 0x00, (byte) 0xA0, 0x02});
+            // The board normally starts at Sedna's boot trampoline (0x1000).
+            // This test exercises the payload directly, so select its entry explicitly.
+            vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
             var tick = manager.tick(1);
             assertEquals(1, tick.executedInstructions());
             assertEquals(42, vm.generalRegisters()[1]);
