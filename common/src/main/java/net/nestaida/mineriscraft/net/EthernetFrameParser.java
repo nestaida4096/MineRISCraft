@@ -46,7 +46,7 @@ public final class EthernetFrameParser {
 
     private static Optional<InetAddress> parseIpv4Destination(byte[] frame, int offset)
             throws UnknownHostException {
-        if (frame.length < offset + 20 || (frame[offset] >>> 4 & 0x0F) != 4) {
+        if (frame.length < offset + 20 || ((frame[offset] & 0xF0) >>> 4) != 4) {
             return Optional.empty();
         }
         int headerLength = (frame[offset] & 0x0F) * 4;
