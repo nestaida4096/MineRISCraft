@@ -23,8 +23,9 @@ public final class VmRuntimeManager implements AutoCloseable {
     private final VmResourceLimits limits;
     private final VmReservationManager reservations;
     private final VmExecutionScheduler scheduler;
+    private final Object schedulerLock = new Object();
     private final Map<UUID, RunningGuest> guests = new LinkedHashMap<>();
-    private boolean closed;
+    private volatile boolean closed;
 
     public VmRuntimeManager(VmResourceLimits limits) {
         this.limits = Objects.requireNonNull(limits, "limits");
@@ -44,7 +45,11 @@ public final class VmRuntimeManager implements AutoCloseable {
         try {
             vm = new SednaVm(ramMiB, limits);
             vm.attachNetworkDevice();
-            if (!scheduler.register(slot.id(), vm)) {
+            boolean registered;
+            synchronized (schedulerLock) {
+                registered = scheduler.register(slot.id(), vm);
+            }
+            if (!registered) {
                 vm.close();
                 reservations.release(slot.id());
                 return Optional.empty();
@@ -225,7 +230,9 @@ public final class VmRuntimeManager implements AutoCloseable {
         if (guest == null) {
             return false;
         }
-        scheduler.unregister(guestId);
+        synchronized (schedulerLock) {
+            scheduler.unregister(guestId);
+        }
         try {
             guest.vm().close();
         } finally {
@@ -238,14 +245,19 @@ public final class VmRuntimeManager implements AutoCloseable {
         return tick(serverTick, Long.MAX_VALUE);
     }
 
-    public synchronized VmExecutionScheduler.TickResult tick(long interval, long maximumInstructions) {
+    public VmExecutionScheduler.TickResult tick(long interval, long maximumInstructions) {
         ensureOpen();
-        VmExecutionScheduler.TickResult result = scheduler.tick(interval, maximumInstructions);
-        for (UUID haltedId : result.haltedGuests()) {
-            closeGuest(haltedId);
+        VmExecutionScheduler.TickResult result;
+        synchronized (schedulerLock) {
+            result = scheduler.tick(interval, maximumInstructions);
         }
-        for (VmExecutionScheduler.GuestFailure failure : result.failures()) {
-            closeGuest(failure.guestId());
+        synchronized (this) {
+            for (UUID haltedId : result.haltedGuests()) {
+                closeGuest(haltedId);
+            }
+            for (VmExecutionScheduler.GuestFailure failure : result.failures()) {
+                closeGuest(failure.guestId());
+            }
         }
         return result;
     }
