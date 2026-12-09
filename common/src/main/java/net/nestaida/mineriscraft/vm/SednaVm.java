@@ -299,6 +299,11 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return audioDevice != null;
     }
 
+    public synchronized int queuedAudioBytes() {
+        ensureOpen();
+        return audioDevice == null ? 0 : audioDevice.queuedBytes();
+    }
+
     public synchronized byte[] drainAudio(int maximumBytes) {
         ensureOpen();
         return audioDevice == null ? new byte[0] : audioDevice.drain(maximumBytes);
