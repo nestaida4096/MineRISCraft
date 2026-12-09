@@ -8,3 +8,16 @@ dependencies {
     testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
+
+tasks.named("jar") {
+    archiveClassifier.set("common-dev")
+}
+tasks.named("remapJar") {
+    archiveClassifier.set("common")
+}
+tasks.named("sourcesJar") {
+    archiveClassifier.set("common-dev-sources")
+}
+tasks.named("remapSourcesJar") {
+    archiveClassifier.set("common-sources")
+}
