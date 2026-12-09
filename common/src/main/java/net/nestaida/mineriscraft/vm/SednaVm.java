@@ -5,7 +5,6 @@ import li.cil.sedna.devicetree.DeviceTreeRegistry;
 import net.nestaida.mineriscraft.firmware.FirmwareFlashDevice;
 import net.nestaida.mineriscraft.firmware.FirmwareFlashDeviceProvider;
 import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
-import li.cil.sedna.api.DeviceBus;
 import li.cil.sedna.api.debug.CPUDebugInterface;
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.device.serial.SerialDevice;
@@ -305,10 +304,6 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return board.getMemoryMap();
     }
 
-    public DeviceBus deviceBus() {
-        ensureOpen();
-        return board.getDeviceBus();
-    }
 
     public SerialDevice serialDevice() {
         ensureOpen();
