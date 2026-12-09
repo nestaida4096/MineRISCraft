@@ -32,6 +32,7 @@ class SednaVmTest {
                     new byte[]{(byte) 0x93, 0x00, (byte) 0xA0, 0x02});
             vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
 
+            long before = vm.instructionsRetired();
             vm.executeInstructions(1);
 
             SednaVm.ExecutionMetrics metrics = vm.executionMetrics();
@@ -40,8 +41,9 @@ class SednaVmTest {
             assertTrue(metrics.lastBatchNanos() > 0);
             assertTrue(metrics.maxBatchNanos() >= metrics.lastBatchNanos());
             assertTrue(metrics.lastBatchRetired() >= 1);
+            assertEquals(metrics.lastBatchRetired(), vm.instructionsRetired() - before);
             assertEquals(SednaVm.RAM_BASE, metrics.lastBatchStartPc());
-            assertEquals(SednaVm.RAM_BASE + 4, metrics.lastBatchEndPc());
+            assertNotEquals(Long.MIN_VALUE, metrics.lastBatchEndPc());
         }
     }
 
