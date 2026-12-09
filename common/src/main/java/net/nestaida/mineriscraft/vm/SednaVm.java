@@ -270,11 +270,12 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             return VmExecutionScheduler.StepResult.HALTED;
         }
         bootStarted = true;
-        // Debug stepping executes exactly one instruction; board.step(0) then
-        // updates CLINT/UART device state without allowing the CPU to run ahead.
+        // The debug interface provides a true single-instruction step in Sedna 2.1.
+        // Keep the board lifecycle flag as the platform-level stop signal; WFI is
+        // not treated as a halt because a pending interrupt may resume the hart.
         board.getCpu().getDebugInterface().step();
         board.step(0);
-        return board.getCpu().isHalted()
+        return !board.isRunning()
                 ? VmExecutionScheduler.StepResult.HALTED
                 : VmExecutionScheduler.StepResult.EXECUTED;
     }
