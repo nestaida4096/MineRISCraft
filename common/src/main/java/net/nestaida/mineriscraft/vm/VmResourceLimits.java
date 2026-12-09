@@ -3,6 +3,8 @@ package net.nestaida.mineriscraft.vm;
 /**
  * Hard resource ceilings for guest VMs. Execution, storage and network
  * schedulers must enforce these values at their respective boundaries.
+ * The *PerTick fields are retained for config compatibility; the VM worker
+ * applies them to each 50 ms accounting interval rather than a game tick.
  */
 public record VmResourceLimits(
         int maxActiveVms,
