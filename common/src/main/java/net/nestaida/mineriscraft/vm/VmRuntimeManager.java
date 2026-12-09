@@ -49,7 +49,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                 reservations.release(slot.id());
                 return Optional.empty();
             }
-            guests.put(slot.id(), new RunningGuest(slot, vm));
+            guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime()));
             return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
         } catch (RuntimeException exception) {
             if (vm != null) {
@@ -134,6 +134,26 @@ public final class VmRuntimeManager implements AutoCloseable {
             result.add(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB()));
         }
         return List.copyOf(result);
+    }
+
+    public synchronized Optional<GuestInfo> getGuestInfo(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return Optional.empty();
+        }
+        SednaVm vm = guest.vm();
+        long elapsedNanos = Math.max(0L, System.nanoTime() - guest.createdAtNanos());
+        return Optional.of(new GuestInfo(
+                new GuestHandle(guest.reservation().id(), guest.reservation().ownerId(),
+                        guest.reservation().ramMiB()),
+                elapsedNanos / 1_000_000_000L,
+                vm.isHalted(),
+                vm.programCounter(),
+                vm.instructionsRetired(),
+                vm.hasFirmwareInstalled(),
+                vm.hasIsoAttached(),
+                vm.hasNetworkDevice()));
     }
 
     public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
