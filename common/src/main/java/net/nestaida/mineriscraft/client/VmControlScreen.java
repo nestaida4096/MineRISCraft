@@ -205,6 +205,16 @@ public final class VmControlScreen extends Screen {
         graphics.drawString(font, "ISO file name on the server", formLeft, top + 54, 0xA0A0A0);
         graphics.drawString(font, "Guest UUID to delete / stop", formLeft, top + 138, 0xA0A0A0);
         if (selectedVm != null) {
+            net.minecraft.resources.ResourceLocation thumbnail = VmThumbnailCache.texture(selectedVm);
+            if (thumbnail != null) {
+                graphics.blit(thumbnail, formLeft + formWidth - 104, top + 238,
+                        100, 75, 0.0f, 0.0f, 640, 480, 640, 480);
+            } else {
+                graphics.fill(formLeft + formWidth - 104, top + 238,
+                        formLeft + formWidth - 4, top + 313, 0xFF202020);
+                graphics.drawCenteredString(font, "No display signal",
+                        formLeft + formWidth - 54, top + 270, 0xFFAAAAAA);
+            }
             graphics.drawString(font, "Selected VM details", formLeft, top + 238, 0xFFFFFF);
             String[] selected = findSelectedEntry(VmControlPackets.lastVmList());
             if (selected != null && selected.length >= 9) {
