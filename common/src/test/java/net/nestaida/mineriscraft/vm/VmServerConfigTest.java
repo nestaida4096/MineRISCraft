@@ -1,0 +1,61 @@
+package net.nestaida.mineriscraft.vm;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class VmServerConfigTest {
+    @TempDir
+    Path temporaryDirectory;
+
+    @Test
+    void createsConservativeDefaultConfiguration() throws Exception {
+        Path config = temporaryDirectory.resolve("server.properties");
+        VmServerConfig loaded = VmServerConfig.loadOrCreate(config);
+
+        assertTrue(Files.isRegularFile(config));
+        assertTrue(loaded.enabled());
+        assertTrue(loaded.requireOperator());
+        assertEquals(1, loaded.limits().maxActiveVms());
+        assertEquals(512, loaded.limits().maxGuestRamMiB());
+        assertEquals(2L * 1024 * 1024 * 1024, loaded.maxIsoBytes());
+    }
+
+    @Test
+    void acceptsSafeAdministratorOverrides() throws Exception {
+        Path config = temporaryDirectory.resolve("server.properties");
+        Files.writeString(config, """
+                enabled=true
+                requireOperator=false
+                maxActiveVms=2
+                maxVmsPerOwner=1
+                maxGuestRamMiB=256
+                maxTotalGuestRamMiB=512
+                maxInstructionsPerTick=300000
+                maxDiskBytesPerTick=4194304
+                maxNetworkBytesPerTick=524288
+                maxIsoBytes=1073741824
+                """);
+
+        VmServerConfig loaded = VmServerConfig.loadOrCreate(config);
+        assertFalse(loaded.requireOperator());
+        assertEquals(2, loaded.limits().maxActiveVms());
+        assertEquals(256, loaded.limits().maxGuestRamMiB());
+        assertEquals(4L * 1024 * 1024, loaded.limits().maxDiskBytesPerTick());
+    }
+
+    @Test
+    void rejectsUnsafeOrMalformedSettings() throws Exception {
+        Path config = temporaryDirectory.resolve("server.properties");
+        Files.writeString(config, "maxActiveVms=99\n");
+        assertThrows(IOException.class, () -> VmServerConfig.loadOrCreate(config));
+
+        Files.writeString(config, "requireOperator=maybe\n");
+        assertThrows(IOException.class, () -> VmServerConfig.loadOrCreate(config));
+    }
+}
