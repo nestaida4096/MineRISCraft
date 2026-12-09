@@ -80,10 +80,13 @@ public final class GuestEgressPolicy {
     }
 
     private static boolean isIpv6DiscardOnly(byte[] a) {
-        for (int i = 0; i < 8; i++) {
+        if ((a[0] & 0xFF) != 0x01 || (a[1] & 0xFF) != 0x00) {
+            return false;
+        }
+        for (int i = 2; i < 8; i++) {
             if (a[i] != 0) return false;
         }
-        return (a[8] & 0xFF) == 0x01 && (a[9] & 0xFF) == 0x00;
+        return true;
     }
 
     private static boolean isIpv6Benchmarking(byte[] a) {
