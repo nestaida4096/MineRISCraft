@@ -18,6 +18,7 @@ public final class VmControlScreen extends Screen {
     private EditBox ramField;
     private EditBox isoField;
     private EditBox guestIdField;
+    private EditBox consoleInputField;
     private String status = "Select a VM to inspect its details.";
     private UUID selectedVm;
 
@@ -84,6 +85,13 @@ public final class VmControlScreen extends Screen {
                 .bounds(formLeft, top + 208, (formWidth - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Eject ISO"), button -> detachIso())
                 .bounds(formLeft + (formWidth + 6) / 2, top + 208, (formWidth - 6) / 2, 20).build());
+        int consoleY = Math.max(top + 238, height - 30);
+        consoleInputField = new EditBox(font, 18, consoleY, Math.max(100, width - 112), 20,
+                Component.literal("UART console input"));
+        consoleInputField.setMaxLength(256);
+        addRenderableWidget(consoleInputField);
+        addRenderableWidget(Button.builder(Component.literal("Send"), button -> sendConsoleInput())
+                .bounds(width - 86, consoleY, 68, 20).build());
     }
 
     private void createVm() {
@@ -123,6 +131,20 @@ public final class VmControlScreen extends Screen {
         }
         VmControlPackets.requestDetachIso(guestId);
         status = "ISO eject request sent.";
+    }
+
+    private void sendConsoleInput() {
+        if (selectedVm == null) {
+            status = "Select a VM before sending UART input.";
+            return;
+        }
+        String value = consoleInputField.getValue();
+        if (value.isBlank()) {
+            return;
+        }
+        VmControlPackets.requestConsoleInput(selectedVm, value);
+        consoleInputField.setValue("");
+        status = "UART input sent to " + selectedVm;
     }
 
     private void deleteVm() {
