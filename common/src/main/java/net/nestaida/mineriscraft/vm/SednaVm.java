@@ -14,6 +14,7 @@ import li.cil.sedna.api.memory.MemoryMap;
 import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.device.serial.UART16550A;
 import li.cil.sedna.device.virtio.VirtIOBlockDevice;
+import li.cil.sedna.device.virtio.VirtIONetworkDevice;
 import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import li.cil.sedna.riscv.R5;
@@ -36,6 +37,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final int UART_INTERRUPT = 10;
     public static final long VIRTIO_BLOCK_BASE = 0x10001000L;
     public static final int VIRTIO_BLOCK_INTERRUPT = 1;
+    public static final long VIRTIO_NETWORK_BASE = 0x10002000L;
+    public static final int VIRTIO_NETWORK_INTERRUPT = 2;
     public static final long FIRMWARE_CODE_BASE = 0x20000000L;
     public static final long FIRMWARE_VARIABLES_BASE = 0x22000000L;
 
@@ -43,6 +46,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private final R5Board board;
     private final UART16550A uart;
     private VirtIOBlockDevice virtioBlock;
+    private VirtIONetworkDevice virtioNetwork;
     private FirmwareFlashDevice firmwareCode;
     private FirmwareFlashDevice firmwareVariables;
     private boolean firmwareInstalled;
@@ -62,6 +66,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         Sedna.initialize();
         DeviceTreeRegistry.putProvider(FirmwareFlashDevice.class, new FirmwareFlashDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIOBlockDevice.class, new VirtIOBlockDeviceProvider());
+        DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
         board = new R5Board();
         ram = Memory.create((int) bytes);
         uart = new UART16550A();
@@ -213,6 +218,47 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
+
+    /**
+     * Adds the guest Ethernet interface before firmware starts. A host egress
+     * backend must consume frames from networkDevice() and enforce the shared
+     * byte budget before forwarding them.
+     */
+    public synchronized void attachNetworkDevice() {
+        ensureOpen();
+        if (bootStarted) {
+            throw new IllegalStateException("The network device must be attached before guest firmware starts.");
+        }
+        if (virtioNetwork != null) {
+            return;
+        }
+        VirtIONetworkDevice device = new VirtIONetworkDevice(board.getMemoryMap());
+        if (!board.addDevice(VIRTIO_NETWORK_BASE, device)) {
+            throw new IllegalStateException("Could not map the VirtIO network device.");
+        }
+        device.getInterrupt().set(VIRTIO_NETWORK_INTERRUPT, board.getInterruptController());
+        try {
+            board.initialize(RAM_BASE);
+            virtioNetwork = device;
+        } catch (MemoryAccessException | RuntimeException exception) {
+            board.removeDevice(device);
+            throw new IllegalStateException("Could not update the guest device tree for VirtIO network.", exception);
+        }
+    }
+
+    public synchronized boolean hasNetworkDevice() {
+        ensureOpen();
+        return virtioNetwork != null;
+    }
+
+    public synchronized VirtIONetworkDevice networkDevice() {
+        ensureOpen();
+        if (virtioNetwork == null) {
+            throw new IllegalStateException("No VirtIO network device is attached.");
+        }
+        return virtioNetwork;
+    }
+
     public synchronized boolean hasIsoAttached() {
         ensureOpen();
         return virtioBlock != null;
@@ -324,6 +370,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             virtioBlock = null;
         }
         board.removeDevice(uart);
+        if (virtioNetwork != null) {
+            board.removeDevice(virtioNetwork);
+            virtioNetwork = null;
+        }
         if (firmwareVariables != null) {
             board.removeDevice(firmwareVariables);
             firmwareVariables = null;
