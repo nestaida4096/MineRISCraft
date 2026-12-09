@@ -29,7 +29,7 @@ public final class VmThumbnailCache {
             NativeImage image = NativeImage.read(png);
             DynamicTexture texture = new DynamicTexture(image);
             ResourceLocation textureId = Minecraft.getInstance().getTextureManager()
-                    .registerDynamicTexture("mineriscraft_vm_" + guestId.toString().replace('-', '_'), texture);
+                    .register("mineriscraft_vm_" + guestId.toString().replace('-', '_'), texture);
             ResourceLocation previous = TEXTURES.put(guestId, textureId);
             if (previous != null) {
                 Minecraft.getInstance().getTextureManager().release(previous);
