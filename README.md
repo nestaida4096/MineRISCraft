@@ -28,7 +28,7 @@ Sedna currently documents that its atomic operations do not lock underlying memo
 
 ## Development status
 
-The current feature branch includes an ISO-9660 / El Torito metadata reader, a read-only ISO block interface, a bounded round-robin VM scheduler, per-tick resource accounting, and a conservative guest egress policy. The Sedna CPU/RAM core is now connected to the bounded scheduler and server-side lifecycle manager. This is not yet a complete bootable VM: platform devices, VirtIO storage/network, RISC-V UEFI firmware, host NAT transport, and in-game server event/network wiring are still in progress.
+The current feature branch includes an ISO-9660 / El Torito metadata reader, a read-only ISO block interface, a bounded round-robin VM scheduler, per-tick resource accounting, and a conservative guest egress policy. The Sedna R5Board platform (RV64 CPU, CLINT, PLIC, system controller, boot trampoline and DTB generation) is connected to bounded guest RAM, a 16550A serial console, and the server-side lifecycle manager. This is not yet a complete bootable VM: SBI firmware/runtime, VirtIO storage/network, RISC-V UEFI firmware, host NAT transport, and in-game server event/network wiring are still in progress.
 
 ## Build
 
