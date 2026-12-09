@@ -31,18 +31,23 @@ Sedna documents that its atomics do not lock backing memory and its FENCE/FENCE.
 
 ## Guest boot and storage
 
-The implemented ISO layer validates the ISO-9660 primary volume descriptor, locates an El Torito catalog, validates its checksum, identifies a bootable EFI-platform entry, and exposes the original image through a read-only 2048-byte-sector block interface. A budgeted wrapper charges reads against the per-tick disk quota. It does not yet emulate a complete VirtIO block device.
+The ISO layer validates the ISO-9660 primary volume descriptor, locates an El Torito catalog, validates its checksum, and identifies a bootable EFI-platform entry. `Iso9660BlockDevice` adapts the 2048-byte ISO sectors to the 512-byte sector interface expected by Sedna's `VirtIOBlockDevice`, and charges the shared per-tick disk budget before reading each host sector. The VirtIO MMIO device is mapped at `0x10001000` and its interrupt is routed through PLIC source 1.
 
 The current platform uses the Sedna R5Board memory map: system controller at 0x01000000, CLINT at 0x02000000, PLIC at 0x0C000000, boot trampoline at 0x1000, UART at 0x10000000, and RAM at 0x80000000. The board builds a flattened device tree and places its address in the boot trampoline's a1 register. The UART is exposed as an ns16550a serial console and its interrupt is routed through PLIC source 10.
 
 The intended boot path is:
 
-1. An authorized server-side user selects an ISO that the server process can read.
-2. The server validates file size, access policy, and image format.
-3. The ISO is exposed as a read-only block device to the guest.
-4. A RISC-V UEFI firmware image (planned EDK2/RISC-V integration) starts first.
-5. UEFI discovers the virtual block device and loads the ISO's EFI boot application.
-6. The guest OS continues booting from the selected image.
+1. The server installs an administrator-built OpenSBI `fw_jump.bin` at RAM base `0x80000000`.
+2. The R5Board boot trampoline passes hart ID 0 and the generated DTB to OpenSBI.
+3. OpenSBI jumps to EDK2's S-mode firmware in the code flash at `0x20000000`.
+4. EDK2 code and variable images are mapped at `0x20000000` and `0x22000000`, respectively; both images are 32 MiB.
+5. The server validates an administrator-selected ISO and maps it through Sedna's VirtIO Block device at `0x10001000` (PLIC source 1).
+6. UEFI discovers the VirtIO block device and loads the ISO's EFI boot application.
+7. The guest OS continues booting from the selected image.
+
+`tools/build-riscv-firmware.sh` builds OpenSBI and EDK2 locally. It stages the resulting `fw_jump.bin`, `RISCV_VIRT_CODE.fd`, and `RISCV_VIRT_VARS.fd` under the ignored `run/firmware/` directory. Call `VmRuntimeManager.installFirmware` and `attachIso` before the first server tick to install them and regenerate the DTB.
+
+Important firmware limitation: the current `FirmwareFlashDevice` is a byte-addressable memory-backed flash window, not a full CFI command-set implementation. EDK2 variable-store programming and full UEFI boot are therefore not yet verified. Do not treat firmware image staging as a successful UEFI boot.
 
 Sedna is the CPU/emulator dependency; it does not by itself provide a complete UEFI firmware implementation or a finished ISO boot pipeline. VirtIO block integration, firmware packaging, and boot validation remain implementation tasks.
 
@@ -83,16 +88,17 @@ Implemented in the feature branch:
 - Server-side VM lifecycle manager with reservation, scheduler registration, halt/fault cleanup and RAM release.
 - Round-robin instruction scheduler with a shared per-tick instruction ceiling.
 - Per-tick CPU, disk and network byte accounting.
-- Read-only ISO-9660 block reader and El Torito EFI boot-entry validation.
-- Budgeted ISO block-read facade.
+- Read-only ISO-9660 reader and El Torito EFI boot-entry validation.
+- 512-byte-sector ISO backing adapter connected to Sedna's VirtIO Block MMIO device.
+- Budgeted ISO block reads and pre-boot DTB refresh.
 - Guest egress destination filter and per-tick network-byte authorization gate.
-- Unit tests for the ISO parser, resource gates, scheduler, and VM reservations.
+- Unit tests for ISO parsing/sector translation, firmware flash access, resource gates, scheduler, and VM reservations.
 - GitHub Actions build workflow configured for manual dispatch only.
 
 Not implemented or not connected end to end yet:
-- SBI runtime/firmware integration (OpenSBI) and firmware handoff to UEFI.
-- VirtIO block device integration with the ISO reader.
-- RISC-V UEFI firmware image, firmware execution, and successful ISO boot.
+- OpenSBI/EDK2 build and image staging are implemented; actual firmware handoff is not yet verified because the CFI flash protocol is incomplete.
+- VirtIO block boot from a real ISO has not been verified end to end.
+- Full CFI flash command semantics, persistent EDK2 variable-store writes, and verified OpenSBI-to-EDK2-to-ISO boot.
 - VirtIO network device, host packet transport, NAT, DNS handling, and real guest internet access.
 - Persistent VM lifecycle, GUI, multiplayer control packets, and server-side permission wiring.
 
