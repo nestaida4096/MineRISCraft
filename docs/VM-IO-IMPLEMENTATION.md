@@ -56,6 +56,15 @@ Important: this is a custom MMIO PCM endpoint, not the standard VirtIO-Sound dev
 - UART, framebuffer and PCM polling still run from the Minecraft server tick because packet sending and player lookup must remain on the logical server thread. VM CPU execution no longer waits for those polls.
 - Server shutdown stops and joins the worker before releasing guest devices and RAM.
 
+## Worker-side device I/O sampling
+
+- UART output is sampled by the VM worker every 50 ms into a bounded per-guest queue (16 chunks, 256 bytes each).
+- PCM is sampled every 10 ms into a bounded per-guest queue (8 chunks, at most 12 KiB each); oldest chunks are dropped on overflow to prevent unbounded latency and memory growth.
+- Framebuffer memory is copied and reduced to a 160x120 PNG thumbnail by the VM worker once per second. Only the newest pending frame is retained per guest.
+- The server tick thread now only drains these bounded mailboxes, applies the shared network-byte budget, resolves the owning player and sends packets. It no longer reads UART/framebuffer/audio device state or performs PNG encoding.
+- Mailboxes are cleared when the worker shuts down. Entries for guests removed by halt/fault/close are pruned during sampling.
+- The VM runtime manager serializes worker CPU steps, worker-side device sampling and server-thread guest operations. This avoids concurrent Sedna device access, but a large framebuffer copy/PNG encode can briefly delay a CPU slice because the manager lock is shared.
+
 ## Not yet complete
 
 - A firmware-side UEFI GOP driver for the MineRISCraft framebuffer.
