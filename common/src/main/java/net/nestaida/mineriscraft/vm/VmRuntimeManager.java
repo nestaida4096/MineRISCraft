@@ -89,6 +89,9 @@ public final class VmRuntimeManager implements AutoCloseable {
         }
         Iso9660Image image = Iso9660Image.open(isoPath, maxIsoBytes);
         try {
+            if (image.efiBootEntry().isEmpty()) {
+                throw new IOException("The ISO does not contain a bootable EFI El Torito entry.");
+            }
             guest.vm().attachIso(image, scheduler.budget());
             return true;
         } catch (RuntimeException exception) {
@@ -105,6 +108,17 @@ public final class VmRuntimeManager implements AutoCloseable {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
         return guest != null && guest.vm().detachIso();
+    }
+
+
+    public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return Optional.empty();
+        }
+        VmReservationManager.Reservation reservation = guest.reservation();
+        return Optional.of(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB()));
     }
 
     public synchronized Optional<SednaVm> getVm(UUID guestId) {
