@@ -14,12 +14,12 @@ dependencies {
     modApi "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_api_version}"
     modImplementation "dev.architectury:architectury-fabric:${rootProject.architectury_api_version}"
     modImplementation "li.cil.sedna:sedna:${rootProject.sedna_version}"
-    // Bundle Sedna and its runtime dependencies. ASM and fastutil are provided by
-    // Minecraft/Fabric and must not be shaded again, as duplicate copies cause
-    // class-loader constraints and module export conflicts.
+    // Bundle Sedna and its runtime dependencies. ASM, fastutil, and Apache
+    // Commons are supplied by the loader/runtime and must not be shaded again.
     shadowCommon("li.cil.sedna:sedna:${rootProject.sedna_version}") {
         exclude group: "org.ow2.asm"
         exclude group: "it.unimi.dsi"
+        exclude group: "org.apache.commons"
     }
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
     shadowCommon(project(path: ":common", configuration: "transformProductionFabric")) { transitive false }
@@ -32,8 +32,7 @@ processResources {
 }
 shadowJar {
     configurations = [project.configurations.shadowCommon]
-    // Do not embed Apache packages (including Log4j); the Minecraft runtime
-    // supplies its own logging implementation and duplicate classes conflict.
+    // Defense in depth: do not embed Apache packages in the final mod JAR.
     exclude "org/apache/**"
     archiveClassifier.set("fabric-dev-shadow")
 }
