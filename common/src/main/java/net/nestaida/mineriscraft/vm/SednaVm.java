@@ -41,6 +41,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final int VIRTIO_NETWORK_INTERRUPT = 2;
     public static final long VIRTIO_KEYBOARD_BASE = 0x10003000L;
     public static final int VIRTIO_KEYBOARD_INTERRUPT = 3;
+    public static final long FRAMEBUFFER_BASE = 0x30000000L;
     public static final long FIRMWARE_CODE_BASE = 0x20000000L;
     public static final long FIRMWARE_VARIABLES_BASE = 0x22000000L;
 
@@ -50,6 +51,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private VirtIOBlockDevice virtioBlock;
     private VirtIONetworkDevice virtioNetwork;
     private VirtIOKeyboardDevice virtioKeyboard;
+    private GuestFramebufferDevice framebuffer;
     private FirmwareFlashDevice firmwareCode;
     private FirmwareFlashDevice firmwareVariables;
     private boolean firmwareInstalled;
@@ -71,6 +73,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(VirtIOBlockDevice.class, new VirtIOBlockDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIOKeyboardDevice.class, new VirtIOKeyboardDeviceProvider());
+        DeviceTreeRegistry.putProvider(GuestFramebufferDevice.class, new GuestFramebufferDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
         board = new R5Board();
         ram = Memory.create((int) bytes);
@@ -95,6 +98,15 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
         keyboard.getInterrupt().set(VIRTIO_KEYBOARD_INTERRUPT, board.getInterruptController());
         virtioKeyboard = keyboard;
+
+        framebuffer = new GuestFramebufferDevice();
+        if (!board.addDevice(FRAMEBUFFER_BASE, framebuffer)) {
+            board.removeDevice(keyboard);
+            board.removeDevice(uart);
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the guest framebuffer.");
+        }
 
         uart.getInterrupt().set(UART_INTERRUPT, board.getInterruptController());
         board.setStandardOutputDevice(uart);
@@ -266,6 +278,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
+    public synchronized boolean hasFramebufferDevice() {
+        ensureOpen();
+        return framebuffer != null;
+    }
+
+    public synchronized byte[] captureFramebuffer() {
+        ensureOpen();
+        return framebuffer == null ? new byte[0] : framebuffer.snapshot();
+    }
+
     public synchronized boolean hasKeyboardDevice() {
         ensureOpen();
         return virtioKeyboard != null;
@@ -409,6 +431,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         if (virtioKeyboard != null) {
             board.removeDevice(virtioKeyboard);
             virtioKeyboard = null;
+        }
+        if (framebuffer != null) {
+            board.removeDevice(framebuffer);
+            framebuffer = null;
         }
         if (firmwareVariables != null) {
             board.removeDevice(firmwareVariables);
