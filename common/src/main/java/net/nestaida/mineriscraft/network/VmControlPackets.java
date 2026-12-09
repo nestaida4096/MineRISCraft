@@ -1,8 +1,9 @@
 package net.nestaida.mineriscraft.network;
 
 import dev.architectury.networking.NetworkManager;
-import io.netty.buffer.Unpooled;
-import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -23,12 +24,33 @@ import java.util.UUID;
  * names and guest UUIDs; they can never submit host filesystem paths.
  */
 public final class VmControlPackets {
-    private static final ResourceLocation CREATE_VM =
-            new ResourceLocation(MineRISCraft.MOD_ID, "create_vm");
-    private static final ResourceLocation CLOSE_VM =
-            new ResourceLocation(MineRISCraft.MOD_ID, "close_vm");
-    private static final ResourceLocation VM_STATUS =
-            new ResourceLocation(MineRISCraft.MOD_ID, "vm_status");
+    private static final CustomPacketPayload.Type<CreateVmPayload> CREATE_VM =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "create_vm"));
+    private static final CustomPacketPayload.Type<CloseVmPayload> CLOSE_VM =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "close_vm"));
+    private static final CustomPacketPayload.Type<VmStatusPayload> VM_STATUS =
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(MineRISCraft.MOD_ID, "vm_status"));
+
+    private static final StreamCodec<RegistryFriendlyByteBuf, CreateVmPayload> CREATE_VM_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeVarInt(payload.ramMiB());
+                        buffer.writeUtf(payload.isoFileName(), 128);
+                    },
+                    buffer -> new CreateVmPayload(buffer.readVarInt(), buffer.readUtf(128)));
+
+    private static final StreamCodec<RegistryFriendlyByteBuf, CloseVmPayload> CLOSE_VM_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> {
+                        buffer.writeLong(payload.guestId().getMostSignificantBits());
+                        buffer.writeLong(payload.guestId().getLeastSignificantBits());
+                    },
+                    buffer -> new CloseVmPayload(new UUID(buffer.readLong(), buffer.readLong())));
+
+    private static final StreamCodec<RegistryFriendlyByteBuf, VmStatusPayload> VM_STATUS_CODEC =
+            StreamCodec.of(
+                    (buffer, payload) -> buffer.writeUtf(payload.message(), 256),
+                    buffer -> new VmStatusPayload(buffer.readUtf(256)));
 
     private static boolean initialized;
     private static boolean clientInitialized;
@@ -43,30 +65,25 @@ public final class VmControlPackets {
         }
         initialized = true;
 
-        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, (buffer, context) -> {
-            int ramMiB = buffer.readVarInt();
-            String isoName = buffer.readUtf(128);
+        NetworkManager.registerS2CPayloadType(VM_STATUS, VM_STATUS_CODEC);
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, CREATE_VM_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
-            context.queue(() -> createVm(player, ramMiB, isoName));
+            context.queue(() -> createVm(player, payload.ramMiB(), payload.isoFileName()));
         });
 
-        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CLOSE_VM, (buffer, context) -> {
-            UUID guestId = new UUID(buffer.readLong(), buffer.readLong());
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, CLOSE_VM, CLOSE_VM_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
-            context.queue(() -> closeVm(player, guestId));
+            context.queue(() -> closeVm(player, payload.guestId()));
         });
     }
-
 
     public static synchronized void initializeClient() {
         if (clientInitialized) {
             return;
         }
         clientInitialized = true;
-        NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, (buffer, context) -> {
-            String message = buffer.readUtf(256);
-            context.queue(() -> lastStatus = message);
-        });
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, VM_STATUS, VM_STATUS_CODEC,
+                (payload, context) -> context.queue(() -> lastStatus = payload.message()));
     }
 
     public static String lastStatusOr(String fallback) {
@@ -78,25 +95,17 @@ public final class VmControlPackets {
         String boundedMessage = message == null ? "MineRISCraft request failed."
                 : message.substring(0, Math.min(message.length(), 256));
         player.sendSystemMessage(Component.literal(boundedMessage));
-        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
-        buffer.writeUtf(boundedMessage, 256);
-        NetworkManager.sendToPlayer(player, VM_STATUS, buffer);
+        NetworkManager.sendToPlayer(player, new VmStatusPayload(boundedMessage));
     }
 
     /** Client entry point for the create-VM control packet. */
     public static void requestCreate(int ramMiB, String isoFileName) {
-        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
-        buffer.writeVarInt(ramMiB);
-        buffer.writeUtf(isoFileName, 128);
-        NetworkManager.sendToServer(CREATE_VM, buffer);
+        NetworkManager.sendToServer(new CreateVmPayload(ramMiB, isoFileName));
     }
 
     /** Client entry point for the close-VM control packet. */
     public static void requestClose(UUID guestId) {
-        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
-        buffer.writeLong(guestId.getMostSignificantBits());
-        buffer.writeLong(guestId.getLeastSignificantBits());
-        NetworkManager.sendToServer(CLOSE_VM, buffer);
+        NetworkManager.sendToServer(new CloseVmPayload(guestId));
     }
 
     private static void createVm(net.minecraft.world.entity.player.Player player,
@@ -151,7 +160,8 @@ public final class VmControlPackets {
                     "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
         } catch (IOException | RuntimeException exception) {
             manager.closeGuest(guest.id());
-            MineRISCraft.LOGGER.warn("Rejected MineRISCraft VM boot request from {}.", serverPlayer.getGameProfile().getName(), exception);
+            MineRISCraft.LOGGER.warn("Rejected MineRISCraft VM boot request from {}.",
+                    serverPlayer.getGameProfile().getName(), exception);
             report(serverPlayer, "MineRISCraft: VM boot setup failed: " + exception.getMessage());
         }
     }
@@ -201,5 +211,26 @@ public final class VmControlPackets {
         }
         manager.closeGuest(guestId);
         report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
+    }
+
+    private record CreateVmPayload(int ramMiB, String isoFileName) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return CREATE_VM;
+        }
+    }
+
+    private record CloseVmPayload(UUID guestId) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return CLOSE_VM;
+        }
+    }
+
+    private record VmStatusPayload(String message) implements CustomPacketPayload {
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return VM_STATUS;
+        }
     }
 }
