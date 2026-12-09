@@ -22,7 +22,10 @@ public final class VmServerConfig {
             throw new IllegalArgumentException("ISO size limit must be between 64 MiB and 8 GiB.");
         }
         if (limits.maxActiveVms() > 8 || limits.maxVmsPerOwner() > 4
-                || limits.maxGuestRamMiB() > 1024 || limits.maxTotalGuestRamMiB() > 4096
+                || limits.maxGuestRamMiB() < 64 || limits.maxGuestRamMiB() > 1024
+                || limits.maxGuestRamMiB() % 64 != 0
+                || limits.maxTotalGuestRamMiB() > 4096
+                || limits.maxTotalGuestRamMiB() % 64 != 0
                 || limits.maxInstructionsPerTick() > 1_000_000
                 || limits.maxDiskBytesPerTick() > 16L * 1024 * 1024
                 || limits.maxNetworkBytesPerTick() > 4L * 1024 * 1024) {
