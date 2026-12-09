@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vm-manager title="MineRISCraft VM Manager" version="1">
+    <navigation>
+        <tab id="machines" label="Virtual Machines" status="implemented"/>
+        <tab id="devices" label="Devices" status="planned"/>
+        <tab id="storage" label="Storage" status="planned"/>
+        <tab id="settings" label="Settings" status="planned"/>
+    </navigation>
+    <pages>
+        <page id="machines" title="Virtual Machines">
+            <section id="create" title="Create VM"/>
+            <section id="list" title="Registered virtual machines"/>
+            <section id="selected" title="Selected VM"/>
+        </page>
+        <page id="devices" title="Registered Devices" status="planned"/>
+        <page id="storage" title="Disk Manager" status="planned"/>
+        <page id="settings" title="VM Settings" status="planned"/>
+        <page id="display" title="Guest Display" status="planned" output="uefi-gop-framebuffer"/>
+        <page id="audio" title="Guest Audio" status="planned" output="pcm"/>
+        <page id="console" title="Guest Console" status="planned" output="uart"/>
+    </pages>
+</vm-manager>
