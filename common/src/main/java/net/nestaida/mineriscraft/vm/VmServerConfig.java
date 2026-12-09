@@ -17,8 +17,6 @@ public final class VmServerConfig {
 
     public VmServerConfig(boolean enabled, boolean requireOperator,
                           VmResourceLimits limits, long maxIsoBytes) {
-        this.enabled = enabled;
-        this.requireOperator = requireOperator;
         this.limits = Objects.requireNonNull(limits, "limits");
         if (maxIsoBytes < 64L * 1024 * 1024 || maxIsoBytes > 8L * 1024 * 1024 * 1024) {
             throw new IllegalArgumentException("ISO size limit must be between 64 MiB and 8 GiB.");
@@ -69,8 +67,8 @@ public final class VmServerConfig {
             long maxIsoBytes = longValue(properties, "maxIsoBytes", 2L * 1024 * 1024 * 1024);
 
             return new VmServerConfig(
-                    Boolean.parseBoolean(properties.getProperty("enabled", "true")),
-                    Boolean.parseBoolean(properties.getProperty("requireOperator", "true")),
+                    booleanValue(properties, "enabled", true),
+                    booleanValue(properties, "requireOperator", true),
                     new VmResourceLimits(maxActiveVms, maxVmsPerOwner, maxGuestRamMiB,
                             maxTotalGuestRamMiB, maxInstructionsPerTick,
                             maxDiskBytesPerTick, maxNetworkBytesPerTick),
@@ -95,6 +93,14 @@ public final class VmServerConfig {
         try (Writer writer = Files.newBufferedWriter(path)) {
             properties.store(writer, "MineRISCraft server resource policy. Restart the server after changes.");
         }
+    }
+
+    private static boolean booleanValue(Properties properties, String key, boolean fallback) {
+        String value = properties.getProperty(key, Boolean.toString(fallback)).trim();
+        if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
+            throw new IllegalArgumentException(key + " must be true or false.");
+        }
+        return Boolean.parseBoolean(value);
     }
 
     private static int integer(Properties properties, String key, int fallback) {
