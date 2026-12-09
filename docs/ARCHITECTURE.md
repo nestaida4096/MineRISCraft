@@ -65,7 +65,7 @@ The planned data path is:
 
 `Guest TCP/IP stack -> VirtIO network device -> server-side egress/NAT adapter -> host network -> Internet`
 
-A conservative egress destination policy and per-tick network-byte gate are implemented as reusable boundaries. They are not a network transport: there is no VirtIO NIC, host packet forwarding, DNS proxy, or NAT backend yet. The eventual network adapter must:
+A VirtIO NIC, bounded Ethernet frame bridge, destination parser, conservative egress destination policy, and per-tick network-byte gate are implemented. The bridge currently has no host packet transport, DHCP/DNS service, TCP/UDP proxy, or NAT backend. The eventual network adapter must:
 - provide outbound internet access through the host's permitted network path;
 - keep guest addressing and packet forwarding internal to the implementation;
 - deny unsolicited inbound connections by default;
@@ -107,7 +107,6 @@ Implemented in the feature branch:
 Not implemented or not connected end to end yet:
 - OpenSBI/EDK2 build and image staging plus pflash memory-map integration are implemented; actual firmware handoff is not yet verified because the CFI flash protocol is incomplete.
 - VirtIO block boot from a real ISO has not been verified end to end.
-- Full CFI flash command semantics and persistent EDK2 variable-store writes are not implemented.
 - Full CFI flash command semantics, persistent EDK2 variable-store writes, and verified OpenSBI-to-EDK2-to-ISO boot.
 - Host-side Ethernet egress transport, DHCP/DNS services, TCP/UDP user-mode NAT, and real guest internet access.
 - Persistent VM state across server restarts and guest console streaming. Advanced server limits are configured in server.properties; the in-game screen currently provides create/stop controls.
