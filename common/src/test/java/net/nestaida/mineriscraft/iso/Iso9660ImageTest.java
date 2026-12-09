@@ -3,6 +3,7 @@ package net.nestaida.mineriscraft.iso;
 import org.junit.jupiter.api.Test;
 import net.nestaida.mineriscraft.vm.VmResourceLimits;
 import net.nestaida.mineriscraft.vm.VmTickBudget;
+import java.io.InputStream;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -53,6 +54,25 @@ class Iso9660ImageTest {
         }
     }
 
+
+
+    @Test
+    void exposesIsoAsReadOnlyVirtioSectorsAndChargesHostReads() throws Exception {
+        Path path = createIso(false);
+        VmTickBudget budget = new VmTickBudget(
+                new VmResourceLimits(1, 1, 64, 64, 10, 2048, 1024));
+        budget.beginTick(1);
+        try (Iso9660Image image = Iso9660Image.open(path, 1024 * 1024);
+             Iso9660BlockDevice block = new Iso9660BlockDevice(image, budget);
+             InputStream input = block.getInputStream(512)) {
+            assertTrue(block.isReadonly());
+            assertEquals(32L * Iso9660Image.SECTOR_SIZE, block.getCapacity());
+            assertEquals(0x21, input.read());
+            assertEquals(0x22, input.read());
+            assertEquals(0, budget.remainingDiskBytes());
+            assertThrows(UnsupportedOperationException.class, () -> block.getOutputStream(0));
+        }
+    }
 
     @Test
     void budgetedBlockDeviceStopsReadsAfterThePerTickLimit() throws Exception {
@@ -119,6 +139,8 @@ class Iso9660ImageTest {
         putCd001(data, terminator);
         data.put(terminator + 6, (byte) 1);
 
+        bytes[512] = 0x21;
+        bytes[513] = 0x22;
         Path path = temporaryDirectory.resolve("test.iso");
         Files.write(path, bytes);
         return path;
