@@ -353,7 +353,8 @@ public final class VmControlPackets {
                     .append(info.networkAttached() ? "VIRTIO-NET@0x10002000/IRQ2" : "NO-NET-DEVICE").append('|')
                     .append(info.firmwareInstalled() ? "PFLASH@0x20000000+0x02000000" : "NO-PFLASH").append('|')
                     .append(info.keyboardAttached() ? "VIRTIO-KEYBOARD@0x10003000/IRQ3" : "NO-KEYBOARD").append('|')
-                    .append(info.framebufferAttached() ? "FRAMEBUFFER@0x30000000/640x480/XRGB8888" : "NO-FRAMEBUFFER");
+                    .append(info.framebufferAttached() ? "FRAMEBUFFER@0x30000000/640x480/XRGB8888" : "NO-FRAMEBUFFER").append('|')
+                    .append(info.audioAttached() ? "PCM@0x10005000/S16LE/48kHz/stereo" : "NO-AUDIO");
         }
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
