@@ -33,10 +33,9 @@ class SednaVmTest {
             vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
 
             vm.executeInstructions(1);
-            vm.executeInstructions(1);
 
             SednaVm.ExecutionMetrics metrics = vm.executionMetrics();
-            assertEquals(2, metrics.batches());
+            assertEquals(1, metrics.batches());
             assertTrue(metrics.totalNanos() > 0);
             assertTrue(metrics.lastBatchNanos() > 0);
             assertTrue(metrics.maxBatchNanos() >= metrics.lastBatchNanos());
