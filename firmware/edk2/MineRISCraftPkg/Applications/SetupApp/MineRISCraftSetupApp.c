@@ -175,6 +175,8 @@ DrawText (
                     );
   if (!EFI_ERROR (Status)) {
     DrawImageOutput (Output, X, Y);
+  } else {
+    mFont = NULL;
   }
 }
 
@@ -244,6 +246,8 @@ DrawTextToken (
   }
   if (!EFI_ERROR (Status)) {
     DrawImageOutput (Output, X, Y);
+  } else {
+    mFont = NULL;
   }
 }
 
@@ -447,13 +451,15 @@ DrawUi (
   CHAR16 Line[96];
   UINT32 PanelBackground;
 
+  if (mFont == NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+  }
   FillRect (0, 0, UI_WIDTH, UI_HEIGHT, COLOR_BG);
   FillRect (18, 16, 604, 62, COLOR_PANEL);
   FillRect (18, 88, 604, 284, COLOR_PANEL);
   FillRect (18, 382, 604, 78, COLOR_PANEL);
 
   if (mFont == NULL) {
-    gST->ConOut->ClearScreen (gST->ConOut);
     PrintHiiAt (3, 1, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE), STRING_TOKEN (STR_SETUP_TITLE));
     PrintHiiAt (3, 3, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_SETUP_SUBTITLE));
     PrintHiiAt (4, 6, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_BOOT_DEVICES));
