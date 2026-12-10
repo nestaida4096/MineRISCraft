@@ -185,6 +185,35 @@ class FirmwareFlashDeviceTest {
     }
 
     @Test
+    void p30PartialBufferProgramSupportsFtwStateByteUpdateInNonzeroBlock() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(image, (byte) 0xff);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+        int blockBase = 2 * FirmwareFlashDevice.ERASE_BLOCK_SIZE;
+
+        // EDK2 writes a 128-byte aligned shadow-buffer chunk for a one-byte
+        // FVB state update at block offset 0x14.
+        variables.store(blockBase, 0x00e800e8L, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(blockBase, Sizes.SIZE_32_LOG2));
+        variables.store(blockBase, 0x001f001fL, Sizes.SIZE_32_LOG2);
+        for (int index = 0; index < FirmwareFlashDevice.BUFFER_SIZE / Integer.BYTES; index++) {
+            long word = index == 5 ? 0xffff7fffL : 0xffffffffL;
+            variables.store(blockBase + index * Integer.BYTES, word, Sizes.SIZE_32_LOG2);
+        }
+
+        // EDK2 sends BUFFERED_PROGRAM_CONFIRM to DeviceBaseAddress, not the
+        // target block address.
+        variables.store(0, 0x00d000d0L, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0x7f, variables.load(blockBase + 0x14, Sizes.SIZE_8_LOG2));
+        assertEquals(0xff, variables.load(blockBase + 0x13, Sizes.SIZE_8_LOG2));
+        assertEquals(0xff, variables.load(blockBase + 0x15, Sizes.SIZE_8_LOG2));
+    }
+
+    @Test
     void uncommandedWritesCannotBypassNorProgrammingRules() {
         byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
         Arrays.fill(image, (byte) 0xff);
