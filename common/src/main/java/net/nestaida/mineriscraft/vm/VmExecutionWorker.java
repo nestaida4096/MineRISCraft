@@ -54,6 +54,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     private volatile long nextDiagnosticNanos;
     private final Map<UUID, Long> lastRetiredInstructions = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastBoardStepNanos = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastExecutionNanos = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastBoardStepBatches = new ConcurrentHashMap<>();
     private final AtomicLong windowSliceNanos = new AtomicLong();
     private final AtomicLong windowManagerTickNanos = new AtomicLong();
@@ -171,17 +172,21 @@ public final class VmExecutionWorker implements AutoCloseable {
 
                 long boardStepTotalNanos = info.executionMetrics().boardStepNanos();
                 long previousBoardStepNanos = lastBoardStepNanos.getOrDefault(handle.id(), boardStepTotalNanos);
+                long previousExecutionNanos = lastExecutionNanos.getOrDefault(
+                        handle.id(), info.executionMetrics().totalNanos());
                 long boardStepDeltaNanos = Math.max(0L, boardStepTotalNanos - previousBoardStepNanos);
+                long executionDeltaNanos = Math.max(0L,
+                        info.executionMetrics().totalNanos() - previousExecutionNanos);
                 long batchDelta = Math.max(0L, info.executionMetrics().batches()
                         - lastBoardStepBatches.getOrDefault(handle.id(), info.executionMetrics().batches()));
                 lastBoardStepNanos.put(handle.id(), boardStepTotalNanos);
+                lastExecutionNanos.put(handle.id(), info.executionMetrics().totalNanos());
                 lastBoardStepBatches.put(handle.id(), info.executionMetrics().batches());
                 long boardStepAvgUs = batchDelta == 0 ? 0
                         : boardStepDeltaNanos / batchDelta / 1_000L;
                 long batchOverheadAvgUs = batchDelta == 0 ? 0
-                        : Math.max(0L, info.executionMetrics().totalNanos()
-                                - info.executionMetrics().boardStepNanos()) / Math.max(1L, info.executionMetrics().batches())
-                                / 1_000L;
+                        : Math.max(0L, executionDeltaNanos - boardStepDeltaNanos)
+                                / batchDelta / 1_000L;
 
                 IoMailbox mailbox = mailboxes.get(handle.id());
                 String serialTail = mailbox == null ? "" : mailbox.serialTail.toString();
@@ -236,6 +241,7 @@ public final class VmExecutionWorker implements AutoCloseable {
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
         lastBoardStepNanos.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastExecutionNanos.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
         lastBoardStepBatches.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
     }
 
@@ -479,6 +485,7 @@ public final class VmExecutionWorker implements AutoCloseable {
             mailboxes.clear();
             lastRetiredInstructions.clear();
             lastBoardStepNanos.clear();
+            lastExecutionNanos.clear();
             lastBoardStepBatches.clear();
         }
     }
