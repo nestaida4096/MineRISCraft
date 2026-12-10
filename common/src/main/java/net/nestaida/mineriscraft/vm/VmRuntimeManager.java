@@ -45,6 +45,12 @@ public final class VmRuntimeManager implements AutoCloseable {
         try {
             vm = new SednaVm(ramMiB, limits);
             vm.attachNetworkDevice();
+            try {
+                RiscVFirmwareBundle.loadEmbeddedIfPresent()
+                        .ifPresent(vm::installFirmware);
+            } catch (IOException exception) {
+                throw new IllegalStateException("The embedded MineRISCraft UEFI firmware is invalid.", exception);
+            }
             boolean registered;
             synchronized (schedulerLock) {
                 registered = scheduler.register(slot.id(), vm);
