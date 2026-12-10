@@ -50,7 +50,8 @@ public final class VmServerIntegration {
         }
 
         synchronized (SERVERS) {
-            VmRuntimeManager manager = new VmRuntimeManager(config.limits());
+            VmRuntimeManager manager = new VmRuntimeManager(
+                    config.limits(), configRoot.resolve("vm-data"));
             VmExecutionWorker worker = new VmExecutionWorker(manager, config.limits());
             SERVERS.put(server, new ServerState(
                     manager, worker, firmwareDirectory, isoDirectory, config));
