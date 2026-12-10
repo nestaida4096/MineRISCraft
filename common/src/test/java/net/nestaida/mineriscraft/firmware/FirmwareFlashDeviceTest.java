@@ -69,6 +69,7 @@ class FirmwareFlashDeviceTest {
         variables.store(0, 0x00700070L, Sizes.SIZE_32_LOG2);
 
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, 0x00ff00ffL, Sizes.SIZE_32_LOG2);
         assertEquals(0x12, variables.load(0, Sizes.SIZE_8_LOG2));
         assertEquals(0x34, variables.load(1, Sizes.SIZE_8_LOG2));
     }
