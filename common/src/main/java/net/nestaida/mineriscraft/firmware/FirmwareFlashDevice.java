@@ -19,6 +19,11 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
 
     private final ByteBuffer data;
     private final boolean readOnly;
+    // Intel P30 status/unlock command state used by EDK2's variable-store driver.
+    private boolean statusReadMode;
+    private int command;
+    private int writeCycle;
+    private int statusRegister = 0x80;
     private long readCount;
     private long writeAttempts;
     private long writeCount;
@@ -67,6 +72,11 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             lastReadValue = 0L;
             return 0L;
         }
+        if (!readOnly && statusReadMode) {
+            long value = replicatedStatus(sizeLog2);
+            lastReadValue = value;
+            return value;
+        }
         long value = switch (sizeLog2) {
             case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedInt(data.get(offset));
             case Sizes.SIZE_16_LOG2 -> Short.toUnsignedInt(data.getShort(offset));
@@ -87,6 +97,59 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
         if (readOnly || !isValidRange(offset, sizeLog2)) {
             return;
         }
+
+        int norCommand = decodeP30Command(value, sizeLog2);
+        if (writeCycle == 1 && command == 0x60) {
+            // P30 block unlock: 0x60 followed by 0xD0 (or 0x01).
+            if (norCommand == 0xD0 || norCommand == 0x01) {
+                writeCycle = 0;
+                statusRegister |= 0x80;
+                statusReadMode = true;
+                writeCount++;
+                return;
+            }
+            if (norCommand == 0xFF) {
+                writeCycle = 0;
+                statusReadMode = false;
+                command = 0;
+                writeCount++;
+                return;
+            }
+            // Unsupported lock sequence: return to array mode rather than
+            // interpreting a command as ordinary variable-store contents.
+            writeCycle = 0;
+            statusReadMode = false;
+            command = 0;
+        } else if (norCommand == 0x70) {
+            // READ STATUS REGISTER. P30 is two 16-bit devices on a 32-bit bus.
+            statusReadMode = true;
+            command = 0x70;
+            writeCount++;
+            return;
+        } else if (norCommand == 0x60) {
+            // BLOCK LOCK / UNLOCK setup; the following write confirms it.
+            command = 0x60;
+            writeCycle = 1;
+            statusReadMode = false;
+            writeCount++;
+            return;
+        } else if (norCommand == 0x50) {
+            // CLEAR STATUS REGISTER also returns the device to array mode.
+            statusRegister = 0;
+            statusReadMode = false;
+            command = 0;
+            writeCycle = 0;
+            writeCount++;
+            return;
+        } else if (norCommand == 0xFF || norCommand == 0x00) {
+            // READ ARRAY / reset command.
+            statusReadMode = false;
+            command = 0;
+            writeCycle = 0;
+            writeCount++;
+            return;
+        }
+
         switch (sizeLog2) {
             case Sizes.SIZE_8_LOG2 -> data.put(offset, (byte) value);
             case Sizes.SIZE_16_LOG2 -> data.putShort(offset, (short) value);
@@ -95,6 +158,37 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             default -> throw new IllegalArgumentException("Unsupported flash access size.");
         }
         writeCount++;
+    }
+
+    /**
+     * Decodes a P30 command replicated across the 16-bit devices on the
+     * 32-bit RISC-V virt flash bus. Non-replicated values are ordinary data.
+     */
+    private static int decodeP30Command(long value, int sizeLog2) {
+        int bytes = 1 << sizeLog2;
+        if (bytes == 1) {
+            return (int) value & 0xff;
+        }
+        int lanes = bytes / 2;
+        int command = (int) value & 0xffff;
+        for (int lane = 1; lane < lanes; lane++) {
+            if (((value >>> (lane * 16)) & 0xffffL) != command) {
+                return -1;
+            }
+        }
+        return command & 0xff;
+    }
+
+    private long replicatedStatus(int sizeLog2) {
+        int bytes = 1 << sizeLog2;
+        long result = 0L;
+        for (int lane = 0; lane < bytes / 2; lane++) {
+            result |= (long) (statusRegister & 0xff) << (lane * 16 + 7);
+        }
+        if (bytes == 1) {
+            return statusRegister & 0xff;
+        }
+        return result;
     }
 
     public synchronized AccessSnapshot accessSnapshot() {
