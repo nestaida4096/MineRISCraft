@@ -9,6 +9,14 @@ dependencies {
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+tasks.register("benchmarkVm", JavaExec) {
+    group = "verification"
+    description = "Runs the deterministic Sedna RV64 integer-loop throughput benchmark."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.SednaVmBenchmark"
+}
+
 tasks.named("jar") {
     archiveClassifier.set("common-dev")
 }
