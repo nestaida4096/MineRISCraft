@@ -45,6 +45,7 @@ STATIC UINTN mOptionCount;
 STATIC UINTN mSelected;
 STATIC UINTN mFirstVisible;
 STATIC CHAR16 mStatus[128];
+STATIC EFI_STRING_ID mStatusToken;
 STATIC BOOLEAN mExitRequested;
 
 STATIC
@@ -259,6 +260,7 @@ SetStatusToken (
 {
   EFI_STRING Text;
 
+  mStatusToken = Token;
   Text = HiiGetString (mHiiHandle, Token, NULL);
   if (Text != NULL) {
     StrCpyS (mStatus, ARRAY_SIZE (mStatus), Text);
@@ -521,7 +523,11 @@ DrawUi (
     DrawTextToken (STRING_TOKEN (STR_LANGUAGE), 470, 401, COLOR_TEXT, COLOR_PANEL2);
     DrawTextToken (STRING_TOKEN (STR_EXIT), 36, 448, COLOR_TEXT, COLOR_PANEL2);
     DrawTextToken (STRING_TOKEN (STR_BOOT_NOW), 176, 448, COLOR_BG, COLOR_ACCENT);
-    DrawText (mStatus, 32, 428, COLOR_MUTED, COLOR_PANEL);
+    if (mStatusToken != 0) {
+      DrawTextToken (mStatusToken, 32, 428, COLOR_MUTED, COLOR_PANEL);
+    } else {
+      DrawText (mStatus, 32, 428, COLOR_MUTED, COLOR_PANEL);
+    }
   } else {
     PrintHiiAt (3, 20, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_MOVE_UP));
     PrintHiiAt (18, 20, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_MOVE_DOWN));
