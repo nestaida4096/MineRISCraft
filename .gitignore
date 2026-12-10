@@ -23,4 +23,6 @@ build/
 
 # Locally generated compressed firmware resources embedded into release JARs
 /common/src/main/resources/assets/mineriscraft/firmware/
-\n# Generated third-party metadata and upstream license inventory\n/common/src/main/resources/META-INF/mineriscraft/\n
+
+# Generated third-party metadata and upstream license inventory
+/common/src/main/resources/META-INF/mineriscraft/
