@@ -627,7 +627,7 @@ public final class VmControlPackets {
             report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.error("Could not cleanly stop MineRISCraft VM {}.", guestId, exception);
-            report(serverPlayer, "MineRISCraft: VM stopped, but UEFI settings could not be saved: "
+            report(serverPlayer, "MineRISCraft: VM shutdown reported an error: "
                     + exception.getMessage());
         }
     }
