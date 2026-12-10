@@ -246,7 +246,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
                                 "sliceGapAvgUs={}, budgetWaitAvgUs={}, budgetWaits={}, " +
                                 "instructionBudgetMax={}, instructionBudgetRemaining={}, " +
-                                "gcCollectionMs={}, slices={},
+                                "gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
