@@ -17,6 +17,20 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Install RISC-V firmware build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu \
+            uuid-dev nasm acpica-tools libssl-dev libgnutls28-dev zlib1g-dev
+
+      - name: Build and embed OpenSBI and MineRISCraft UEFI
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tools/build-riscv-firmware.sh 2>&1 | tee firmware-build.log
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
@@ -45,6 +59,15 @@ jobs:
               echo "::error::No compiled class files found in: $jar_file"
               exit 1
             fi
+            for firmware_resource in \
+              assets/mineriscraft/firmware/fw_jump.bin.gz \
+              assets/mineriscraft/firmware/RISCV_VIRT_CODE.fd.gz \
+              assets/mineriscraft/firmware/RISCV_VIRT_VARS.fd.gz; do
+              if ! grep -Fx "$firmware_resource" jar-contents.txt >/dev/null; then
+                echo "::error::Embedded firmware resource missing from $jar_file: $firmware_resource"
+                exit 1
+              fi
+            done
             ls -lh "$jar_file"
           done
 
@@ -55,6 +78,8 @@ jobs:
           name: mineriscraft-build-${{ github.run_number }}-${{ github.sha }}
           path: |
             build.log
+            firmware-build.log
+            run/firmware/BUILD-MANIFEST.txt
             common/build/libs/*.jar
             fabric/build/libs/*.jar
             neoforge/build/libs/*.jar
