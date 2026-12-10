@@ -548,7 +548,15 @@ public final class VmControlPackets {
         }
 
         VmRuntimeManager manager = state.manager();
-        Optional<VmRuntimeManager.GuestHandle> created = manager.create(serverPlayer.getUUID(), ramMiB, profileName);
+        Optional<VmRuntimeManager.GuestHandle> created;
+        try {
+            created = manager.create(serverPlayer.getUUID(), ramMiB, profileName);
+        } catch (RuntimeException exception) {
+            MineRISCraft.LOGGER.warn("Could not create MineRISCraft VM profile '{}' for {}.",
+                    profileName, serverPlayer.getGameProfile().getName(), exception);
+            report(serverPlayer, "MineRISCraft: VM creation failed: " + exception.getMessage());
+            return;
+        }
         if (created.isEmpty()) {
             report(serverPlayer, "MineRISCraft: VM quota or RAM limit reached.");
             return;
