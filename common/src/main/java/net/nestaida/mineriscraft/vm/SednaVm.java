@@ -426,8 +426,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         long mappedEnd = mapped == null ? 0L : mapped.end;
 
         return new ExecutionSnapshot(pc, registers, instructionBytes, fetchStatus,
-                privilege, satp, translation.physicalAddress(), translation.status(),
-                translation.leafLevel(), mappedDevice, mappedStart, mappedEnd,
+                privilege, satp, translation.translated(), translation.physicalAddress(),
+                translation.status(), translation.leafLevel(), mappedDevice, mappedStart, mappedEnd,
                 disassemble(instructionBytes),
                 firmwareCode == null ? null : firmwareCode.accessSnapshot(),
                 firmwareVariables == null ? null : firmwareVariables.accessSnapshot());
@@ -551,8 +551,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     public record ExecutionSnapshot(long programCounter, long[] generalRegisters,
                                     byte[] instructionBytes, String fetchStatus,
-                                    long privilege, long satp, long physicalProgramCounter,
-                                    String translationStatus, int pageTableLeafLevel,
+                                    long privilege, long satp, boolean physicalAddressValid,
+                                    long physicalProgramCounter, String translationStatus,
+                                    int pageTableLeafLevel,
                                     String mappedDevice, long mappedRangeStart, long mappedRangeEnd,
                                     String instructionText,
                                     FirmwareFlashDevice.AccessSnapshot codeFlashAccess,
