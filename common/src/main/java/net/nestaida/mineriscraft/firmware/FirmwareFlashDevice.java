@@ -415,13 +415,16 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     public synchronized AccessSnapshot accessSnapshot() {
         return new AccessSnapshot(readCount, writeAttempts, writeCount,
                 lastReadOffset, lastReadSizeLog2, lastReadValue,
-                lastWriteOffset, lastWriteSizeLog2, lastWriteValue, readOnly);
+                lastWriteOffset, lastWriteSizeLog2, lastWriteValue, readOnly,
+                statusRegister, pendingOperation.name(), bufferTargetOffset,
+                bufferWordCount, bufferWordsWritten);
     }
 
     public record AccessSnapshot(long reads, long writeAttempts, long writes,
                                  long lastReadOffset, int lastReadSizeLog2, long lastReadValue,
                                  long lastWriteOffset, int lastWriteSizeLog2, long lastWriteValue,
-                                 boolean readOnly) {
+                                 boolean readOnly, int statusRegister, String pendingOperation,
+                                 int bufferTargetOffset, int bufferWordCount, int bufferWordsWritten) {
     }
 
     public boolean isReadOnly() {
