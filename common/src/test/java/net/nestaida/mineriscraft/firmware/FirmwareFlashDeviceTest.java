@@ -161,23 +161,27 @@ class FirmwareFlashDeviceTest {
     }
 
     @Test
-    void p30BufferedProgramUsesReplicatedWordCountAndAlignedBuffer() {
+    void p30BufferedProgramSupportsFull128ByteBufferAndReplicatedWordCount() {
         byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
         Arrays.fill(image, (byte) 0xff);
         FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
 
         variables.store(0, 0x00e800e8L, Sizes.SIZE_32_LOG2);
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
-        variables.store(0, 0x00010001L, Sizes.SIZE_32_LOG2); // two 32-bit words
-        variables.store(0, 0x12345678L, Sizes.SIZE_32_LOG2);
-        variables.store(4, 0x90abcdefL, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0x001f001fL, Sizes.SIZE_32_LOG2); // 32 words = 128 bytes
+        for (int index = 0; index < FirmwareFlashDevice.BUFFER_SIZE / Integer.BYTES; index++) {
+            long word = (long) (index + 1) * 0x01010101L;
+            variables.store(index * Integer.BYTES, word, Sizes.SIZE_32_LOG2);
+        }
         variables.store(0, 0x00d000d0L, Sizes.SIZE_32_LOG2);
         variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
         variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
 
-        assertEquals(0x12345678L, variables.load(0, Sizes.SIZE_32_LOG2));
-        assertEquals(0x90abcdefL, variables.load(4, Sizes.SIZE_32_LOG2));
+        for (int index = 0; index < FirmwareFlashDevice.BUFFER_SIZE / Integer.BYTES; index++) {
+            long expected = (long) (index + 1) * 0x01010101L;
+            assertEquals(expected, variables.load(index * Integer.BYTES, Sizes.SIZE_32_LOG2));
+        }
     }
 
     @Test
