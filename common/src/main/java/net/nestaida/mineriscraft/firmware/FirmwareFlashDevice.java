@@ -19,6 +19,15 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
 
     private final ByteBuffer data;
     private final boolean readOnly;
+    private long readCount;
+    private long writeAttempts;
+    private long writeCount;
+    private long lastReadOffset = -1L;
+    private long lastReadValue;
+    private int lastReadSizeLog2 = -1;
+    private long lastWriteOffset = -1L;
+    private long lastWriteValue;
+    private int lastWriteSizeLog2 = -1;
 
     public FirmwareFlashDevice(byte[] image, boolean readOnly) {
         this(ByteBuffer.wrap(Objects.requireNonNull(image, "image")), readOnly);
@@ -51,20 +60,30 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
 
     @Override
     public synchronized long load(int offset, int sizeLog2) {
+        readCount++;
+        lastReadOffset = offset;
+        lastReadSizeLog2 = sizeLog2;
         if (!isValidRange(offset, sizeLog2)) {
+            lastReadValue = 0L;
             return 0L;
         }
-        return switch (sizeLog2) {
+        long value = switch (sizeLog2) {
             case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedInt(data.get(offset));
             case Sizes.SIZE_16_LOG2 -> Short.toUnsignedInt(data.getShort(offset));
             case Sizes.SIZE_32_LOG2 -> Integer.toUnsignedLong(data.getInt(offset));
             case Sizes.SIZE_64_LOG2 -> data.getLong(offset);
             default -> throw new IllegalArgumentException("Unsupported flash access size.");
         };
+        lastReadValue = value;
+        return value;
     }
 
     @Override
     public synchronized void store(int offset, long value, int sizeLog2) {
+        writeAttempts++;
+        lastWriteOffset = offset;
+        lastWriteValue = value;
+        lastWriteSizeLog2 = sizeLog2;
         if (readOnly || !isValidRange(offset, sizeLog2)) {
             return;
         }
@@ -75,6 +94,19 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             case Sizes.SIZE_64_LOG2 -> data.putLong(offset, value);
             default -> throw new IllegalArgumentException("Unsupported flash access size.");
         }
+        writeCount++;
+    }
+
+    public synchronized AccessSnapshot accessSnapshot() {
+        return new AccessSnapshot(readCount, writeAttempts, writeCount,
+                lastReadOffset, lastReadSizeLog2, lastReadValue,
+                lastWriteOffset, lastWriteSizeLog2, lastWriteValue, readOnly);
+    }
+
+    public record AccessSnapshot(long reads, long writeAttempts, long writes,
+                                 long lastReadOffset, int lastReadSizeLog2, long lastReadValue,
+                                 long lastWriteOffset, int lastWriteSizeLog2, long lastWriteValue,
+                                 boolean readOnly) {
     }
 
     public boolean isReadOnly() {
