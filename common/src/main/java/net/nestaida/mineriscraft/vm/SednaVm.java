@@ -228,6 +228,12 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
     }
 
+    /** Returns the current mutable UEFI variable flash image, or an empty array. */
+    public synchronized byte[] captureFirmwareVariablesImage() {
+        ensureOpen();
+        return firmwareVariables == null ? new byte[0] : firmwareVariables.snapshotImage();
+    }
+
     public synchronized boolean hasFirmwareInstalled() {
         ensureOpen();
         return firmwareInstalled;
