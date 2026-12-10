@@ -14,12 +14,13 @@ dependencies {
     modApi "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_api_version}"
     modImplementation "dev.architectury:architectury-fabric:${rootProject.architectury_api_version}"
     modImplementation "li.cil.sedna:sedna:${rootProject.sedna_version}"
-    // Bundle Sedna and its runtime dependencies. ASM, fastutil, and Apache
-    // Commons are supplied by the loader/runtime and must not be shaded again.
+    // Bundle Sedna and its runtime dependencies. Logging APIs and libraries
+    // owned by Minecraft/its loader must remain loader-provided.
     shadowCommon("li.cil.sedna:sedna:${rootProject.sedna_version}") {
         exclude group: "org.ow2.asm"
         exclude group: "it.unimi.dsi"
         exclude group: "org.apache.commons"
+        exclude group: "org.apache.logging.log4j"
     }
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
     shadowCommon(project(path: ":common", configuration: "transformProductionFabric")) { transitive false }
