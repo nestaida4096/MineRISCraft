@@ -77,13 +77,20 @@ export WORKSPACE="$EDK2_DIR"
 export GCC_RISCV64_PREFIX="$CROSS_COMPILE"
 export PACKAGES_PATH="$EDK2_DIR"
 export EDK_TOOLS_PATH="$EDK2_DIR/BaseTools"
+export CONF_PATH="$EDK2_DIR/Conf"
 
-# EDK2's build environment is configured by these scripts.
+# EDK2's BuildEnv predates Bash nounset-safe sourcing and reads optional
+# variables such as CONF_PATH directly. Keep strict mode for this script,
+# but disable nounset only while importing EDK2's environment.
 # shellcheck disable=SC1091
+set +u
 source "$EDK2_DIR/edksetup.sh" --reconfig
+set -u
+
 make -C "$EDK2_DIR/BaseTools" -j"$JOBS"
-# shellcheck disable=SC1091
-source "$EDK2_DIR/edksetup.sh" BaseTools
+# edksetup.sh has already exported WORKSPACE, CONF_PATH, EDK_TOOLS_PATH,
+# and the BaseTools wrappers into PATH. Sourcing it a second time is
+# unnecessary and can re-enter BuildEnv with RECONFIG unset.
 
 (
     cd "$EDK2_DIR"
