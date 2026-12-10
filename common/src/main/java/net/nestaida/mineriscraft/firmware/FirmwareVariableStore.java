@@ -84,6 +84,7 @@ public final class FirmwareVariableStore {
         Path destination = directory.resolve(FILE_NAME);
         Path temporary = directory.resolve(FILE_NAME + ".tmp");
         try {
+            Files.deleteIfExists(temporary);
             try (OutputStream raw = Files.newOutputStream(temporary);
                  GZIPOutputStream gzip = new GZIPOutputStream(raw)) {
                 gzip.write(image);
