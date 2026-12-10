@@ -136,3 +136,6 @@ truncate -s "$FLASH_SIZE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
 
 echo "Firmware bundle created:"
 ls -lh "$OUTPUT_DIR"
+
+echo "[4/4] Packaging compressed firmware into the mod resources"
+bash "$ROOT_DIR/tools/package-riscv-firmware-resources.sh" "$OUTPUT_DIR"
