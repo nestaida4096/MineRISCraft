@@ -57,7 +57,9 @@ rather than a second ISO parser in the setup application.
 
 Open the VM console and select **UEFI Display**. The screen shows the guest
 framebuffer stream and forwards mouse coordinates/buttons to the server-side
-pointer mailbox. Keyboard input is forwarded to the existing VirtIO keyboard.
+pointer mailbox. Keyboard input is forwarded to the existing VirtIO keyboard;
+Escape is forwarded to UEFI so the setup application can return to the Boot
+Manager, while F10 or the on-screen Close control closes the Minecraft display.
 The server validates VM ownership or operator permission before accepting
 either input stream.
 
