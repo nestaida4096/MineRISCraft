@@ -83,10 +83,17 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long previous = lastRetiredInstructions.getOrDefault(handle.id(), info.instructionsRetired());
                 long delta = Math.max(0L, info.instructionsRetired() - previous);
                 lastRetiredInstructions.put(handle.id(), info.instructionsRetired());
+
+                SednaVm.ExecutionSnapshot snapshot = manager.getExecutionSnapshot(handle.id()).orElse(null);
+                long[] registers = snapshot == null ? new long[32] : snapshot.generalRegisters();
+                byte[] instructionBytes = snapshot == null ? new byte[0] : snapshot.instructionBytes();
+                String fetchStatus = snapshot == null ? "unavailable" : snapshot.fetchStatus();
+
                 MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta5s={}, " +
                                 "mips5s={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
-                                "lastPc=0x{}->0x{}, halted={}",
+                                "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, ra=0x{}, sp=0x{}, " +
+                                "a0=0x{}, a1=0x{}, a2=0x{}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
@@ -96,10 +103,28 @@ public final class VmExecutionWorker implements AutoCloseable {
                         info.executionMetrics().maxBatchNanos() / 1_000_000.0,
                         Long.toUnsignedString(info.executionMetrics().lastBatchStartPc(), 16),
                         Long.toUnsignedString(info.executionMetrics().lastBatchEndPc(), 16),
-                        info.halted());
+                        info.halted(), fetchStatus, toHex(instructionBytes),
+                        hexRegister(registers, 1), hexRegister(registers, 2),
+                        hexRegister(registers, 10), hexRegister(registers, 11),
+                        hexRegister(registers, 12));
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+    }
+
+    private static String hexRegister(long[] registers, int index) {
+        return index < registers.length
+                ? Long.toUnsignedString(registers[index], 16) : "n/a";
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder result = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            int unsigned = value & 0xff;
+            if (unsigned < 16) result.append('0');
+            result.append(Integer.toHexString(unsigned));
+        }
+        return result.toString();
     }
 
     private void sampleGuestIo(long now) {
