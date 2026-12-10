@@ -34,7 +34,7 @@ The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, P
 
 Build execution is intentionally manual. Open the repository's **Actions** tab, select **Manual Build**, and choose **Run workflow**. The workflow does not run automatically on pushes or pull requests.
 
-To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. The script builds OpenSBI/EDK2 and packages compressed firmware resources under `common/src/main/resources/`; Gradle includes them in both Fabric and NeoForge mod JARs. Guests automatically install the embedded firmware when the bundle is present, so released servers do not need a separate firmware directory. Generated firmware resources and raw images are not committed. Put bootable EFI ISO files in `config/mineriscraft/isos/`.
+To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. The script builds OpenSBI/EDK2, packages compressed firmware resources under `common/src/main/resources/`, and generates third-party provenance and license metadata under `META-INF/mineriscraft/`; Gradle includes them in both Fabric and NeoForge mod JARs. Guests automatically install the embedded firmware when the bundle is present, so released servers do not need a separate firmware directory. Generated firmware resources and raw images are not committed. Put bootable EFI ISO files in `config/mineriscraft/isos/`.
 
 The server creates a conservative `server.properties` on first startup. Defaults allow one guest, 512 MiB guest RAM, 200,000 instructions/tick, 2 MiB disk reads/tick, 256 KiB network accounting/tick, and operator-only creation. Changes require a server restart; hard safety ceilings are enforced even if the file is edited.
 
@@ -44,6 +44,6 @@ For a local mod build, use JDK 21 and Gradle 8.10.2 or a compatible Gradle insta
 
     gradle build
 
-## Third-party dependency
+## Third-party components and notices
 
-Sedna is consumed from Maven Central as li.cil.sedna:sedna:2.0.10. See https://github.com/fnuecke/sedna and its MIT license. Sedna is a dependency of this project; no code is taken from the separate RISC-V-VM-for-Rhino repository.
+The mod artifacts include Sedna as a shaded Java library and embed OpenSBI and EDK II firmware images. The firmware build generates `META-INF/mineriscraft/third-party.json` with exact source revisions, EDK II submodule revisions, distribution paths and license-file inventory, plus `THIRD-PARTY-NOTICES.md` and the collected license texts. Sedna's version is taken from `gradle.properties`; OpenSBI and EDK II are checked out at the pinned refs in `tools/build-riscv-firmware.sh`. EDK II is patched at build time by MineRISCraft-owned patch scripts. No code is taken from the separate RISC-V-VM-for-Rhino repository.
