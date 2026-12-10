@@ -1,0 +1,23 @@
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = MineRISCraftPointerDxe
+  FILE_GUID                      = 2B6C8D10-4E3A-4A92-9F5D-7C1B3E8A6D20
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = MineRISCraftPointerEntryPoint
+
+[Sources]
+  MineRISCraftPointerDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  IoLib
+  DebugLib
+  BaseMemoryLib
+
+[Protocols]
+  gEfiAbsolutePointerProtocolGuid
