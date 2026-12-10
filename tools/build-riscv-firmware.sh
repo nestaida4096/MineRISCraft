@@ -7,6 +7,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/run/firmware}"
 CROSS_COMPILE="${CROSS_COMPILE:-riscv64-linux-gnu-}"
 OPEN_SBI_REF="${OPEN_SBI_REF:-master}"
 EDK2_REF="${EDK2_REF:-master}"
+EDK2_BUILD_TARGET="${EDK2_BUILD_TARGET:-DEBUG}"
+EDK2_DEBUG_PRINT_ERROR_LEVEL="${EDK2_DEBUG_PRINT_ERROR_LEVEL:-0x8000154E}"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 FLASH_SIZE=$((32 * 1024 * 1024))
 
@@ -58,7 +60,12 @@ if [[ ! -s "$OPENSBI_IMAGE" ]]; then
     exit 1
 fi
 
-echo "[2/3] Building EDK2 RISC-V virt UEFI payload"
+echo "[2/3] Building EDK2 RISC-V virt UEFI payload ($EDK2_BUILD_TARGET, serial BDS diagnostics)"
+if [[ "$EDK2_BUILD_TARGET" != "DEBUG" && "$EDK2_BUILD_TARGET" != "RELEASE" ]]; then
+    echo "EDK2_BUILD_TARGET must be DEBUG or RELEASE." >&2
+    exit 1
+fi
+python3 "$ROOT_DIR/tools/patch-edk2-bds-diagnostics.py" "$EDK2_DIR"
 export WORKSPACE="$EDK2_DIR"
 export GCC_RISCV64_PREFIX="$CROSS_COMPILE"
 export PACKAGES_PATH="$EDK2_DIR"
@@ -73,12 +80,14 @@ source "$EDK2_DIR/edksetup.sh" BaseTools
 
 (
     cd "$EDK2_DIR"
-    build -a RISCV64 --buildtarget RELEASE \
-        -p OvmfPkg/RiscVVirt/RiscVVirtQemu.dsc -t GCC
+    build -a RISCV64 --buildtarget "$EDK2_BUILD_TARGET" \
+        -p OvmfPkg/RiscVVirt/RiscVVirtQemu.dsc -t GCC \
+        -D DEBUG_ON_SERIAL_PORT=TRUE \
+        -D DEBUG_PRINT_ERROR_LEVEL="$EDK2_DEBUG_PRINT_ERROR_LEVEL"
 )
 
-CODE_IMAGE="$(find "$EDK2_DIR/Build" -type f -name RISCV_VIRT_CODE.fd -print -quit)"
-VARS_IMAGE="$(find "$EDK2_DIR/Build" -type f -name RISCV_VIRT_VARS.fd -print -quit)"
+CODE_IMAGE="$(find "$EDK2_DIR/Build" -type f -path "*/${EDK2_BUILD_TARGET}_GCC/FV/RISCV_VIRT_CODE.fd" -print -quit)"
+VARS_IMAGE="$(find "$EDK2_DIR/Build" -type f -path "*/${EDK2_BUILD_TARGET}_GCC/FV/RISCV_VIRT_VARS.fd" -print -quit)"
 if [[ -z "$CODE_IMAGE" || -z "$VARS_IMAGE" ]]; then
     echo "EDK2 RISC-V virt code/variables images were not produced." >&2
     exit 1
@@ -103,6 +112,9 @@ truncate -s "$FLASH_SIZE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
     echo "OpenSBI ref: $OPEN_SBI_REF"
     echo "OpenSBI commit: $(git -C "$OPEN_SBI_DIR" rev-parse HEAD)"
     echo "EDK2 ref: $EDK2_REF"
+    echo "EDK2 build target: $EDK2_BUILD_TARGET"
+    echo "EDK2 serial debug mask: $EDK2_DEBUG_PRINT_ERROR_LEVEL"
+    echo "EDK2 BDS diagnostics: enabled"
     echo "EDK2 commit: $(git -C "$EDK2_DIR" rev-parse HEAD)"
     echo "OpenSBI jump address: 0x20000000"
     echo "EDK2 code/vars flash size: 32 MiB each"
