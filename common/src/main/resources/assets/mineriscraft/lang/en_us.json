@@ -4,5 +4,6 @@
   "screen.mineriscraft.firmware": "MineRISCraft Firmware Display",
   "screen.mineriscraft.firmware.title": "UEFI Display",
   "screen.mineriscraft.firmware.waiting": "Waiting for framebuffer...",
-  "screen.mineriscraft.firmware.hint": "Mouse: point and click  |  Keyboard: guest input  |  Esc: return"
+  "screen.mineriscraft.firmware.hint": "Mouse: point and click  |  Keyboard: guest input  |  Esc: return",
+  "screen.mineriscraft.firmware.close": "Close"
 }
