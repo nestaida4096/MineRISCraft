@@ -223,6 +223,16 @@ public final class VmRuntimeManager implements AutoCloseable {
         return true;
     }
 
+    public synchronized boolean sendPointerEvent(UUID guestId, int x, int y, int buttons) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null || !guest.vm().hasPointerDevice()) {
+            return false;
+        }
+        guest.vm().sendPointerEvent(x, y, buttons);
+        return true;
+    }
+
     public synchronized boolean writeSerialInput(UUID guestId, byte[] input) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
