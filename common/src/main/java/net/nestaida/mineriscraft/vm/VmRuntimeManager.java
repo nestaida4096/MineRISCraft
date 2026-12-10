@@ -48,6 +48,21 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB, String firmwareProfileName) {
+        return createPrepared(ownerId, ramMiB, firmwareProfileName, null, null, 0);
+    }
+
+    /**
+     * Prepares firmware and boot media before registering the guest with the
+     * execution scheduler. This prevents the worker from running BDS before
+     * the requested ISO has been attached.
+     */
+    public synchronized Optional<GuestHandle> createPrepared(
+            UUID ownerId,
+            int ramMiB,
+            String firmwareProfileName,
+            Path firmwareDirectory,
+            Path isoPath,
+            long maxIsoBytes) {
         ensureOpen();
         firmwareProfileName = normalizeFirmwareProfileName(firmwareProfileName);
         for (RunningGuest existing : guests.values()) {
@@ -56,6 +71,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                 throw new IllegalArgumentException("A VM with this persistent profile is already active.");
             }
         }
+
         Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
         if (reservation.isEmpty()) {
             return Optional.empty();
@@ -66,14 +82,19 @@ public final class VmRuntimeManager implements AutoCloseable {
         try {
             vm = new SednaVm(ramMiB, limits);
             vm.attachNetworkDevice();
-            try {
-                Optional<RiscVFirmwareBundle> embedded = RiscVFirmwareBundle.loadEmbeddedIfPresent();
-                if (embedded.isPresent()) {
-                    vm.installFirmware(restoreVariables(embedded.get(), ownerId, firmwareProfileName));
-                }
-            } catch (IOException exception) {
-                throw new IllegalStateException("The embedded MineRISCraft UEFI firmware or saved variables are invalid.", exception);
+
+            Optional<RiscVFirmwareBundle> embedded = RiscVFirmwareBundle.loadEmbeddedIfPresent();
+            if (embedded.isPresent()) {
+                vm.installFirmware(restoreVariables(embedded.get(), ownerId, firmwareProfileName));
+            } else if (firmwareDirectory != null) {
+                vm.installFirmware(restoreVariables(
+                        RiscVFirmwareBundle.load(firmwareDirectory), ownerId, firmwareProfileName));
             }
+
+            if (isoPath != null) {
+                attachIsoBeforeStart(vm, isoPath, maxIsoBytes);
+            }
+
             boolean registered;
             synchronized (schedulerLock) {
                 registered = scheduler.register(slot.id(), vm);
@@ -85,6 +106,16 @@ public final class VmRuntimeManager implements AutoCloseable {
             }
             guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime(), firmwareProfileName));
             return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
+        } catch (IOException exception) {
+            if (vm != null) {
+                try {
+                    vm.close();
+                } catch (RuntimeException closeFailure) {
+                    exception.addSuppressed(closeFailure);
+                }
+            }
+            reservations.release(slot.id());
+            throw new IllegalStateException("Could not prepare MineRISCraft firmware or boot media.", exception);
         } catch (RuntimeException exception) {
             if (vm != null) {
                 try {
@@ -94,6 +125,23 @@ public final class VmRuntimeManager implements AutoCloseable {
                 }
             }
             reservations.release(slot.id());
+            throw exception;
+        }
+    }
+
+    private void attachIsoBeforeStart(SednaVm vm, Path isoPath, long maxIsoBytes) throws IOException {
+        Iso9660Image image = Iso9660Image.open(isoPath, maxIsoBytes);
+        try {
+            if (image.efiBootEntry().isEmpty()) {
+                throw new IOException("The ISO does not contain a bootable EFI El Torito entry.");
+            }
+            vm.attachIso(image, scheduler.budget());
+        } catch (IOException | RuntimeException exception) {
+            try {
+                image.close();
+            } catch (IOException closeFailure) {
+                exception.addSuppressed(closeFailure);
+            }
             throw exception;
         }
     }
