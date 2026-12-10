@@ -88,7 +88,7 @@ public final class VmExecutionWorker implements AutoCloseable {
             return thread;
         };
         framebufferExecutor = Executors.newSingleThreadExecutor(framebufferFactory);
-        executor.scheduleWithFixedDelay(this::runSlice, 0L, 0L, TimeUnit.NANOSECONDS);
+        executor.scheduleWithFixedDelay(this::runSlice, 0L, 1L, TimeUnit.NANOSECONDS);
     }
 
     private void runSlice() {
