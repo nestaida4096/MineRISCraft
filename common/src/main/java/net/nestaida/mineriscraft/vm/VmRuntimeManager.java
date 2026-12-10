@@ -421,6 +421,12 @@ public final class VmRuntimeManager implements AutoCloseable {
         return result;
     }
 
+    public VmExecutionScheduler.Metrics executionSchedulerMetrics() {
+        synchronized (schedulerLock) {
+            return scheduler.metrics();
+        }
+    }
+
     public synchronized int activeCount() {
         return guests.size();
     }
