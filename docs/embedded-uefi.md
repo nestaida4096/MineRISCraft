@@ -41,6 +41,9 @@ strings are included in the HII string package. The Language control changes
 the standard `PlatformLang` UEFI variable. If a platform font cannot render a
 localized glyph, the application falls back to English for that string.
 
+A VM can be created without an ISO so the firmware setup remains accessible
+before boot media is attached. An ISO can be attached later from the VM manager.
+
 The UI supports both mouse and keyboard:
 - Click a boot entry to select it.
 - Use Move Up / Move Down to change BootOrder.
