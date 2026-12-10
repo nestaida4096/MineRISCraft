@@ -150,7 +150,7 @@ public final class VmExecutionWorker implements AutoCloseable {
         }
         long nextInterval = startedAtNanos + (interval + 1L) * ACCOUNTING_INTERVAL_NANOS;
         long waitStarted = System.nanoTime();
-        while (!closed.get() && manager.remainingInstructionBudget() == 0L) {
+        while (!closed.get() && manager.remainingInstructionBudget() <= 0L) {
             long remaining = nextInterval - System.nanoTime();
             if (remaining <= 0L || Thread.currentThread().isInterrupted()) {
                 break;
