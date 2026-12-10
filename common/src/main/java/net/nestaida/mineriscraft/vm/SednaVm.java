@@ -64,6 +64,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private boolean closed;
     private long executionBatches;
     private long executionNanos;
+    private long boardStepNanos;
     private long lastBatchNanos;
     private long maxBatchNanos;
     private long lastBatchRetired;
@@ -409,13 +410,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         // R5Board.step(cycles) enters Sedna's normal interpreter loop. Sedna
         // retires at most one instruction per cycle, so this is a bounded batch
         // of up to maximumInstructions rather than one debugger call per opcode.
+        long boardStepStarted = System.nanoTime();
         board.step(maximumInstructions);
+        long boardStepElapsed = Math.max(0L, System.nanoTime() - boardStepStarted);
 
         long retired = Math.max(0L, board.getCpu().getInstructionsRetired() - before);
         long endPc = board.getCpu().getDebugInterface().getProgramCounter();
         long elapsed = Math.max(0L, System.nanoTime() - batchStarted);
         executionBatches++;
         executionNanos = Math.addExact(executionNanos, elapsed);
+        boardStepNanos = Math.addExact(boardStepNanos, boardStepElapsed);
         lastBatchNanos = elapsed;
         maxBatchNanos = Math.max(maxBatchNanos, elapsed);
         lastBatchRetired = retired;
@@ -547,12 +551,12 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     public synchronized ExecutionMetrics executionMetrics() {
         ensureOpen();
-        return new ExecutionMetrics(executionBatches, executionNanos, lastBatchNanos,
+        return new ExecutionMetrics(executionBatches, executionNanos, boardStepNanos, lastBatchNanos,
                 maxBatchNanos, lastBatchRetired, lastBatchStartPc, lastBatchEndPc);
     }
 
-    public record ExecutionMetrics(long batches, long totalNanos, long lastBatchNanos,
-                                   long maxBatchNanos, long lastBatchRetired,
+    public record ExecutionMetrics(long batches, long totalNanos, long boardStepNanos,
+                                   long lastBatchNanos, long maxBatchNanos, long lastBatchRetired,
                                    long lastBatchStartPc, long lastBatchEndPc) {
     }
 
