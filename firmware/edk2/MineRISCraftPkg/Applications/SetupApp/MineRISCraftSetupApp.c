@@ -130,7 +130,7 @@ DrawImageOutput (
 STATIC
 VOID
 DrawText (
-  IN CONST CHAR16 *Text,
+  IN EFI_STRING Text,
   IN UINTN X,
   IN UINTN Y,
   IN UINT32 Foreground,
