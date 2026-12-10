@@ -12,8 +12,8 @@ import java.util.UUID;
 public final class VmFirmwareScreen extends Screen {
     private static final int GUEST_WIDTH = 640;
     private static final int GUEST_HEIGHT = 480;
-    private static final int FRAME_TEXTURE_WIDTH = 160;
-    private static final int FRAME_TEXTURE_HEIGHT = 120;
+    private static final int FRAME_TEXTURE_WIDTH = 320;
+    private static final int FRAME_TEXTURE_HEIGHT = 240;
 
     private final UUID guestId;
     private final Screen parent;
@@ -87,7 +87,12 @@ public final class VmFirmwareScreen extends Screen {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (button >= 0 && button <= 2) {
             buttons &= ~(1 << button);
-            sendPointer(mouseX, mouseY);
+            if (insideDisplay(mouseX, mouseY)) {
+                sendPointer(mouseX, mouseY);
+            } else if (lastX >= 0 && lastY >= 0) {
+                VmControlPackets.requestPointerInput(guestId, lastX, lastY, buttons);
+                lastButtons = buttons;
+            }
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -143,8 +148,9 @@ public final class VmFirmwareScreen extends Screen {
     @Override
     public void onClose() {
         buttons = 0;
-        VmControlPackets.requestPointerInput(guestId, Math.max(0, lastX),
-                Math.max(0, lastY), 0);
+        VmControlPackets.requestPointerInput(guestId,
+                lastX < 0 ? GUEST_WIDTH / 2 : lastX,
+                lastY < 0 ? GUEST_HEIGHT / 2 : lastY, 0);
         minecraft.setScreen(parent);
     }
 
