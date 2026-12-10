@@ -58,6 +58,45 @@ class FirmwareFlashDeviceTest {
         assertEquals(0x1234, device.load(0x3456, Sizes.SIZE_16_LOG2));
     }
 
+
+    @Test
+    void p30StatusCommandReturnsReadyForBothSixteenBitDevices() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        image[0] = 0x12;
+        image[1] = 0x34;
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+
+        variables.store(0, 0x00700070L, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        assertEquals(0x12, variables.load(0, Sizes.SIZE_8_LOG2));
+        assertEquals(0x34, variables.load(1, Sizes.SIZE_8_LOG2));
+    }
+
+    @Test
+    void p30UnlockSequenceCompletesAndExposesReadyStatus() {
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(
+                new byte[FirmwareFlashDevice.IMAGE_SIZE], false);
+
+        variables.store(0, 0x00600060L, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0x00d000d0L, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+    }
+
+    @Test
+    void p30ReadArrayCommandRestoresBackingImageReads() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        image[0] = 0x5a;
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+
+        variables.store(0, 0x00700070L, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, 0x00ff00ffL, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0x5a, variables.load(0, Sizes.SIZE_8_LOG2));
+    }
+
     @Test
     void requiresQemuVirtFlashGeometry() {
         assertThrows(IllegalArgumentException.class,
