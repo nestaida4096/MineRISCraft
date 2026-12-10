@@ -161,7 +161,7 @@ class FirmwareFlashDeviceTest {
     }
 
     @Test
-    void p30BufferedProgramAcceptsAtMostOne128ByteAlignedBuffer() {
+    void p30BufferedProgramUsesReplicatedWordCountAndAlignedBuffer() {
         byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
         Arrays.fill(image, (byte) 0xff);
         FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
