@@ -73,6 +73,7 @@ else
     echo "Warning: RELEASE disables DEBUG() output; use EDK2_BUILD_TARGET=DEBUG for BDS diagnostics." >&2
 fi
 python3 "$ROOT_DIR/tools/patch-edk2-bds-diagnostics.py" "$EDK2_DIR"
+python3 "$ROOT_DIR/tools/patch-edk2-mineriscraft-uefi.py" "$EDK2_DIR"
 export WORKSPACE="$EDK2_DIR"
 export GCC_RISCV64_PREFIX="$CROSS_COMPILE"
 export PACKAGES_PATH="$EDK2_DIR"
