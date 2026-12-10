@@ -183,7 +183,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
         int bytes = 1 << sizeLog2;
         long result = 0L;
         for (int lane = 0; lane < bytes / 2; lane++) {
-            result |= (long) (statusRegister & 0xff) << (lane * 16 + 7);
+            result |= (long) (statusRegister & 0xff) << (lane * 16);
         }
         if (bytes == 1) {
             return statusRegister & 0xff;
