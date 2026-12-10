@@ -21,3 +21,6 @@
 
 [Protocols]
   gEfiAbsolutePointerProtocolGuid
+
+[Depex]
+  TRUE
