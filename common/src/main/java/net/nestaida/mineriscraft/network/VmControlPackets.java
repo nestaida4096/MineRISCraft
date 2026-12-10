@@ -57,9 +57,10 @@ public final class VmControlPackets {
             StreamCodec.of(
                     (buffer, payload) -> {
                         buffer.writeVarInt(payload.ramMiB());
+                        buffer.writeUtf(payload.profileName(), 32);
                         buffer.writeUtf(payload.isoFileName(), 128);
                     },
-                    buffer -> new CreateVmPayload(buffer.readVarInt(), buffer.readUtf(128)));
+                    buffer -> new CreateVmPayload(buffer.readVarInt(), buffer.readUtf(32), buffer.readUtf(128)));
 
     private static final StreamCodec<RegistryFriendlyByteBuf, CloseVmPayload> CLOSE_VM_CODEC =
             StreamCodec.of(
@@ -199,7 +200,7 @@ public final class VmControlPackets {
 
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, CREATE_VM_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
-            context.queue(() -> createVm(player, payload.ramMiB(), payload.isoFileName()));
+            context.queue(() -> createVm(player, payload.ramMiB(), payload.profileName(), payload.isoFileName()));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CLOSE_VM, CLOSE_VM_CODEC, (payload, context) -> {
@@ -319,7 +320,15 @@ public final class VmControlPackets {
 
     /** Client entry point for the create-VM control packet. */
     public static void requestCreate(int ramMiB, String isoFileName) {
-        NetworkManager.sendToServer(new CreateVmPayload(ramMiB, isoFileName));
+        requestCreate(ramMiB, "default", isoFileName);
+    }
+
+    public static void requestCreate(int ramMiB, String profileName, String isoFileName) {
+        if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
+            lastStatus = "VM profile name must be 1-32 ASCII letters, digits, dots, underscores or hyphens.";
+            return;
+        }
+        NetworkManager.sendToServer(new CreateVmPayload(ramMiB, profileName, isoFileName));
     }
 
     /** Client entry point for the close-VM control packet. */
@@ -498,7 +507,7 @@ public final class VmControlPackets {
     }
 
     private static void createVm(net.minecraft.world.entity.player.Player player,
-                                 int ramMiB, String isoFileName) {
+                                 int ramMiB, String profileName, String isoFileName) {
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return;
         }
@@ -522,6 +531,10 @@ public final class VmControlPackets {
             report(serverPlayer, "MineRISCraft VM creation requires operator permission.");
             return;
         }
+        if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
+            report(serverPlayer, "MineRISCraft: VM profile name must be 1-32 ASCII letters, digits, dots, underscores or hyphens.");
+            return;
+        }
 
         Path isoPath;
         try {
@@ -535,7 +548,7 @@ public final class VmControlPackets {
         }
 
         VmRuntimeManager manager = state.manager();
-        Optional<VmRuntimeManager.GuestHandle> created = manager.create(serverPlayer.getUUID(), ramMiB);
+        Optional<VmRuntimeManager.GuestHandle> created = manager.create(serverPlayer.getUUID(), ramMiB, profileName);
         if (created.isEmpty()) {
             report(serverPlayer, "MineRISCraft: VM quota or RAM limit reached.");
             return;
@@ -675,7 +688,7 @@ public final class VmControlPackets {
         }
     }
 
-    private record CreateVmPayload(int ramMiB, String isoFileName) implements CustomPacketPayload {
+    private record CreateVmPayload(int ramMiB, String profileName, String isoFileName) implements CustomPacketPayload {
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return CREATE_VM;
