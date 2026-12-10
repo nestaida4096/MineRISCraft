@@ -543,7 +543,10 @@ public final class VmControlPackets {
 
         VmRuntimeManager.GuestHandle guest = created.get();
         try {
-            manager.installFirmware(guest.id(), state.firmwareDirectory());
+            VmRuntimeManager.GuestInfo guestInfo = manager.getGuestInfo(guest.id()).orElse(null);
+            if (guestInfo == null || !guestInfo.firmwareInstalled()) {
+                manager.installFirmware(guest.id(), state.firmwareDirectory());
+            }
             manager.attachIso(guest.id(), isoPath, state.config().maxIsoBytes());
             report(serverPlayer,
                     "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
