@@ -4,6 +4,6 @@
   "screen.mineriscraft.firmware": "MineRISCraft ファームウェア画面",
   "screen.mineriscraft.firmware.title": "UEFI 画面",
   "screen.mineriscraft.firmware.waiting": "フレームバッファを待機中...",
-  "screen.mineriscraft.firmware.hint": "マウス: ポインター操作  |  キーボード: ゲスト入力  |  Esc: 戻る",
+  "screen.mineriscraft.firmware.hint": "マウス: 操作  |  キーボード: ゲスト入力  |  F10: 閉じる",
   "screen.mineriscraft.firmware.close": "閉じる"
 }
