@@ -82,6 +82,37 @@ jobs:
             ls -lh "$jar_file"
           done
 
+      - name: Verify third-party metadata in distributable mod JARs
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          jars=(
+            fabric/build/libs/*-fabric.jar
+            neoforge/build/libs/*-neoforge.jar
+          )
+          if [[ ${#jars[@]} -ne 2 ]]; then
+            echo "::error::Expected one distributable Fabric JAR and one NeoForge JAR."
+            printf '%s\\n' "${jars[@]}"
+            exit 1
+          fi
+          for jar_file in "${jars[@]}"; do
+            jar tf "$jar_file" > jar-contents.txt
+            for entry in \
+              META-INF/mineriscraft/third-party.json \
+              META-INF/mineriscraft/THIRD-PARTY-NOTICES.md \
+              META-INF/mineriscraft/licenses/Sedna-MIT.txt \
+              assets/mineriscraft/firmware/fw_jump.bin.gz \
+              assets/mineriscraft/firmware/RISCV_VIRT_CODE.fd.gz \
+              assets/mineriscraft/firmware/RISCV_VIRT_VARS.fd.gz; do
+              if ! grep -Fx "$entry" jar-contents.txt >/dev/null; then
+                echo "::error::Missing packaged resource in $jar_file: $entry"
+                exit 1
+              fi
+            done
+            ls -lh "$jar_file"
+          done
+
       - name: Upload Mod JARs and build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
