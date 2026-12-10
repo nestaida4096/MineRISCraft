@@ -49,7 +49,7 @@ public final class UiRenderer {
         boolean scroll=node.kind()==UiNode.Kind.SCROLL;UiRect childClip=inheritedClip;
         if(scroll){childClip=intersect(inheritedClip,r);g.enableScissor(childClip.x(),childClip.y(),childClip.right(),childClip.bottom());}
         if(node.kind()!=UiNode.Kind.SELECT)for(UiNode child:node.children())renderNode(g,font,child,bounds,mx,my,focused,childClip);
-        if(scroll){g.disableScissor();if(inheritedClip!=null)g.enableScissor(inheritedClip.x(),inheritedClip.y(),inheritedClip.right(),inheritedClip.bottom());}
+        if(scroll)g.disableScissor();
     }
     private void renderDropdownOverlays(GuiGraphics g,Font font,UiNode node,Map<UiNode,UiRect> bounds,double mx,double my,UiNode focused,UiRect inheritedClip){
         UiRect rect=bounds.get(node);if(rect==null||!node.visible())return;
@@ -57,7 +57,7 @@ public final class UiRenderer {
         if(scroll)g.enableScissor(clip.x(),clip.y(),clip.right(),clip.bottom());
         if(node.kind()==UiNode.Kind.SELECT&&node.dropdownOpen()){for(UiNode option:node.children())if(bounds.containsKey(option))renderNode(g,font,option,bounds,mx,my,focused,clip);}
         else for(UiNode child:node.children())renderDropdownOverlays(g,font,child,bounds,mx,my,focused,clip);
-        if(scroll){g.disableScissor();if(inheritedClip!=null)g.enableScissor(inheritedClip.x(),inheritedClip.y(),inheritedClip.right(),inheritedClip.bottom());}
+        if(scroll)g.disableScissor();
     }
     private void renderTextField(GuiGraphics g,Font font,UiNode node,UiRect r,boolean focused,UiRect inheritedClip){
         g.fill(r.x(),r.y(),r.right(),r.bottom(),node.enabled()?theme.fieldBackground():0xFF292D33);
@@ -78,7 +78,6 @@ public final class UiRenderer {
             g.drawString(font,visible,x,y,theme.text(),true);
             if(focused){int c=Math.max(0,Math.min(visible.length(),node.cursor()-start));int cx=x+font.width(visible.substring(0,c));g.fill(cx,y-1,cx+1,y+10,theme.text());}}
         g.disableScissor();
-        if(inheritedClip!=null)g.enableScissor(inheritedClip.x(),inheritedClip.y(),inheritedClip.right(),inheritedClip.bottom());
     }
     private void renderMultiline(GuiGraphics g,Font font,UiNode node,UiRect r,boolean focused){
         List<UiTextLayout.Line> lines=UiTextLayout.wrap(node.text(),Math.max(1,r.width()-12),font::width);
