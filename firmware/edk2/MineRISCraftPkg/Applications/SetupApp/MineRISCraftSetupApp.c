@@ -221,6 +221,27 @@ DrawTextToken (
                     NULL,
                     NULL
                     );
+  if (Status == EFI_WARN_UNKNOWN_GLYPH) {
+    if (Output != NULL) {
+      if (Output->Image.Bitmap != NULL) FreePool (Output->Image.Bitmap);
+      FreePool (Output);
+      Output = NULL;
+    }
+    Status = mFont->StringIdToImage (
+                      mFont,
+                      0,
+                      mHiiHandle,
+                      Token,
+                      "en-US",
+                      &DisplayInfo,
+                      &Output,
+                      0,
+                      0,
+                      NULL,
+                      NULL,
+                      NULL
+                      );
+  }
   if (!EFI_ERROR (Status)) {
     DrawImageOutput (Output, X, Y);
   }
@@ -275,6 +296,7 @@ ReloadBootOptions (
   mOptions = EfiBootManagerGetLoadOptions (&mOptionCount, LoadOptionTypeBoot);
   if (mOptionCount == 0) {
     mSelected = 0;
+    mFirstVisible = 0;
     SetStatusToken (STRING_TOKEN (STR_STATUS_NO_BOOT));
   } else {
     if (mSelected >= mOptionCount) {
@@ -561,6 +583,9 @@ UefiMain (
 
   gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
   gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont);
+  if (mGop == NULL) {
+    mFont = NULL;
+  }
   Status = gBS->LocateProtocol (&gEfiAbsolutePointerProtocolGuid, NULL, (VOID **)&mPointer);
   HavePointer = !EFI_ERROR (Status);
   PointerX = UI_WIDTH / 2;
@@ -608,7 +633,7 @@ UefiMain (
       }
     }
 
-    gBS->Stall (10000);
+    gBS->Stall (50000);
   }
 
   if (mOptions != NULL) {
