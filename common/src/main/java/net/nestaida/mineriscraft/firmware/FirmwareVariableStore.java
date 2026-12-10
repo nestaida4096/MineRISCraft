@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.Locale;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -68,7 +69,12 @@ public final class FirmwareVariableStore {
             throw new IOException("UEFI variable store must be exactly 32 MiB.");
         }
 
-        Path directory = profilePath(ownerId, profileName).getParent();
+        Path ownerDirectory = root.resolve(ownerId.toString());
+        Files.createDirectories(ownerDirectory);
+        if (Files.isSymbolicLink(ownerDirectory)) {
+            throw new IOException("UEFI variable-store owner directory cannot be a symbolic link.");
+        }
+        Path directory = ownerDirectory.resolve(profileName.toLowerCase(Locale.ROOT));
         Files.createDirectories(directory);
         if (Files.isSymbolicLink(directory)) {
             throw new IOException("UEFI variable-store profile directory cannot be a symbolic link.");
@@ -98,6 +104,7 @@ public final class FirmwareVariableStore {
             throw new IllegalArgumentException(
                     "VM profile names must be 1-32 ASCII letters, digits, dots, underscores or hyphens.");
         }
-        return root.resolve(ownerId.toString()).resolve(profileName).resolve(FILE_NAME);
+        return root.resolve(ownerId.toString())
+                .resolve(profileName.toLowerCase(Locale.ROOT)).resolve(FILE_NAME);
     }
 }
