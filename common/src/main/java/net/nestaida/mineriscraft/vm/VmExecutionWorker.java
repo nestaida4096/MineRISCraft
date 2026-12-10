@@ -1,6 +1,7 @@
 package net.nestaida.mineriscraft.vm;
 
 import net.nestaida.mineriscraft.MineRISCraft;
+import net.nestaida.mineriscraft.firmware.FirmwareFlashDevice;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -147,9 +148,9 @@ public final class VmExecutionWorker implements AutoCloseable {
         StringBuilder safe = new StringBuilder(value.length());
         for (int i = 0; i < value.length(); i++) {
             char ch = value.charAt(i);
-            if (ch == '\\n') safe.append("\\\\n");
-            else if (ch == '\\r') safe.append("\\\\r");
-            else if (ch == '\\t') safe.append("\\\\t");
+            if (ch == '\n') safe.append("\\n");
+            else if (ch == '\r') safe.append("\\r");
+            else if (ch == '\t') safe.append("\\t");
             else if (ch >= 32 && ch <= 126) safe.append(ch);
             else safe.append('.');
         }
@@ -320,9 +321,9 @@ public final class VmExecutionWorker implements AutoCloseable {
         for (byte value : bytes) {
             int unsigned = value & 0xff;
             if (unsigned >= 32 && unsigned <= 126) tail.append((char) unsigned);
-            else if (unsigned == 10) tail.append('\\n');
-            else if (unsigned == 13) tail.append('\\r');
-            else if (unsigned == 9) tail.append('\\t');
+            else if (unsigned == 10) tail.append('\n');
+            else if (unsigned == 13) tail.append('\r');
+            else if (unsigned == 9) tail.append('\t');
             else tail.append('.');
         }
         if (tail.length() > 512) tail.delete(0, tail.length() - 512);
