@@ -46,7 +46,7 @@ BmDebugPrintDevicePath (
   CONST UINT8  *Bytes;
 
   if (DevicePath == NULL) {
-    DEBUG ((DEBUG_INFO | DEBUG_LOAD, "[MineRISCraft-BDS] %s: <null>\\n", Label));
+    DEBUG ((DEBUG_INFO | DEBUG_LOAD, "[MineRISCraft-BDS] %s: <null>\n", Label));
     return;
   }
 
@@ -68,7 +68,7 @@ BmDebugPrintDevicePath (
     DEBUG ((DEBUG_INFO | DEBUG_LOAD, "...(truncated)"));
   }
 
-  DEBUG ((DEBUG_INFO | DEBUG_LOAD, "\\n"));
+  DEBUG ((DEBUG_INFO | DEBUG_LOAD, "\n"));
 }
 
 '''
