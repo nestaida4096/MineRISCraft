@@ -2,6 +2,7 @@
 """Generate in-JAR provenance and license metadata for bundled third-party code."""
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,16 +24,18 @@ def git_version(root):
 
 def collect_licenses(root, destination, label):
     copied = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or ".git" in path.parts:
-            continue
-        if not LICENSE_NAMES.match(path.name):
-            continue
-        relative = path.relative_to(root)
-        target = destination / label / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target)
-        copied.append("licenses/" + label + "/" + relative.as_posix())
+    for current, directories, filenames in os.walk(root):
+        directories[:] = [name for name in directories if name != ".git"]
+        current_path = Path(current)
+        for filename in sorted(filenames):
+            if not LICENSE_NAMES.match(filename):
+                continue
+            path = current_path / filename
+            relative = path.relative_to(root)
+            target = destination / label / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+            copied.append("licenses/" + label + "/" + relative.as_posix())
     return copied
 
 
