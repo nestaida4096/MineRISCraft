@@ -3,26 +3,36 @@ package net.nestaida.mineriscraft.firmware;
 import li.cil.sedna.api.Sizes;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class FirmwareFlashDeviceTest {
+    private static final long P30_WORD_PROGRAM = 0x00400040L;
+    private static final long P30_READ_STATUS = 0x00700070L;
+    private static final long P30_READ_ARRAY = 0x00ff00ffL;
+
     @Test
     void mapsFirmwareBytesAndHonorsReadOnlyMode() {
         byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
         image[0] = 0x12;
         image[1] = 0x34;
         FirmwareFlashDevice code = new FirmwareFlashDevice(image, true);
-        FirmwareFlashDevice variables = new FirmwareFlashDevice(new byte[FirmwareFlashDevice.IMAGE_SIZE], false);
+        byte[] variableImage = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(variableImage, (byte) 0xff);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(variableImage, false);
 
         assertTrue(code.supportsFetch());
         assertEquals(FirmwareFlashDevice.IMAGE_SIZE, code.getLength());
         assertEquals(0x3412, code.load(0, Sizes.SIZE_16_LOG2));
 
-        code.store(0, 0x7F, Sizes.SIZE_8_LOG2);
+        code.store(0, 0x7f, Sizes.SIZE_8_LOG2);
         assertEquals(0x12, code.load(0, Sizes.SIZE_8_LOG2));
 
-        variables.store(0, 0x7F, Sizes.SIZE_8_LOG2);
-        assertEquals(0x7F, variables.load(0, Sizes.SIZE_8_LOG2));
+        variables.store(0, P30_WORD_PROGRAM, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0xffffff7fL, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+        assertEquals(0x7f, variables.load(0, Sizes.SIZE_8_LOG2));
     }
 
     @Test
@@ -48,16 +58,19 @@ class FirmwareFlashDeviceTest {
 
     @Test
     void recordsSuccessfulWritesToWritableVariableFlash() {
-        FirmwareFlashDevice device = new FirmwareFlashDevice(
-                new byte[FirmwareFlashDevice.IMAGE_SIZE], false);
-        device.store(0x3456, 0x1234, Sizes.SIZE_16_LOG2);
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(image, (byte) 0xff);
+        FirmwareFlashDevice device = new FirmwareFlashDevice(image, false);
+
+        device.store(0x3456, P30_WORD_PROGRAM, Sizes.SIZE_32_LOG2);
+        device.store(0x3456, 0xffff1234L, Sizes.SIZE_32_LOG2);
+        device.store(0x3456, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
 
         FirmwareFlashDevice.AccessSnapshot snapshot = device.accessSnapshot();
-        assertEquals(1L, snapshot.writeAttempts());
-        assertEquals(1L, snapshot.writes());
-        assertEquals(0x1234, device.load(0x3456, Sizes.SIZE_16_LOG2));
+        assertEquals(3L, snapshot.writeAttempts());
+        assertEquals(3L, snapshot.writes());
+        assertEquals(0xffff1234L, device.load(0x3456, Sizes.SIZE_32_LOG2));
     }
-
 
     @Test
     void p30StatusCommandReturnsReadyForBothSixteenBitDevices() {
@@ -66,14 +79,13 @@ class FirmwareFlashDeviceTest {
         image[1] = 0x34;
         FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
 
-        variables.store(0, 0x00700070L, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
 
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
-        variables.store(0, 0x00ff00ffL, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
         assertEquals(0x12, variables.load(0, Sizes.SIZE_8_LOG2));
         assertEquals(0x34, variables.load(1, Sizes.SIZE_8_LOG2));
     }
-
 
     @Test
     void p30DeviceIdQueryReportsVariableBlocksUnlocked() {
@@ -102,11 +114,89 @@ class FirmwareFlashDeviceTest {
         image[0] = 0x5a;
         FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
 
-        variables.store(0, 0x00700070L, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
-        variables.store(0, 0x00ff00ffL, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
 
         assertEquals(0x5a, variables.load(0, Sizes.SIZE_8_LOG2));
+    }
+
+    @Test
+    void p30WordProgramChangesOnlyOneToZeroBits() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(image, (byte) 0xff);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+
+        variables.store(0, P30_WORD_PROGRAM, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0x12345678L, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+        assertEquals(0x12345678L, variables.load(0, Sizes.SIZE_32_LOG2));
+
+        variables.store(0, P30_WORD_PROGRAM, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0xffffffffL, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00900090L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+        assertEquals(0x12345678L, variables.load(0, Sizes.SIZE_32_LOG2));
+    }
+
+    @Test
+    void p30BlockEraseRestoresTheEntire256KiBBlockToOnes() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        image[0x1234] = 0x00;
+        image[FirmwareFlashDevice.ERASE_BLOCK_SIZE - 1] = 0x00;
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+
+        variables.store(0, 0x00200020L, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0x00d000d0L, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0xff, variables.load(0x1234, Sizes.SIZE_8_LOG2));
+        assertEquals(0xff, variables.load(FirmwareFlashDevice.ERASE_BLOCK_SIZE - 1,
+                Sizes.SIZE_8_LOG2));
+    }
+
+    @Test
+    void p30BufferedProgramAcceptsAtMostOne128ByteAlignedBuffer() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(image, (byte) 0xff);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+
+        variables.store(0, 0x00e800e8L, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, 0L, Sizes.SIZE_32_LOG2); // one 32-bit word
+        variables.store(0, 0x12345678L, Sizes.SIZE_32_LOG2);
+        variables.store(0, 0x00d000d0L, Sizes.SIZE_32_LOG2);
+        variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
+        assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
+        variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0x12345678L, variables.load(0, Sizes.SIZE_32_LOG2));
+    }
+
+    @Test
+    void uncommandedWritesCannotBypassNorProgrammingRules() {
+        byte[] image = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(image, (byte) 0xff);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(image, false);
+
+        variables.store(0, 0L, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0xffffffffL, variables.load(0, Sizes.SIZE_32_LOG2));
+    }
+
+    @Test
+    void p30CfiQueryReturnsTheExpectedQuerySignature() {
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(
+                new byte[FirmwareFlashDevice.IMAGE_SIZE], false);
+
+        variables.store(0, 0x00980098L, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0x00595251L, variables.load(0x40, Sizes.SIZE_32_LOG2));
     }
 
     @Test
