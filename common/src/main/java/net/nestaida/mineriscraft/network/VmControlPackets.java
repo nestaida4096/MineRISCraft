@@ -550,7 +550,13 @@ public final class VmControlPackets {
         VmRuntimeManager manager = state.manager();
         Optional<VmRuntimeManager.GuestHandle> created;
         try {
-            created = manager.create(serverPlayer.getUUID(), ramMiB, profileName);
+            created = manager.createPrepared(
+                    serverPlayer.getUUID(),
+                    ramMiB,
+                    profileName,
+                    state.firmwareDirectory(),
+                    isoPath,
+                    state.config().maxIsoBytes());
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.warn("Could not create MineRISCraft VM profile '{}' for {}.",
                     profileName, serverPlayer.getGameProfile().getName(), exception);
@@ -563,20 +569,8 @@ public final class VmControlPackets {
         }
 
         VmRuntimeManager.GuestHandle guest = created.get();
-        try {
-            VmRuntimeManager.GuestInfo guestInfo = manager.getGuestInfo(guest.id()).orElse(null);
-            if (guestInfo == null || !guestInfo.firmwareInstalled()) {
-                manager.installFirmware(guest.id(), state.firmwareDirectory());
-            }
-            manager.attachIso(guest.id(), isoPath, state.config().maxIsoBytes());
-            report(serverPlayer,
-                    "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
-        } catch (IOException | RuntimeException exception) {
-            manager.closeGuest(guest.id());
-            MineRISCraft.LOGGER.warn("Rejected MineRISCraft VM boot request from {}.",
-                    serverPlayer.getGameProfile().getName(), exception);
-            report(serverPlayer, "MineRISCraft: VM boot setup failed: " + exception.getMessage());
-        }
+        report(serverPlayer,
+                "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
     }
 
     private static Path resolveIso(Path isoDirectory, String fileName) throws IOException {
