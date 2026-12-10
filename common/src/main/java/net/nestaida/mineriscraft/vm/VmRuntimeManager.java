@@ -427,6 +427,14 @@ public final class VmRuntimeManager implements AutoCloseable {
         }
     }
 
+    public long maxInstructionsPerInterval() {
+        return limits.maxInstructionsPerTick();
+    }
+
+    public long remainingInstructionBudget() {
+        return scheduler.budget().remainingInstructions();
+    }
+
     public synchronized int activeCount() {
         return guests.size();
     }

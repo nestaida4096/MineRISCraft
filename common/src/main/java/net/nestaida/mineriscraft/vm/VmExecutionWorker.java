@@ -20,6 +20,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,7 +32,7 @@ import javax.imageio.ImageIO;
  */
 public final class VmExecutionWorker implements AutoCloseable {
     private static final long ACCOUNTING_INTERVAL_NANOS = 50_000_000L;
-    private static final long SLICE_DELAY_NANOS = 1_000_000L;
+    private static final long IDLE_POLL_DELAY_NANOS = 1_000_000L;
     private static final long DIAGNOSTIC_INTERVAL_NANOS = 5_000_000_000L;
     private static final long AUDIO_INTERVAL_NANOS = 10_000_000L;
     private static final long FRAME_INTERVAL_NANOS = 100_000_000L;
@@ -62,6 +63,8 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final AtomicLong windowSliceGapNanos = new AtomicLong();
     private final AtomicLong windowSliceGapSamples = new AtomicLong();
     private final AtomicLong windowSliceCount = new AtomicLong();
+    private final AtomicLong windowBudgetWaitNanos = new AtomicLong();
+    private final AtomicLong windowBudgetWaitSamples = new AtomicLong();
     private volatile long lastSliceEndNanos;
     private long previousSchedulerTicks;
     private long previousSchedulerNanos;
@@ -85,12 +88,15 @@ public final class VmExecutionWorker implements AutoCloseable {
             return thread;
         };
         framebufferExecutor = Executors.newSingleThreadExecutor(framebufferFactory);
-        executor.scheduleWithFixedDelay(this::runSlice, 0L,
-                SLICE_DELAY_NANOS, TimeUnit.NANOSECONDS);
+        executor.scheduleWithFixedDelay(this::runSlice, 0L, 0L, TimeUnit.NANOSECONDS);
     }
 
     private void runSlice() {
         if (closed.get()) {
+            return;
+        }
+        if (manager.activeCount() == 0) {
+            LockSupport.parkNanos(IDLE_POLL_DELAY_NANOS);
             return;
         }
         long sliceStarted = System.nanoTime();
@@ -130,6 +136,32 @@ public final class VmExecutionWorker implements AutoCloseable {
             windowSliceCount.incrementAndGet();
             lastSliceEndNanos = ended;
         }
+        waitForNextInstructionInterval(interval);
+    }
+
+    /**
+     * Runs slices back-to-back while the current 50 ms instruction budget has
+     * capacity. Once exhausted, park until the next accounting boundary rather
+     * than polling the scheduler or imposing a fixed delay after every slice.
+     */
+    private void waitForNextInstructionInterval(long interval) {
+        if (closed.get() || manager.remainingInstructionBudget() > 0L) {
+            return;
+        }
+        long nextInterval = startedAtNanos + (interval + 1L) * ACCOUNTING_INTERVAL_NANOS;
+        long waitStarted = System.nanoTime();
+        while (!closed.get() && manager.remainingInstructionBudget() == 0L) {
+            long remaining = nextInterval - System.nanoTime();
+            if (remaining <= 0L || Thread.currentThread().isInterrupted()) {
+                break;
+            }
+            LockSupport.parkNanos(remaining);
+        }
+        long waited = Math.max(0L, System.nanoTime() - waitStarted);
+        if (waited > 0L) {
+            windowBudgetWaitNanos.addAndGet(waited);
+            windowBudgetWaitSamples.incrementAndGet();
+        }
     }
 
     private void logGuestProgress(long now) {
@@ -139,6 +171,10 @@ public final class VmExecutionWorker implements AutoCloseable {
         long ioNanos = windowGuestIoNanos.getAndSet(0L);
         long gapSamples = windowSliceGapSamples.getAndSet(0L);
         long gapNanos = windowSliceGapNanos.getAndSet(0L);
+        long budgetWaitSamples = windowBudgetWaitSamples.getAndSet(0L);
+        long budgetWaitNanos = windowBudgetWaitNanos.getAndSet(0L);
+        long budgetWaitAvgUs = budgetWaitSamples == 0 ? 0
+                : budgetWaitNanos / budgetWaitSamples / 1_000L;
         long gcNow = gcCollectionMillis();
         long gcCollectionMillis = Math.max(0L, gcNow - previousGcCollectionMillis);
         previousGcCollectionMillis = gcNow;
@@ -208,7 +244,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "frameSnapshotAvgUs={}, frameEncodeAvgUs={}, frameEncodeMaxMs={}, " +
                                 "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
-                                "sliceGapAvgUs={}, gcCollectionMs={}, slices={}",
+                                "sliceGapAvgUs={}, budgetWaitAvgUs={}, budgetWaits={}, " +
+                                "instructionBudgetMax={}, instructionBudgetRemaining={}, " +
+                                "gcCollectionMs={}, slices={},
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
@@ -236,7 +274,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                         sanitizeSerialTail(serialTail), frameSnapshotAvgUs, frameEncodeAvgUs,
                         frameEncodeMaxMs, frameEncoded, frameCoalesced,
                         boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
-                        guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, gcCollectionMillis, slices);
+                        guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, budgetWaitAvgUs, budgetWaitSamples,
+                        manager.maxInstructionsPerInterval(), manager.remainingInstructionBudget(),
+                        gcCollectionMillis, slices);
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
