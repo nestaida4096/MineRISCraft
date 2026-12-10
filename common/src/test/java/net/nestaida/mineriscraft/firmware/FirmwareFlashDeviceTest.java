@@ -62,14 +62,14 @@ class FirmwareFlashDeviceTest {
         Arrays.fill(image, (byte) 0xff);
         FirmwareFlashDevice device = new FirmwareFlashDevice(image, false);
 
-        device.store(0x3456, P30_WORD_PROGRAM, Sizes.SIZE_32_LOG2);
-        device.store(0x3456, 0xffff1234L, Sizes.SIZE_32_LOG2);
-        device.store(0x3456, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
+        device.store(0x3454, P30_WORD_PROGRAM, Sizes.SIZE_32_LOG2);
+        device.store(0x3454, 0xffff1234L, Sizes.SIZE_32_LOG2);
+        device.store(0x3454, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
 
         FirmwareFlashDevice.AccessSnapshot snapshot = device.accessSnapshot();
         assertEquals(3L, snapshot.writeAttempts());
         assertEquals(3L, snapshot.writes());
-        assertEquals(0xffff1234L, device.load(0x3456, Sizes.SIZE_32_LOG2));
+        assertEquals(0xffff1234L, device.load(0x3454, Sizes.SIZE_32_LOG2));
     }
 
     @Test
