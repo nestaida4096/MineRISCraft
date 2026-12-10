@@ -69,12 +69,13 @@ public final class FirmwareVariableStore {
             throw new IOException("UEFI variable store must be exactly 32 MiB.");
         }
 
+        Path destinationPath = profilePath(ownerId, profileName);
         Path ownerDirectory = root.resolve(ownerId.toString());
         Files.createDirectories(ownerDirectory);
         if (Files.isSymbolicLink(ownerDirectory)) {
             throw new IOException("UEFI variable-store owner directory cannot be a symbolic link.");
         }
-        Path directory = ownerDirectory.resolve(profileName.toLowerCase(Locale.ROOT));
+        Path directory = destinationPath.getParent();
         Files.createDirectories(directory);
         if (Files.isSymbolicLink(directory)) {
             throw new IOException("UEFI variable-store profile directory cannot be a symbolic link.");
