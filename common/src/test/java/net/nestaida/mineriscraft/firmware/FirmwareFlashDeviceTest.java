@@ -168,14 +168,16 @@ class FirmwareFlashDeviceTest {
 
         variables.store(0, 0x00e800e8L, Sizes.SIZE_32_LOG2);
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
-        variables.store(0, 0L, Sizes.SIZE_32_LOG2); // one 32-bit word
+        variables.store(0, 0x00010001L, Sizes.SIZE_32_LOG2); // two 32-bit words
         variables.store(0, 0x12345678L, Sizes.SIZE_32_LOG2);
+        variables.store(4, 0x90abcdefL, Sizes.SIZE_32_LOG2);
         variables.store(0, 0x00d000d0L, Sizes.SIZE_32_LOG2);
         variables.store(0, P30_READ_STATUS, Sizes.SIZE_32_LOG2);
         assertEquals(0x00800080L, variables.load(0, Sizes.SIZE_32_LOG2));
         variables.store(0, P30_READ_ARRAY, Sizes.SIZE_32_LOG2);
 
         assertEquals(0x12345678L, variables.load(0, Sizes.SIZE_32_LOG2));
+        assertEquals(0x90abcdefL, variables.load(4, Sizes.SIZE_32_LOG2));
     }
 
     @Test
