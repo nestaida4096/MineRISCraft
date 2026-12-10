@@ -316,6 +316,7 @@ SortBootOptionsByBootOrder (
   UINTN Index;
   UINTN Position;
   UINTN PreviousPosition;
+  UINTN Insert;
   UINT16 *Order;
   EFI_BOOT_MANAGER_LOAD_OPTION Temporary;
 
@@ -344,7 +345,7 @@ SortBootOptionsByBootOrder (
   for (Index = 1; Index < mOptionCount; ++Index) {
     Temporary = mOptions[Index];
     Position = BootOrderPosition ((UINT16)Temporary.OptionNumber, Order, Count);
-    UINTN Insert = Index;
+    Insert = Index;
     while (Insert > 0) {
       PreviousPosition = BootOrderPosition (
                            (UINT16)mOptions[Insert - 1].OptionNumber,
