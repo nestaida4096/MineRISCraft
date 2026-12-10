@@ -220,7 +220,8 @@ public final class VmFirmwareScreen extends Screen {
         if (keyCode == 48) return 11;
         return switch (keyCode) {
             case 32 -> 57; case 257 -> 28; case 258 -> 15; case 259 -> 14;
-            case 262 -> 106; case 263 -> 105; case 264 -> 108; case 265 -> 103;
+            case 260 -> 110; case 261 -> 111; case 262 -> 106; case 263 -> 105;
+            case 264 -> 108; case 265 -> 103;
             case 266 -> 104; case 267 -> 109; case 268 -> 102; case 269 -> 107;
             case 340 -> 42; case 341 -> 29; case 342 -> 56; case 344 -> 54;
             case 345 -> 97; case 346 -> 100; default -> -1;
