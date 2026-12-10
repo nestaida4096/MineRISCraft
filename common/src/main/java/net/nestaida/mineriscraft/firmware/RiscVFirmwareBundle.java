@@ -49,6 +49,21 @@ public final class RiscVFirmwareBundle {
     }
 
     /**
+     * Returns the embedded firmware when this development/runtime classpath
+     * contains the generated resources. A missing bundle is allowed for
+     * source-only development runs; a partially present bundle is an error.
+     */
+    public static java.util.Optional<RiscVFirmwareBundle> loadEmbeddedIfPresent() throws IOException {
+        try (InputStream input = RiscVFirmwareBundle.class.getResourceAsStream(
+                RESOURCE_ROOT + OPENSBI_FILE + ".gz")) {
+            if (input == null) {
+                return java.util.Optional.empty();
+            }
+        }
+        return java.util.Optional.of(loadEmbedded());
+    }
+
+    /**
      * Loads compressed firmware resources embedded in the mod JAR.
      * Every call returns an independent writable UEFI variable-store template.
      */
