@@ -269,7 +269,7 @@ public final class VmExecutionWorker implements AutoCloseable {
 
     private void encodePendingFramebufferFrames(UUID guestId, IoMailbox mailbox) {
         try {
-            while (!closed.get()) {
+            while (!closed.get() && mailboxes.get(guestId) == mailbox) {
                 byte[] pixels = mailbox.pendingFramebufferPixels.getAndSet(null);
                 if (pixels == null) break;
                 long started = System.nanoTime();
