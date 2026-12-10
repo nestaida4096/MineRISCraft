@@ -8,23 +8,44 @@ import java.nio.ByteOrder;
 import java.util.Objects;
 
 /**
- * Memory-mapped firmware flash storage for the RISC-V virt address map.
+ * Memory-mapped Intel P30-compatible CFI flash for the RISC-V virt address map.
  *
- * <p>This is a byte-addressable backing store, not a complete CFI command
- * emulator. It is sufficient for firmware image mapping and read/fetch tests;
- * persistent UEFI variable writes still require full CFI command semantics.</p>
+ * <p>The device models the two 16-bit flash lanes exposed through a 32-bit
+ * memory-mapped interface. Commands are replicated in both halfwords, while
+ * program data is written as ordinary 32-bit words. The backing image remains
+ * byte-addressable for firmware reads and persistent variable snapshots.</p>
  */
 public final class FirmwareFlashDevice implements MemoryMappedDevice {
     public static final int IMAGE_SIZE = 32 * 1024 * 1024;
+    public static final int ERASE_BLOCK_SIZE = 256 * 1024;
+    public static final int BUFFER_SIZE = 128;
+    private static final int READY = 0x80;
+    private static final int STATUS_PROGRAM_ERROR = 0x10;
+    private static final int STATUS_ERASE_ERROR = 0x20;
+    private static final int STATUS_BLOCK_LOCKED = 0x02;
+
+    private enum PendingOperation {
+        NONE,
+        WORD_PROGRAM,
+        BLOCK_ERASE_CONFIRM,
+        BLOCK_UNLOCK_CONFIRM,
+        BUFFER_COUNT,
+        BUFFER_DATA,
+        BUFFER_CONFIRM
+    }
 
     private final ByteBuffer data;
     private final boolean readOnly;
-    // Intel P30 status/unlock command state used by EDK2's variable-store driver.
     private boolean statusReadMode;
     private boolean deviceIdReadMode;
-    private int command;
-    private int writeCycle;
-    private int statusRegister = 0x80;
+    private boolean cfiQueryMode;
+    private int statusRegister = READY;
+    private PendingOperation pendingOperation = PendingOperation.NONE;
+    private int pendingBlockOffset = -1;
+    private int bufferTargetOffset = -1;
+    private int bufferWordCount;
+    private int bufferWordsWritten;
+    private final byte[] programBuffer = new byte[BUFFER_SIZE];
     private long readCount;
     private long writeAttempts;
     private long writeCount;
@@ -73,23 +94,17 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             lastReadValue = 0L;
             return 0L;
         }
+
+        long value;
         if (!readOnly && statusReadMode) {
-            long value = replicatedStatus(sizeLog2);
-            lastReadValue = value;
-            return value;
+            value = replicatedStatus(sizeLog2);
+        } else if (!readOnly && deviceIdReadMode) {
+            value = readDeviceId(offset, sizeLog2);
+        } else if (!readOnly && cfiQueryMode) {
+            value = readCfiQuery(offset, sizeLog2);
+        } else {
+            value = readArray(offset, sizeLog2);
         }
-        if (!readOnly && deviceIdReadMode) {
-            // QEMU's P30 model reports block-lock status as unlocked (zero).
-            lastReadValue = 0L;
-            return 0L;
-        }
-        long value = switch (sizeLog2) {
-            case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedInt(data.get(offset));
-            case Sizes.SIZE_16_LOG2 -> Short.toUnsignedInt(data.getShort(offset));
-            case Sizes.SIZE_32_LOG2 -> Integer.toUnsignedLong(data.getInt(offset));
-            case Sizes.SIZE_64_LOG2 -> data.getLong(offset);
-            default -> throw new IllegalArgumentException("Unsupported flash access size.");
-        };
         lastReadValue = value;
         return value;
     }
@@ -104,98 +119,253 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             return;
         }
 
-        int norCommand = decodeP30Command(value, sizeLog2);
-        if (writeCycle == 1 && command == 0x60) {
-            // P30 block unlock: 0x60 followed by 0xD0 (or 0x01).
-            if (norCommand == 0xD0 || norCommand == 0x01) {
-                writeCycle = 0;
-                statusRegister |= 0x80;
+        // A pending P30 operation owns the next data/confirm writes. This
+        // check must precede command decoding because arbitrary payload words
+        // can coincidentally have identical 16-bit halves.
+        if (consumePendingWrite(offset, value, sizeLog2)) {
+            writeCount++;
+            return;
+        }
+
+        int command = decodeP30Command(value, sizeLog2);
+        switch (command) {
+            case 0x70 -> {
                 statusReadMode = true;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
                 writeCount++;
-                return;
             }
-            if (norCommand == 0xFF) {
-                writeCycle = 0;
+            case 0x50 -> {
+                statusRegister = READY;
+                clearPendingOperation();
                 statusReadMode = false;
                 deviceIdReadMode = false;
-                command = 0;
+                cfiQueryMode = false;
                 writeCount++;
-                return;
             }
-            // Unsupported lock sequence: return to array mode rather than
-            // interpreting a command as ordinary variable-store contents.
-            writeCycle = 0;
-            statusReadMode = false;
-            deviceIdReadMode = false;
-            command = 0;
-        } else if (norCommand == 0x70) {
-            // READ STATUS REGISTER. P30 is two 16-bit devices on a 32-bit bus.
-            statusReadMode = true;
-            deviceIdReadMode = false;
-            command = 0x70;
-            writeCount++;
-            return;
-        } else if (norCommand == 0x60) {
-            // BLOCK LOCK / UNLOCK setup; the following write confirms it.
-            command = 0x60;
-            writeCycle = 1;
-            statusReadMode = false;
-            deviceIdReadMode = false;
-            writeCount++;
-            return;
-        } else if (norCommand == 0x90) {
-            // READ DEVICE ID; lock-status words are zero (unlocked).
-            statusReadMode = false;
-            deviceIdReadMode = true;
-            command = 0x90;
-            writeCount++;
-            return;
-        } else if (norCommand == 0x50) {
-            // CLEAR STATUS REGISTER also returns the device to array mode.
-            statusRegister = 0;
-            statusReadMode = false;
-            deviceIdReadMode = false;
-            command = 0;
-            writeCycle = 0;
-            writeCount++;
-            return;
-        } else if (norCommand == 0xFF || norCommand == 0x00) {
-            // READ ARRAY / reset command.
-            statusReadMode = false;
-            deviceIdReadMode = false;
-            command = 0;
-            writeCycle = 0;
-            writeCount++;
-            return;
+            case 0xff, 0x00 -> {
+                clearPendingOperation();
+                statusReadMode = false;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            case 0x90 -> {
+                clearPendingOperation();
+                statusReadMode = false;
+                deviceIdReadMode = true;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            case 0x98 -> {
+                clearPendingOperation();
+                statusReadMode = false;
+                deviceIdReadMode = false;
+                cfiQueryMode = true;
+                writeCount++;
+            }
+            case 0x40, 0x10 -> {
+                pendingOperation = PendingOperation.WORD_PROGRAM;
+                pendingBlockOffset = offset;
+                statusReadMode = false;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            case 0x20 -> {
+                pendingOperation = PendingOperation.BLOCK_ERASE_CONFIRM;
+                pendingBlockOffset = blockStart(offset);
+                statusReadMode = false;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            case 0x60 -> {
+                pendingOperation = PendingOperation.BLOCK_UNLOCK_CONFIRM;
+                pendingBlockOffset = blockStart(offset);
+                statusReadMode = false;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            case 0xe8 -> {
+                pendingOperation = PendingOperation.BUFFER_COUNT;
+                bufferTargetOffset = offset;
+                bufferWordCount = 0;
+                bufferWordsWritten = 0;
+                statusReadMode = false;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            case 0xb0 -> {
+                // Suspend is not needed by EDK2's synchronous variable-store
+                // path. Keep the device ready and expose the status register.
+                statusReadMode = true;
+                deviceIdReadMode = false;
+                cfiQueryMode = false;
+                writeCount++;
+            }
+            default -> {
+                // Commands unsupported by this device model are ignored.
+                // In particular, never treat an uncommanded write as a direct
+                // byte-array overwrite: NOR contents change only via program
+                // or erase operations.
+            }
         }
-
-        switch (sizeLog2) {
-            case Sizes.SIZE_8_LOG2 -> data.put(offset, (byte) value);
-            case Sizes.SIZE_16_LOG2 -> data.putShort(offset, (short) value);
-            case Sizes.SIZE_32_LOG2 -> data.putInt(offset, (int) value);
-            case Sizes.SIZE_64_LOG2 -> data.putLong(offset, value);
-            default -> throw new IllegalArgumentException("Unsupported flash access size.");
-        }
-        writeCount++;
     }
 
-    /**
-     * Decodes a P30 command replicated across the 16-bit devices on the
-     * 32-bit RISC-V virt flash bus. Non-replicated values are ordinary data.
-     */
-    private static int decodeP30Command(long value, int sizeLog2) {
-        int bytes = 1 << sizeLog2;
-        if (bytes == 1) {
-            return (int) value & 0xff;
-        }
-        int lanes = bytes / 2;
-        int command = (int) value & 0xffff;
-        for (int lane = 1; lane < lanes; lane++) {
-            if (((value >>> (lane * 16)) & 0xffffL) != command) {
-                return -1;
+    private boolean consumePendingWrite(int offset, long value, int sizeLog2) {
+        switch (pendingOperation) {
+            case WORD_PROGRAM -> {
+                if (sizeLog2 != Sizes.SIZE_32_LOG2) {
+                    failProgram();
+                } else {
+                    programWord(offset, (int) value);
+                }
+                pendingOperation = PendingOperation.NONE;
+                statusReadMode = true;
+                return true;
+            }
+            case BLOCK_ERASE_CONFIRM -> {
+                if (decodeP30Command(value, sizeLog2) == 0xd0
+                        && blockStart(offset) == pendingBlockOffset) {
+                    eraseBlock(pendingBlockOffset);
+                } else {
+                    statusRegister = READY | STATUS_ERASE_ERROR;
+                }
+                pendingOperation = PendingOperation.NONE;
+                statusReadMode = true;
+                return true;
+            }
+            case BLOCK_UNLOCK_CONFIRM -> {
+                if (decodeP30Command(value, sizeLog2) != 0xd0
+                        && decodeP30Command(value, sizeLog2) != 0x01) {
+                    statusRegister = READY | STATUS_BLOCK_LOCKED;
+                } else {
+                    statusRegister = READY;
+                }
+                pendingOperation = PendingOperation.NONE;
+                statusReadMode = true;
+                return true;
+            }
+            case BUFFER_COUNT -> {
+                int words = (int) value + 1;
+                if (sizeLog2 != Sizes.SIZE_32_LOG2 || words < 1
+                        || words > BUFFER_SIZE / Integer.BYTES
+                        || (bufferTargetOffset & (BUFFER_SIZE - 1)) != 0
+                        || (bufferTargetOffset / BUFFER_SIZE)
+                        != ((bufferTargetOffset + words * Integer.BYTES - 1) / BUFFER_SIZE)) {
+                    statusRegister = READY | STATUS_PROGRAM_ERROR;
+                    pendingOperation = PendingOperation.NONE;
+                } else {
+                    bufferWordCount = words;
+                    bufferWordsWritten = 0;
+                    pendingOperation = PendingOperation.BUFFER_DATA;
+                }
+                return true;
+            }
+            case BUFFER_DATA -> {
+                if (sizeLog2 != Sizes.SIZE_32_LOG2 || offset != bufferTargetOffset
+                        + bufferWordsWritten * Integer.BYTES
+                        || bufferWordsWritten >= bufferWordCount) {
+                    statusRegister = READY | STATUS_PROGRAM_ERROR;
+                    pendingOperation = PendingOperation.NONE;
+                } else {
+                    ByteBuffer.wrap(programBuffer).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(bufferWordsWritten * Integer.BYTES, (int) value);
+                    bufferWordsWritten++;
+                    if (bufferWordsWritten == bufferWordCount) {
+                        pendingOperation = PendingOperation.BUFFER_CONFIRM;
+                    }
+                }
+                return true;
+            }
+            case BUFFER_CONFIRM -> {
+                if (decodeP30Command(value, sizeLog2) == 0xd0
+                        && bufferWordsWritten == bufferWordCount) {
+                    programBuffer(bufferTargetOffset, bufferWordCount * Integer.BYTES);
+                } else {
+                    statusRegister = READY | STATUS_PROGRAM_ERROR;
+                }
+                pendingOperation = PendingOperation.NONE;
+                statusReadMode = true;
+                return true;
+            }
+            case NONE -> {
+                return false;
             }
         }
-        return command & 0xff;
+        return false;
+    }
+
+    private void programWord(int offset, int value) {
+        if ((offset & 3) != 0 || offset > data.capacity() - Integer.BYTES) {
+            failProgram();
+            return;
+        }
+        byte[] bytes = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(value).array();
+        programBytes(offset, bytes, bytes.length);
+    }
+
+    private void programBuffer(int offset, int length) {
+        programBytes(offset, programBuffer, length);
+    }
+
+    private void programBytes(int offset, byte[] source, int length) {
+        if (offset < 0 || length < 1 || offset > data.capacity() - length) {
+            failProgram();
+            return;
+        }
+        for (int index = 0; index < length; index++) {
+            int oldValue = Byte.toUnsignedInt(data.get(offset + index));
+            int newValue = Byte.toUnsignedInt(source[index]);
+            if ((oldValue & newValue) != newValue) {
+                failProgram();
+                return;
+            }
+        }
+        for (int index = 0; index < length; index++) {
+            data.put(offset + index, (byte) (data.get(offset + index) & source[index]));
+        }
+        statusRegister = READY;
+    }
+
+    private void eraseBlock(int blockOffset) {
+        if (blockOffset < 0 || blockOffset > data.capacity() - ERASE_BLOCK_SIZE) {
+            statusRegister = READY | STATUS_ERASE_ERROR;
+            return;
+        }
+        for (int index = 0; index < ERASE_BLOCK_SIZE; index++) {
+            data.put(blockOffset + index, (byte) 0xff);
+        }
+        statusRegister = READY;
+    }
+
+    private void failProgram() {
+        statusRegister = READY | STATUS_PROGRAM_ERROR;
+    }
+
+    private int blockStart(int offset) {
+        return offset & -ERASE_BLOCK_SIZE;
+    }
+
+    private void clearPendingOperation() {
+        pendingOperation = PendingOperation.NONE;
+        pendingBlockOffset = -1;
+        bufferTargetOffset = -1;
+        bufferWordCount = 0;
+        bufferWordsWritten = 0;
+    }
+
+    private static int decodeP30Command(long value, int sizeLog2) {
+        if (sizeLog2 != Sizes.SIZE_32_LOG2) {
+            return -1;
+        }
+        int low = (int) value & 0xffff;
+        int high = (int) (value >>> 16) & 0xffff;
+        return low == high ? low & 0xff : -1;
     }
 
     private long replicatedStatus(int sizeLog2) {
@@ -204,10 +374,31 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
         for (int lane = 0; lane < bytes / 2; lane++) {
             result |= (long) (statusRegister & 0xff) << (lane * 16);
         }
-        if (bytes == 1) {
-            return statusRegister & 0xff;
+        return bytes == 1 ? statusRegister & 0xffL : result;
+    }
+
+    private long readDeviceId(int offset, int sizeLog2) {
+        // EDK2 reads the block-lock word at command address index 2. The
+        // variable flash is shipped with every erase block unlocked.
+        return offset % ERASE_BLOCK_SIZE == 8 ? 0L : 0L;
+    }
+
+    private long readCfiQuery(int offset, int sizeLog2) {
+        // CREATE_NOR_ADDRESS(base, index) scales CFI word indices by four.
+        if (offset == 0x10 * Integer.BYTES) {
+            return 0x00595251L; // "QRY", as defined by EDK2's P30 driver.
         }
-        return result;
+        return 0L;
+    }
+
+    private long readArray(int offset, int sizeLog2) {
+        return switch (sizeLog2) {
+            case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedInt(data.get(offset));
+            case Sizes.SIZE_16_LOG2 -> Short.toUnsignedLong(data.getShort(offset));
+            case Sizes.SIZE_32_LOG2 -> Integer.toUnsignedLong(data.getInt(offset));
+            case Sizes.SIZE_64_LOG2 -> data.getLong(offset);
+            default -> throw new IllegalArgumentException("Unsupported flash access size.");
+        };
     }
 
     /** Returns an immutable copy of the complete flash image for persistence. */
@@ -236,6 +427,9 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     }
 
     private boolean isValidRange(int offset, int sizeLog2) {
+        if (sizeLog2 < Sizes.SIZE_8_LOG2 || sizeLog2 > Sizes.SIZE_64_LOG2) {
+            return false;
+        }
         int bytes = 1 << sizeLog2;
         return offset >= 0 && offset <= data.capacity() - bytes;
     }
