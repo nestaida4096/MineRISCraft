@@ -242,10 +242,10 @@ public final class VmExecutionWorker implements AutoCloseable {
                     int blue = pixels[offset] & 0xff;
                     int green = pixels[offset + 1] & 0xff;
                     int red = pixels[offset + 2] & 0xff;
-                    thumbnail[y * 160 + x] = 0xff000000 | red << 16 | green << 8 | blue;
+                    thumbnail[y * 320 + x] = 0xff000000 | red << 16 | green << 8 | blue;
                 }
             }
-            image.setRGB(0, 0, 160, 120, thumbnail, 0, 160);
+            image.setRGB(0, 0, 320, 240, thumbnail, 0, 320);
             ByteArrayOutputStream output = new ByteArrayOutputStream(32_768);
             ImageIO.write(image, "png", output);
             return output.toByteArray();
