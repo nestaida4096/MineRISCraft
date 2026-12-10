@@ -53,6 +53,9 @@ public final class VmFirmwareScreen extends Screen {
                 16, 12, 0xffe7edf8, false);
         graphics.drawString(font, Component.literal(guestId.toString()),
                 16, 28, 0xff8997ad, false);
+        graphics.fill(width - 76, 8, width - 12, 40, 0xff29364a);
+        graphics.drawCenteredString(font, Component.translatable("screen.mineriscraft.firmware.close"),
+                width - 44, 20, 0xffe7edf8);
 
         int availableWidth = Math.max(160, width - 32);
         int availableHeight = Math.max(120, height - 72);
@@ -89,6 +92,11 @@ public final class VmFirmwareScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && mouseX >= width - 76 && mouseX < width - 12
+                && mouseY >= 8 && mouseY < 40) {
+            onClose();
+            return true;
+        }
         if (button >= 0 && button <= 2 && insideDisplay(mouseX, mouseY)) {
             buttons |= 1 << button;
             sendPointer(mouseX, mouseY, true);
@@ -113,7 +121,7 @@ public final class VmFirmwareScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode == 256) {
+        if (keyCode == 299) {
             onClose();
             return true;
         }
@@ -223,6 +231,7 @@ public final class VmFirmwareScreen extends Screen {
             case 260 -> 110; case 261 -> 111; case 262 -> 106; case 263 -> 105;
             case 264 -> 108; case 265 -> 103;
             case 266 -> 104; case 267 -> 109; case 268 -> 102; case 269 -> 107;
+            case 256 -> 1; case 291 -> 60; case 294 -> 63;
             case 340 -> 42; case 341 -> 29; case 342 -> 56; case 344 -> 54;
             case 345 -> 97; case 346 -> 100; default -> -1;
         };
