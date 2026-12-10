@@ -1,25 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<vm-manager title="MineRISCraft VM Manager" version="1">
-    <navigation>
-        <tab id="machines" label="Virtual Machines" status="implemented"/>
-        <tab id="devices" label="Devices" status="planned"/>
-        <tab id="storage" label="Storage" status="planned"/>
-        <tab id="display" label="Display" status="planned"/>
-        <tab id="console" label="Console" status="planned"/>
-        <tab id="audio" label="Audio" status="planned"/>
-        <tab id="settings" label="Settings" status="planned"/>
-    </navigation>
-    <pages>
-        <page id="machines" title="Virtual Machines">
-            <section id="create" title="Create VM"/>
-            <section id="list" title="Registered virtual machines"/>
-            <section id="selected" title="Selected VM"/>
-        </page>
-        <page id="devices" title="Registered Devices" status="planned"/>
-        <page id="storage" title="Disk Manager" status="planned"/>
-        <page id="settings" title="VM Settings" status="planned"/>
-        <page id="display" title="Guest Display" status="planned" output="uefi-gop-framebuffer"/>
-        <page id="audio" title="Guest Audio" status="planned" output="pcm"/>
-        <page id="console" title="Guest Console" status="planned" output="uart"/>
-    </pages>
-</vm-manager>
+<ui version="1">
+  <column id="screen" width="fill" height="fill" padding="12" gap="8">
+    <label id="heading" text="MineRISCraft — Virtual Machine Manager"/>
+    <row id="navigation" width="fill" height="fixed" height-value="24" gap="5">
+      <button id="refresh" text="Refresh" width="fixed" width-value="78"/>
+      <button id="select" text="Select UUID" width="fixed" width-value="100"/>
+      <spacer width="fill"/>
+      <button id="console" text="UART Console" width="fixed" width-value="110"/>
+    </row>
+    <row id="workspace" width="fill" height="fill" gap="10">
+      <column id="machine-panel" width="fixed" width-value="250" height="fill" gap="5">
+        <label text="Registered virtual machines"/>
+        <text-field id="vm-list" width="fill" height="fill" multiline="true" enabled="false" placeholder="Waiting for server VM list..."/>
+        <label id="details" text="No VM selected."/>
+      </column>
+      <column id="form-panel" width="fill" height="fill" padding="8" gap="5">
+        <label text="Create virtual machine"/>
+        <label text="Guest RAM (MiB)"/>
+        <text-field id="ram" width="fill" height="fixed" height-value="22" text="512" max-length="4"/>
+        <label text="ISO file name on the server"/>
+        <text-field id="iso" width="fill" height="fixed" height-value="22" placeholder="Optional ISO file name" max-length="128"/>
+        <button id="create" text="Create VM" width="fill"/>
+        <separator/>
+        <label text="Target virtual machine UUID"/>
+        <text-field id="guest-id" width="fill" height="fixed" height-value="22" placeholder="Select or enter guest UUID" max-length="36"/>
+        <row width="fill" height="content" gap="5">
+          <button id="stop" text="Stop / Delete" width="fill"/>
+          <button id="attach" text="Attach ISO" width="fill"/>
+          <button id="eject" text="Eject ISO" width="fill"/>
+        </row>
+        <spacer height="fill"/>
+        <label id="status" text="Select a VM to inspect its details."/>
+      </column>
+    </row>
+  </column>
+</ui>
