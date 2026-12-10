@@ -286,7 +286,7 @@ PrintHiiAt (
 
 STATIC
 VOID
-ReloadBootOptions (
+ReadBootOptions (
   VOID
   )
 {
@@ -296,12 +296,10 @@ ReloadBootOptions (
     mOptionCount = 0;
   }
 
-  EfiBootManagerRefreshAllBootOption ();
   mOptions = EfiBootManagerGetLoadOptions (&mOptionCount, LoadOptionTypeBoot);
   if (mOptionCount == 0) {
     mSelected = 0;
     mFirstVisible = 0;
-    SetStatusToken (STRING_TOKEN (STR_STATUS_NO_BOOT));
   } else {
     if (mSelected >= mOptionCount) {
       mSelected = mOptionCount - 1;
@@ -311,8 +309,20 @@ ReloadBootOptions (
     } else if (mSelected >= mFirstVisible + UI_MAX_ROWS) {
       mFirstVisible = mSelected - UI_MAX_ROWS + 1;
     }
-    SetStatusToken (STRING_TOKEN (STR_STATUS_REFRESHED));
   }
+}
+
+STATIC
+VOID
+ReloadBootOptions (
+  VOID
+  )
+{
+  EfiBootManagerRefreshAllBootOption ();
+  ReadBootOptions ();
+  SetStatusToken (mOptionCount == 0
+                  ? STRING_TOKEN (STR_STATUS_NO_BOOT)
+                  : STRING_TOKEN (STR_STATUS_REFRESHED));
 }
 
 STATIC
@@ -385,7 +395,7 @@ MoveBootOption (
                   );
   FreePool (Order);
   if (!EFI_ERROR (Status)) {
-    ReloadBootOptions ();
+    ReadBootOptions ();
     SetStatusToken (STRING_TOKEN (STR_STATUS_PRIORITY_SAVED));
   }
 }
