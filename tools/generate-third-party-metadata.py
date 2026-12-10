@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate in-JAR provenance and license metadata for bundled third-party code."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -67,10 +68,28 @@ def main():
         if match:
             submodules.append({"path": match.group(2), "commit": match.group(1)})
 
+    artifacts = []
+    for relative in [
+        "assets/mineriscraft/firmware/fw_jump.bin.gz",
+        "assets/mineriscraft/firmware/RISCV_VIRT_CODE.fd.gz",
+        "assets/mineriscraft/firmware/RISCV_VIRT_VARS.fd.gz"
+    ]:
+        artifact = args.output_resource_root / relative
+        if not artifact.is_file():
+            raise SystemExit("Missing packaged firmware resource: " + str(artifact))
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        artifacts.append({
+            "path": relative,
+            "sizeBytes": artifact.stat().st_size,
+            "sha256": digest,
+            "compression": "gzip"
+        })
+
     metadata = {
         "schemaVersion": 1,
         "project": "MineRISCraft",
         "description": "Third-party software and generated firmware included in MineRISCraft mod artifacts.",
+        "firmwareArtifacts": artifacts,
         "components": [
             {
                 "name": "Sedna",
