@@ -9,7 +9,8 @@ MineRISCraft EDK2 platform patch, then compresses the three images into
 `common/src/main/resources/assets/mineriscraft/firmware/`. Gradle includes
 those resources in both Fabric and NeoForge artifacts.
 
-The generated resource directory and raw firmware images are ignored by Git.
+The generated firmware resource directory and raw firmware images are ignored by Git. The same build also writes third-party metadata and license notices to `common/src/main/resources/META-INF/mineriscraft/`. This metadata is packaged in both platform JARs. It records Sedna, OpenSBI and EDK II, including exact firmware source revisions and EDK II submodule commits. License files are copied from the pinned firmware checkouts, with the Sedna MIT notice maintained in `tools/licenses/`.
+
 Released servers therefore need the mod JAR, not a separately installed
 firmware directory.
 
