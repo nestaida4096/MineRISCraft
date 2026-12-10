@@ -48,7 +48,7 @@ EDK2_DIR="$WORK_DIR/edk2"
 clone_or_checkout "https://github.com/riscv-software-src/opensbi.git" "$OPEN_SBI_DIR" "$OPEN_SBI_REF"
 clone_or_checkout "https://github.com/tianocore/edk2.git" "$EDK2_DIR" "$EDK2_REF"
 
-echo "[1/3] Building OpenSBI fw_jump for the EDK2 pflash entry at 0x20000000"
+echo "[1/4] Building OpenSBI fw_jump for the EDK2 pflash entry at 0x20000000"
 make -C "$OPEN_SBI_DIR" clean
 make -C "$OPEN_SBI_DIR" -j"$JOBS" \
     CROSS_COMPILE="$CROSS_COMPILE" \
@@ -61,7 +61,7 @@ if [[ ! -s "$OPENSBI_IMAGE" ]]; then
     exit 1
 fi
 
-echo "[2/3] Building EDK2 RISC-V virt UEFI payload ($EDK2_BUILD_TARGET, serial BDS diagnostics)"
+echo "[2/4] Building EDK2 RISC-V virt UEFI payload ($EDK2_BUILD_TARGET, serial BDS diagnostics)"
 if [[ "$EDK2_BUILD_TARGET" != "DEBUG" && "$EDK2_BUILD_TARGET" != "RELEASE" ]]; then
     echo "EDK2_BUILD_TARGET must be DEBUG or RELEASE." >&2
     exit 1
@@ -116,7 +116,7 @@ for image in "$CODE_IMAGE" "$VARS_IMAGE"; do
     fi
 done
 
-echo "[3/3] Staging firmware images in $OUTPUT_DIR"
+echo "[3/4] Staging firmware images in $OUTPUT_DIR"
 install -m 0644 "$OPENSBI_IMAGE" "$OUTPUT_DIR/fw_jump.bin"
 install -m 0644 "$CODE_IMAGE" "$OUTPUT_DIR/RISCV_VIRT_CODE.fd"
 install -m 0644 "$VARS_IMAGE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
@@ -133,6 +133,10 @@ truncate -s "$FLASH_SIZE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
     echo "EDK2 commit: $(git -C "$EDK2_DIR" rev-parse HEAD)"
     echo "OpenSBI jump address: 0x20000000"
     echo "EDK2 code/vars flash size: 32 MiB each"
+    echo "MineRISCraft GOP: 640x480 at 0x30000000"
+    echo "MineRISCraft absolute pointer: 0x10004000"
+    echo "MineRISCraft setup app: enabled (en-US, ja-JP)"
+    echo "UEFI NVRAM persistence: named VM profiles"
 } > "$OUTPUT_DIR/BUILD-MANIFEST.txt"
 
 echo "Firmware bundle created:"
