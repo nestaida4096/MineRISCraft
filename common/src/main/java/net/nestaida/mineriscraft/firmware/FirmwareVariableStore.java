@@ -16,8 +16,8 @@ import java.util.zip.GZIPOutputStream;
 /**
  * Atomic, bounded persistence for per-owner VM profile UEFI variable stores.
  *
- * <p>The profile slot is stable across server restarts. With the default
- * one-VM-per-owner policy, slot zero is that owner's VM profile.</p>
+ * <p>Each owner can assign a stable, named VM profile. The profile name is
+ * validated as a single safe path component and is independent of runtime UUIDs.</p>
  */
 public final class FirmwareVariableStore {
     private static final String FILE_NAME = "uefi-vars.fd.gz";
@@ -29,8 +29,8 @@ public final class FirmwareVariableStore {
         this.root = Objects.requireNonNull(root, "root").toAbsolutePath().normalize();
     }
 
-    public byte[] load(UUID ownerId, int profileSlot) throws IOException {
-        Path file = profilePath(ownerId, profileSlot);
+    public byte[] load(UUID ownerId, String profileName) throws IOException {
+        Path file = profilePath(ownerId, profileName);
         if (!Files.exists(file)) {
             return null;
         }
@@ -62,13 +62,13 @@ public final class FirmwareVariableStore {
         }
     }
 
-    public void save(UUID ownerId, int profileSlot, byte[] image) throws IOException {
+    public void save(UUID ownerId, String profileName, byte[] image) throws IOException {
         Objects.requireNonNull(image, "image");
         if (image.length != FirmwareFlashDevice.IMAGE_SIZE) {
             throw new IOException("UEFI variable store must be exactly 32 MiB.");
         }
 
-        Path directory = profilePath(ownerId, profileSlot).getParent();
+        Path directory = profilePath(ownerId, profileName).getParent();
         Files.createDirectories(directory);
         if (Files.isSymbolicLink(directory)) {
             throw new IOException("UEFI variable-store profile directory cannot be a symbolic link.");
@@ -92,11 +92,12 @@ public final class FirmwareVariableStore {
         }
     }
 
-    private Path profilePath(UUID ownerId, int profileSlot) {
+    private Path profilePath(UUID ownerId, String profileName) {
         Objects.requireNonNull(ownerId, "ownerId");
-        if (profileSlot < 0 || profileSlot > 1) {
-            throw new IllegalArgumentException("UEFI variable-store profile slot must be 0 or 1.");
+        if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
+            throw new IllegalArgumentException(
+                    "VM profile names must be 1-32 ASCII letters, digits, dots, underscores or hyphens.");
         }
-        return root.resolve(ownerId.toString()).resolve("slot-" + profileSlot).resolve(FILE_NAME);
+        return root.resolve(ownerId.toString()).resolve(profileName).resolve(FILE_NAME);
     }
 }
