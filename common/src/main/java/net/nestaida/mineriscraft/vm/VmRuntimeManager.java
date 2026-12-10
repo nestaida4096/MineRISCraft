@@ -165,6 +165,12 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.hasAudioDevice()));
     }
 
+    public synchronized Optional<SednaVm.ExecutionSnapshot> getExecutionSnapshot(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        return guest == null ? Optional.empty() : Optional.of(guest.vm().executionSnapshot());
+    }
+
     public synchronized int queuedAudioBytes(UUID guestId) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
