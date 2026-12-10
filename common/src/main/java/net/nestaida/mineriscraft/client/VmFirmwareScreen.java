@@ -7,6 +7,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.nestaida.mineriscraft.network.VmControlPackets;
 
 import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Live guest display with absolute mouse and keyboard forwarding. */
 public final class VmFirmwareScreen extends Screen {
@@ -17,6 +19,7 @@ public final class VmFirmwareScreen extends Screen {
 
     private final UUID guestId;
     private final Screen parent;
+    private final Set<Integer> pressedKeys = new HashSet<>();
     private static final long POINTER_SEND_INTERVAL_NANOS = 16_000_000L;
 
     private int buttons;
@@ -116,7 +119,9 @@ public final class VmFirmwareScreen extends Screen {
         }
         int evdev = toEvdevKey(keyCode);
         if (evdev >= 0) {
-            VmControlPackets.requestKeyboardInput(guestId, evdev, true);
+            if (pressedKeys.add(evdev)) {
+                VmControlPackets.requestKeyboardInput(guestId, evdev, true);
+            }
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
@@ -126,7 +131,9 @@ public final class VmFirmwareScreen extends Screen {
     public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
         int evdev = toEvdevKey(keyCode);
         if (evdev >= 0) {
-            VmControlPackets.requestKeyboardInput(guestId, evdev, false);
+            if (pressedKeys.remove(evdev)) {
+                VmControlPackets.requestKeyboardInput(guestId, evdev, false);
+            }
             return true;
         }
         return super.keyReleased(keyCode, scanCode, modifiers);
@@ -183,6 +190,10 @@ public final class VmFirmwareScreen extends Screen {
 
     @Override
     public void onClose() {
+        for (int evdev : pressedKeys) {
+            VmControlPackets.requestKeyboardInput(guestId, evdev, false);
+        }
+        pressedKeys.clear();
         buttons = 0;
         pendingButtons = 0;
         pointerPending = false;
