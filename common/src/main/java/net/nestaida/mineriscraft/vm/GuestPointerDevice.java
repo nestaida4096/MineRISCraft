@@ -42,8 +42,10 @@ public final class GuestPointerDevice implements MemoryMappedDevice {
         };
         int shift = (offset & 3) * 8;
         long value = Integer.toUnsignedLong(register) >>> shift;
-        return bytes == 4 ? Integer.toUnsignedLong(register)
-                : value & ((1L << (bytes * 8)) - 1L);
+        if (bytes >= 4) {
+            return Integer.toUnsignedLong(register);
+        }
+        return value & ((1L << (bytes * 8)) - 1L);
     }
 
     @Override
