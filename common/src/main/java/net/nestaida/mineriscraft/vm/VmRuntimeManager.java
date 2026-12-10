@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
+import net.nestaida.mineriscraft.firmware.FirmwareFlashDevice;
+import net.nestaida.mineriscraft.firmware.FirmwareVariableStore;
 import net.nestaida.mineriscraft.net.GuestNetworkBridge;
 
 /**
@@ -23,18 +25,26 @@ public final class VmRuntimeManager implements AutoCloseable {
     private final VmResourceLimits limits;
     private final VmReservationManager reservations;
     private final VmExecutionScheduler scheduler;
+    private final FirmwareVariableStore firmwareVariableStore;
     private final Object schedulerLock = new Object();
     private final Map<UUID, RunningGuest> guests = new LinkedHashMap<>();
     private volatile boolean closed;
 
     public VmRuntimeManager(VmResourceLimits limits) {
+        this(limits, null);
+    }
+
+    public VmRuntimeManager(VmResourceLimits limits, Path firmwareVariableDirectory) {
         this.limits = Objects.requireNonNull(limits, "limits");
+        firmwareVariableStore = firmwareVariableDirectory == null
+                ? null : new FirmwareVariableStore(firmwareVariableDirectory);
         reservations = new VmReservationManager(limits);
         scheduler = new VmExecutionScheduler(limits);
     }
 
     public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB) {
         ensureOpen();
+        int firmwareProfileSlot = findAvailableFirmwareProfileSlot(ownerId);
         Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
         if (reservation.isEmpty()) {
             return Optional.empty();
@@ -46,10 +56,12 @@ public final class VmRuntimeManager implements AutoCloseable {
             vm = new SednaVm(ramMiB, limits);
             vm.attachNetworkDevice();
             try {
-                RiscVFirmwareBundle.loadEmbeddedIfPresent()
-                        .ifPresent(vm::installFirmware);
+                Optional<RiscVFirmwareBundle> embedded = RiscVFirmwareBundle.loadEmbeddedIfPresent();
+                if (embedded.isPresent()) {
+                    vm.installFirmware(restoreVariables(embedded.get(), ownerId, firmwareProfileSlot));
+                }
             } catch (IOException exception) {
-                throw new IllegalStateException("The embedded MineRISCraft UEFI firmware is invalid.", exception);
+                throw new IllegalStateException("The embedded MineRISCraft UEFI firmware or saved variables are invalid.", exception);
             }
             boolean registered;
             synchronized (schedulerLock) {
@@ -60,7 +72,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                 reservations.release(slot.id());
                 return Optional.empty();
             }
-            guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime()));
+            guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime(), firmwareProfileSlot));
             return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
         } catch (RuntimeException exception) {
             if (vm != null) {
@@ -86,7 +98,8 @@ public final class VmRuntimeManager implements AutoCloseable {
         if (guest == null) {
             return false;
         }
-        guest.vm().installFirmware(RiscVFirmwareBundle.loadEmbedded());
+        guest.vm().installFirmware(restoreVariables(
+                RiscVFirmwareBundle.loadEmbedded(), guest.reservation().ownerId(), guest.firmwareProfileSlot()));
         return true;
     }
 
@@ -99,7 +112,9 @@ public final class VmRuntimeManager implements AutoCloseable {
         if (guest == null) {
             return false;
         }
-        guest.vm().installFirmware(RiscVFirmwareBundle.load(firmwareDirectory));
+        guest.vm().installFirmware(restoreVariables(
+                RiscVFirmwareBundle.load(firmwareDirectory),
+                guest.reservation().ownerId(), guest.firmwareProfileSlot()));
         return true;
     }
 
@@ -233,6 +248,32 @@ public final class VmRuntimeManager implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Periodic checkpoint of UEFI variables. The worker invokes this from its
+     * bounded background thread; images are compressed and atomically replaced.
+     */
+    public synchronized void persistFirmwareVariables() throws IOException {
+        ensureOpen();
+        if (firmwareVariableStore == null) {
+            return;
+        }
+        IOException failure = null;
+        for (RunningGuest guest : guests.values()) {
+            try {
+                persistGuestVariables(guest);
+            } catch (IOException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
     public synchronized boolean writeSerialInput(UUID guestId, byte[] input) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
@@ -269,10 +310,30 @@ public final class VmRuntimeManager implements AutoCloseable {
         synchronized (schedulerLock) {
             scheduler.unregister(guestId);
         }
+        RuntimeException closeFailure = null;
+        IOException persistenceFailure = null;
+        try {
+            persistGuestVariables(guest);
+        } catch (IOException exception) {
+            persistenceFailure = exception;
+        }
         try {
             guest.vm().close();
+        } catch (RuntimeException exception) {
+            closeFailure = exception;
         } finally {
             reservations.release(guestId);
+        }
+        if (persistenceFailure != null) {
+            IllegalStateException wrapped = new IllegalStateException(
+                    "Could not persist this VM's UEFI variable store.", persistenceFailure);
+            if (closeFailure != null) {
+                wrapped.addSuppressed(closeFailure);
+            }
+            throw wrapped;
+        }
+        if (closeFailure != null) {
+            throw closeFailure;
         }
         return true;
     }
@@ -304,6 +365,43 @@ public final class VmRuntimeManager implements AutoCloseable {
 
     public synchronized int reservedRamMiB() {
         return reservations.reservedRamMiB();
+    }
+
+    private int findAvailableFirmwareProfileSlot(UUID ownerId) {
+        boolean[] used = new boolean[limits.maxVmsPerOwner()];
+        for (RunningGuest guest : guests.values()) {
+            if (guest.reservation().ownerId().equals(ownerId)
+                    && guest.firmwareProfileSlot() >= 0
+                    && guest.firmwareProfileSlot() < used.length) {
+                used[guest.firmwareProfileSlot()] = true;
+            }
+        }
+        for (int slot = 0; slot < used.length; slot++) {
+            if (!used[slot]) {
+                return slot;
+            }
+        }
+        return 0;
+    }
+
+    private RiscVFirmwareBundle restoreVariables(
+            RiscVFirmwareBundle bundle, UUID ownerId, int profileSlot) throws IOException {
+        if (firmwareVariableStore == null) {
+            return bundle;
+        }
+        byte[] saved = firmwareVariableStore.load(ownerId, profileSlot);
+        return saved == null ? bundle : bundle.withVariables(saved);
+    }
+
+    private void persistGuestVariables(RunningGuest guest) throws IOException {
+        if (firmwareVariableStore == null || !guest.vm().hasFirmwareInstalled()) {
+            return;
+        }
+        byte[] image = guest.vm().captureFirmwareVariablesImage();
+        if (image.length == FirmwareFlashDevice.IMAGE_SIZE) {
+            firmwareVariableStore.save(
+                    guest.reservation().ownerId(), guest.firmwareProfileSlot(), image);
+        }
     }
 
     private void ensureOpen() {
@@ -348,6 +446,6 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm,
-                                long createdAtNanos) {
+                                long createdAtNanos, int firmwareProfileSlot) {
     }
 }
