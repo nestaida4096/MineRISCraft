@@ -305,7 +305,11 @@ public final class VmExecutionWorker implements AutoCloseable {
                 + ",lastWrite=0x" + Long.toUnsignedString(access.lastWriteOffset(), 16)
                 + "/sizeLog2=" + access.lastWriteSizeLog2()
                 + "/v0x" + Long.toUnsignedString(access.lastWriteValue(), 16)
-                + ",ro=" + access.readOnly() + "}";
+                + ",ro=" + access.readOnly()
+                + ",status=0x" + Integer.toHexString(access.statusRegister())
+                + ",pending=" + access.pendingOperation()
+                + ",bufferTarget=0x" + Integer.toHexString(access.bufferTargetOffset())
+                + ",bufferWords=" + access.bufferWordsWritten() + "/" + access.bufferWordCount() + "}";
     }
 
     private static String sanitizeSerialTail(String value) {
