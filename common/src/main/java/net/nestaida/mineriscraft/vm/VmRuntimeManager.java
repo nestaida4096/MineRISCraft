@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Locale;
 import java.io.IOException;
 import java.nio.file.Path;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
@@ -48,7 +49,13 @@ public final class VmRuntimeManager implements AutoCloseable {
 
     public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB, String firmwareProfileName) {
         ensureOpen();
-        validateFirmwareProfileName(firmwareProfileName);
+        firmwareProfileName = normalizeFirmwareProfileName(firmwareProfileName);
+        for (RunningGuest existing : guests.values()) {
+            if (existing.reservation().ownerId().equals(ownerId)
+                    && existing.firmwareProfileName().equals(firmwareProfileName)) {
+                throw new IllegalArgumentException("A VM with this persistent profile is already active.");
+            }
+        }
         Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
         if (reservation.isEmpty()) {
             return Optional.empty();
@@ -371,11 +378,12 @@ public final class VmRuntimeManager implements AutoCloseable {
         return reservations.reservedRamMiB();
     }
 
-    private static void validateFirmwareProfileName(String profileName) {
+    private static String normalizeFirmwareProfileName(String profileName) {
         if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
             throw new IllegalArgumentException(
                     "VM profile names must be 1-32 ASCII letters, digits, dots, underscores or hyphens.");
         }
+        return profileName.toLowerCase(Locale.ROOT);
     }
 
     private RiscVFirmwareBundle restoreVariables(
