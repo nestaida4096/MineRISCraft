@@ -120,8 +120,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                         snapshot == null ? "unavailable" : snapshot.translationStatus(),
                         snapshot == null ? -1 : snapshot.pageTableLeafLevel(),
                         snapshot == null ? "unavailable" : snapshot.mappedDevice(),
-                        snapshot == null ? 0L : snapshot.mappedRangeStart(),
-                        snapshot == null ? 0L : snapshot.mappedRangeEnd(),
+                        snapshot == null ? "0" : Long.toUnsignedString(snapshot.mappedRangeStart(), 16),
+                        snapshot == null ? "0" : Long.toUnsignedString(snapshot.mappedRangeEnd(), 16),
                         hexRegister(registers, 1), hexRegister(registers, 2),
                         hexRegister(registers, 10), hexRegister(registers, 11),
                         hexRegister(registers, 12),
@@ -138,8 +138,10 @@ public final class VmExecutionWorker implements AutoCloseable {
                 + ",writeAttempts=" + access.writeAttempts()
                 + ",writes=" + access.writes()
                 + ",lastRead=0x" + Long.toUnsignedString(access.lastReadOffset(), 16)
+                + "/sizeLog2=" + access.lastReadSizeLog2()
                 + "/v0x" + Long.toUnsignedString(access.lastReadValue(), 16)
                 + ",lastWrite=0x" + Long.toUnsignedString(access.lastWriteOffset(), 16)
+                + "/sizeLog2=" + access.lastWriteSizeLog2()
                 + "/v0x" + Long.toUnsignedString(access.lastWriteValue(), 16)
                 + ",ro=" + access.readOnly() + "}";
     }
