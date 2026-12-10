@@ -7,7 +7,9 @@
       <button id="keyboard-capture" text="Keyboard: Off" width="fixed" width-value="110"/>
       <button id="back" text="Back" width="fixed" width-value="70"/>
     </row>
-    <text-field id="uart-output" width="fill" height="fill" multiline="true" enabled="false" placeholder="Waiting for UART output..."/>
+    <scroll id="uart-scroll" width="fill" height="fill">
+      <text-field id="uart-output" width="fill" height="content" multiline="true" enabled="false" placeholder="Waiting for UART output..."/>
+    </scroll>
     <row width="fill" height="fixed" height-value="24" gap="6">
       <text-field id="uart-input" width="fill" height="fill" placeholder="Send text to guest UART" max-length="256"/>
       <button id="send" text="Send" width="fixed" width-value="72"/>

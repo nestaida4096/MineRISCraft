@@ -11,7 +11,9 @@
     <row id="workspace" width="fill" height="fill" gap="10">
       <column id="machine-panel" width="fixed" width-value="250" height="fill" gap="5">
         <label text="Registered virtual machines"/>
-        <text-field id="vm-list" width="fill" height="fill" multiline="true" enabled="false" placeholder="Waiting for server VM list..."/>
+        <scroll id="vm-list-scroll" width="fill" height="fill">
+          <text-field id="vm-list" width="fill" height="content" multiline="true" enabled="false" placeholder="Waiting for server VM list..."/>
+        </scroll>
         <label id="details" text="No VM selected."/>
       </column>
       <column id="form-panel" width="fill" height="fill" padding="8" gap="5">
