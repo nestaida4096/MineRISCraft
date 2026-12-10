@@ -68,6 +68,9 @@ PointerGetState (
   State->CurrentY = MmioRead32 (MINE_RISC_CRAFT_POINTER_BASE + POINTER_Y);
   State->CurrentZ = 0;
   Buttons = MmioRead32 (MINE_RISC_CRAFT_POINTER_BASE + POINTER_BUTTONS);
+  if (Sequence != MmioRead32 (MINE_RISC_CRAFT_POINTER_BASE + POINTER_SEQUENCE)) {
+    return EFI_NOT_READY;
+  }
   State->ActiveButtons = 0;
   if ((Buttons & 0x1) != 0) {
     State->ActiveButtons |= EFI_ABSP_TouchActive;
@@ -79,6 +82,22 @@ PointerGetState (
   Pointer->LastSequence = Sequence;
   CopyMem (&Pointer->LastState, State, sizeof (*State));
   return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+EFIAPI
+PointerWaitNotify (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  MINE_RISC_CRAFT_POINTER *Pointer;
+
+  Pointer = (MINE_RISC_CRAFT_POINTER *)Context;
+  if (MmioRead32 (MINE_RISC_CRAFT_POINTER_BASE + POINTER_SEQUENCE) != Pointer->LastSequence) {
+    gBS->SignalEvent (Event);
+  }
 }
 
 STATIC
@@ -124,8 +143,8 @@ MineRISCraftPointerEntryPoint (
   Status = gBS->CreateEvent (
                   EVT_NOTIFY_WAIT,
                   TPL_CALLBACK,
-                  NULL,
-                  NULL,
+                  PointerWaitNotify,
+                  &mPointer,
                   &mPointer.WaitEvent
                   );
   if (EFI_ERROR (Status)) {
