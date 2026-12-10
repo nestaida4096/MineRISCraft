@@ -193,7 +193,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
                 bufferTargetOffset = offset;
                 bufferWordCount = 0;
                 bufferWordsWritten = 0;
-                statusReadMode = false;
+                statusReadMode = true;
                 deviceIdReadMode = false;
                 cfiQueryMode = false;
                 writeCount++;
