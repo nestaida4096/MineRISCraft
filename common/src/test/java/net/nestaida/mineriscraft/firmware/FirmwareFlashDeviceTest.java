@@ -197,7 +197,7 @@ class FirmwareFlashDeviceTest {
         assertEquals(0x00800080L, variables.load(blockBase, Sizes.SIZE_32_LOG2));
         variables.store(blockBase, 0x001f001fL, Sizes.SIZE_32_LOG2);
         for (int index = 0; index < FirmwareFlashDevice.BUFFER_SIZE / Integer.BYTES; index++) {
-            long word = index == 5 ? 0xffff7fffL : 0xffffffffL;
+            long word = index == 5 ? 0xffffff7fL : 0xffffffffL;
             variables.store(blockBase + index * Integer.BYTES, word, Sizes.SIZE_32_LOG2);
         }
 
