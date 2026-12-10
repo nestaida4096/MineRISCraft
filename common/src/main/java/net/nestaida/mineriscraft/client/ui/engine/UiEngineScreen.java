@@ -55,6 +55,6 @@ public abstract class UiEngineScreen extends Screen {
     @Override public boolean charTyped(char chr,int modifiers){return input.charTyped(chr,modifiers)||super.charTyped(chr,modifiers);}
     @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy){return input.mouseDragged(bounds,x,y,button)||super.mouseDragged(x,y,button,dx,dy);}
     @Override public boolean mouseReleased(double x,double y,int button){return input.mouseReleased(button)||super.mouseReleased(x,y,button);}
-    @Override public boolean mouseScrolled(double x,double y,double amount){return input.mouseScrolled(bounds,x,y,amount)||super.mouseScrolled(x,y,amount);}
+    @Override public boolean mouseScrolled(double x,double y,double scrollX,double scrollY){return input.mouseScrolled(bounds,x,y,scrollY)||super.mouseScrolled(x,y,scrollX,scrollY);}
     @Override public boolean isPauseScreen(){return false;}
 }
