@@ -135,7 +135,7 @@ MineRISCraftPointerEntryPoint (
   ZeroMem (&mPointer, sizeof (mPointer));
   mPointer.Mode.AbsoluteMaxX = 639;
   mPointer.Mode.AbsoluteMaxY = 479;
-  mPointer.Mode.Attributes = 0;
+  mPointer.Mode.Attributes = EFI_ABSP_SupportsAltActive;
   mPointer.Protocol.Reset = PointerReset;
   mPointer.Protocol.GetState = PointerGetState;
   mPointer.Protocol.Mode = &mPointer.Mode;
