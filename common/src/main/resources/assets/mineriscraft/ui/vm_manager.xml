@@ -20,6 +20,8 @@
         <label text="Create virtual machine"/>
         <label text="Guest RAM (MiB)"/>
         <text-field id="ram" width="fill" height="fixed" height-value="22" text="512" max-length="4"/>
+        <label text="Persistent VM profile name (UEFI settings)"/>
+        <text-field id="profile" width="fill" height="fixed" height-value="22" text="default" max-length="32"/>
         <label text="ISO file name on the server"/>
         <text-field id="iso" width="fill" height="fixed" height-value="22" placeholder="Optional ISO file name" max-length="128"/>
         <button id="create" text="Create VM" width="fill"/>
