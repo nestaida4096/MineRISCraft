@@ -1,4 +1,8 @@
 {
   "key.mineriscraft.open_vm_control": "Open MineRISCraft VM Control",
-  "category.mineriscraft": "MineRISCraft"
+  "category.mineriscraft": "MineRISCraft",
+  "screen.mineriscraft.firmware": "MineRISCraft Firmware Display",
+  "screen.mineriscraft.firmware.title": "UEFI Display",
+  "screen.mineriscraft.firmware.waiting": "Waiting for framebuffer...",
+  "screen.mineriscraft.firmware.hint": "Mouse: point and click  |  Keyboard: guest input  |  Esc: return"
 }
