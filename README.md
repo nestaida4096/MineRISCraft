@@ -34,7 +34,7 @@ The current feature branch includes a Sedna R5Board platform (RV64 CPU, CLINT, P
 
 Build execution is intentionally manual. Open the repository's **Actions** tab, select **Manual Build**, and choose **Run workflow**. The workflow does not run automatically on pushes or pull requests.
 
-To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. Copy the generated `run/firmware/` files to the Minecraft server's `config/mineriscraft/firmware/` directory. Put bootable EFI ISO files in `config/mineriscraft/isos/`. The generated firmware images are not committed.
+To build the RISC-V firmware locally on Linux, install a RISC-V GCC cross-toolchain and the EDK2 host build dependencies, then run `bash tools/build-riscv-firmware.sh`. The script builds OpenSBI/EDK2 and packages compressed firmware resources under `common/src/main/resources/`; Gradle includes them in both Fabric and NeoForge mod JARs. Guests automatically install the embedded firmware when the bundle is present, so released servers do not need a separate firmware directory. Generated firmware resources and raw images are not committed. Put bootable EFI ISO files in `config/mineriscraft/isos/`.
 
 The server creates a conservative `server.properties` on first startup. Defaults allow one guest, 512 MiB guest RAM, 200,000 instructions/tick, 2 MiB disk reads/tick, 256 KiB network accounting/tick, and operator-only creation. Changes require a server restart; hard safety ceilings are enforced even if the file is edited.
 
