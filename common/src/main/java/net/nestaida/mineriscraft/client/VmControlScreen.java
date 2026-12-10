@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /** VM manager built entirely from the shared declarative UI engine. */
 public final class VmControlScreen extends UiEngineScreen {
-    private String ramValue="512",isoValue="",guestIdValue="",status="Select a VM to inspect its details.";
+    private String ramValue="512",profileValue="default",isoValue="",guestIdValue="",status="Select a VM to inspect its details.";
     private UUID selectedVm;
     private String lastRenderedList="";
 
@@ -19,6 +19,7 @@ public final class VmControlScreen extends UiEngineScreen {
 
     @Override protected void onUiReady(){
         bindTextChange("ram",v->ramValue=v);
+        bindTextChange("profile",v->profileValue=v);
         bindTextChange("iso",v->isoValue=v);
         bindTextChange("guest-id",v->guestIdValue=v);
         bindClick("create",this::createVm);
@@ -32,7 +33,7 @@ public final class VmControlScreen extends UiEngineScreen {
         refreshDynamicText();
     }
     private void createVm(){
-        try{int ram=Integer.parseInt(ramValue.trim());VmControlPackets.requestCreate(ram,isoValue.trim());setStatus("VM creation request sent.");}
+        try{int ram=Integer.parseInt(ramValue.trim());VmControlPackets.requestCreate(ram,profileValue.trim(),isoValue.trim());setStatus("VM creation request sent.");}
         catch(NumberFormatException e){setStatus("RAM must be a valid MiB value.");}
     }
     private UUID selectedOrEnteredVm(){
