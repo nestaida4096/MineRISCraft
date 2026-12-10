@@ -1,0 +1,24 @@
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = MineRISCraftGopDxe
+  FILE_GUID                      = 4A3E6F21-BC7A-4F90-8D11-9C42E8A1D210
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = MineRISCraftGopEntryPoint
+
+[Sources]
+  MineRISCraftGopDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  IoLib
+  MemoryAllocationLib
+  BaseMemoryLib
+  DebugLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid
