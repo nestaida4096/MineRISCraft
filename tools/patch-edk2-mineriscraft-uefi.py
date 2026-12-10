@@ -35,22 +35,20 @@ def main() -> int:
     shutil.copytree(source_package, target_package, dirs_exist_ok=True)
 
     dsc = dsc_path.read_text(encoding="utf-8")
-    pcd_line = "  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x21, 0xaa, 0x2c, 0x46, 0x14, 0x76, 0x03, 0x45, 0x83, 0x6e, 0x8a, 0xb6, 0xf4, 0x66, 0x23, 0x31 }"
-    dsc = replace_once(
-        dsc,
-        pcd_line,
-        f"  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{APP_GUID_BYTES}",
-        "Boot Manager menu application GUID",
-    )
+    custom_pcd_line = f"  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{APP_GUID_BYTES}"
+    if custom_pcd_line not in dsc:
+        pcd_line = "  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x21, 0xaa, 0x2c, 0x46, 0x14, 0x76, 0x03, 0x45, 0x83, 0x6e, 0x8a, 0xb6, 0xf4, 0x66, 0x23, 0x31 }"
+        dsc = replace_once(dsc, pcd_line, custom_pcd_line, "Boot Manager menu application GUID")
 
-    component_anchor = "  # Networking stack\n"
+    component_anchor = "  #\\n  # Video support\\n  #\\n  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\\n"
     component_block = (
-        "  # MineRISCraft platform display, pointer and graphical setup application\n"
-        "  MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf\n"
-        "  MineRISCraftPkg/Drivers/PointerDxe/MineRISCraftPointerDxe.inf\n"
-        "  MineRISCraftPkg/Applications/SetupApp/MineRISCraftSetupApp.inf\n\n"
+        "  # MineRISCraft platform display, pointer and graphical setup application\\n"
+        "  MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf\\n"
+        "  MineRISCraftPkg/Drivers/PointerDxe/MineRISCraftPointerDxe.inf\\n"
+        "  MineRISCraftPkg/Applications/SetupApp/MineRISCraftSetupApp.inf\\n\\n"
     )
-    dsc = replace_once(dsc, component_anchor, component_block + component_anchor, "DSC components")
+    if "MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf" not in dsc:
+        dsc = replace_once(dsc, component_anchor, component_block + component_anchor, "DSC components")
 
     fdf = fdf_path.read_text(encoding="utf-8")
     apriori_start = fdf.find("APRIORI DXE {")
@@ -67,22 +65,25 @@ def main() -> int:
         )
         fdf = fdf[:apriori_start] + apriori + fdf[apriori_end:]
 
-    video_anchor = "# Video support\nINF  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\n"
+    video_anchor = "#\\n# Video support\\n#\\nINF  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\\n"
     video_block = (
-        "# Video support\n"
-        "INF  MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf\n"
-        "INF  MineRISCraftPkg/Drivers/PointerDxe/MineRISCraftPointerDxe.inf\n"
-        "INF  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\n"
+        "#\\n# Video support\\n#\\n"
+        "INF  MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf\\n"
+        "INF  MineRISCraftPkg/Drivers/PointerDxe/MineRISCraftPointerDxe.inf\\n"
+        "INF  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\\n"
     )
-    fdf = replace_once(fdf, video_anchor, video_block, "FDF GOP and pointer modules")
+    if "MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf" not in fdf:
+        fdf = replace_once(fdf, video_anchor, video_block, "FDF GOP and pointer modules")
 
-    app_anchor = "INF  MdeModulePkg/Application/UiApp/UiApp.inf\n"
-    fdf = replace_once(
-        fdf,
-        app_anchor,
-        app_anchor + "INF  MineRISCraftPkg/Applications/SetupApp/MineRISCraftSetupApp.inf\n",
-        "FDF setup application",
-    )
+    app_anchor = "INF  MdeModulePkg/Application/UiApp/UiApp.inf\\n"
+    app_module = "INF  MineRISCraftPkg/Applications/SetupApp/MineRISCraftSetupApp.inf"
+    if app_module not in fdf:
+        fdf = replace_once(
+            fdf,
+            app_anchor,
+            app_anchor + app_module + "\\n",
+            "FDF setup application",
+        )
 
     dsc_path.write_text(dsc, encoding="utf-8", newline="\n")
     fdf_path.write_text(fdf, encoding="utf-8", newline="\n")
