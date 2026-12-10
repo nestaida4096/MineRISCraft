@@ -7,11 +7,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
-LICENSE_NAMES = re.compile(r"^(license(?:\\..*)?|copying(?:\\..*)?|copyright(?:\\..*)?)$", re.I)
+LICENSE_NAMES = re.compile(r"^(license(?:\..*)?|copying(?:\..*)?|copyright(?:\..*)?)$", re.I)
 
 
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+def git_version(root):
+    try:
+        return git(root, "describe", "--tags", "--exact-match").lstrip("v")
+    except subprocess.CalledProcessError:
+        return git(root, "describe", "--tags", "--always").lstrip("v")
 
 
 def collect_licenses(root, destination, label):
@@ -53,7 +60,7 @@ def main():
     submodules = []
     status = git(args.edk2_dir, "submodule", "status", "--recursive")
     for line in status.splitlines():
-        match = re.match(r"^[ +U-]?([0-9a-f]{40})\\s+(\\S+)", line)
+        match = re.match(r"^[ +U-]?([0-9a-f]{40})\s+(\S+)", line)
         if match:
             submodules.append({"path": match.group(2), "commit": match.group(1)})
 
@@ -76,7 +83,7 @@ def main():
             {
                 "name": "OpenSBI",
                 "kind": "RISC-V machine-mode firmware",
-                "version": "1.5.1",
+                "version": git_version(args.opensbi_dir),
                 "source": "https://github.com/riscv-software-src/opensbi",
                 "revision": git(args.opensbi_dir, "rev-parse", "HEAD"),
                 "license": "BSD-2-Clause",
@@ -93,7 +100,7 @@ def main():
                 "license": "BSD-2-Clause-Patent at the project root; individual components may carry additional notices",
                 "licenseFiles": edk2_files,
                 "submodules": submodules,
-                "distribution": ["RISCV_VIRT_CODE.fd.gz", "RISCV_VIRT_VARS.fd.gz"],
+                "distribution": ["assets/mineriscraft/firmware/RISCV_VIRT_CODE.fd.gz", "assets/mineriscraft/firmware/RISCV_VIRT_VARS.fd.gz"],
                 "modifications": "Patched during the build by tools/patch-edk2-bds-diagnostics.py and tools/patch-edk2-mineriscraft-uefi.py; includes MineRISCraft GOP, absolute-pointer and setup-app modules."
             }
         ],
@@ -101,7 +108,7 @@ def main():
         "metadataPath": "META-INF/mineriscraft/third-party.json",
         "noticePath": "META-INF/mineriscraft/THIRD-PARTY-NOTICES.md"
     }
-    (root / "third-party.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    (root / "third-party.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     notice = [
         "# Third-party software notices",
@@ -112,7 +119,7 @@ def main():
         "## Components",
         "",
         "- Sedna " + args.sedna_version + " — MIT; shaded Java library (li.cil.sedna:sedna).",
-        "- OpenSBI 1.5.1 — BSD-2-Clause; embedded as the fw_jump firmware image.",
+        "- OpenSBI " + git_version(args.opensbi_dir) + " — BSD-2-Clause; embedded as the fw_jump firmware image.",
         "- EDK II — BSD-2-Clause-Patent at the project root, with additional component notices copied from the pinned source checkout; embedded as RISC-V UEFI code and variable-store images.",
         "",
         "EDK II is modified at build time by MineRISCraft patch scripts. MineRISCraft-specific GOP, pointer and setup application sources are maintained in this repository and are not upstream EDK II code.",
@@ -120,7 +127,7 @@ def main():
         "Exact OpenSBI and EDK II source revisions, EDK II submodule revisions, license-file inventory and distribution paths are recorded in third-party.json.",
         ""
     ]
-    (root / "THIRD-PARTY-NOTICES.md").write_text("\\n".join(notice), encoding="utf-8")
+    (root / "THIRD-PARTY-NOTICES.md").write_text("\n".join(notice), encoding="utf-8")
 
 
 if __name__ == "__main__":
