@@ -73,6 +73,17 @@ class FirmwareFlashDeviceTest {
         assertEquals(0x34, variables.load(1, Sizes.SIZE_8_LOG2));
     }
 
+
+    @Test
+    void p30DeviceIdQueryReportsVariableBlocksUnlocked() {
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(
+                new byte[FirmwareFlashDevice.IMAGE_SIZE], false);
+
+        variables.store(0, 0x00900090L, Sizes.SIZE_32_LOG2);
+
+        assertEquals(0L, variables.load(8, Sizes.SIZE_32_LOG2));
+    }
+
     @Test
     void p30UnlockSequenceCompletesAndExposesReadyStatus() {
         FirmwareFlashDevice variables = new FirmwareFlashDevice(
