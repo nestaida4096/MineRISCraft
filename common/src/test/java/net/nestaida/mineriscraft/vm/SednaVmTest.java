@@ -38,6 +38,8 @@ class SednaVmTest {
             SednaVm.ExecutionMetrics metrics = vm.executionMetrics();
             assertEquals(1, metrics.batches());
             assertTrue(metrics.totalNanos() > 0);
+            assertTrue(metrics.boardStepNanos() > 0);
+            assertTrue(metrics.boardStepNanos() <= metrics.totalNanos());
             assertTrue(metrics.lastBatchNanos() > 0);
             assertTrue(metrics.maxBatchNanos() >= metrics.lastBatchNanos());
             assertTrue(metrics.lastBatchRetired() >= 1);
