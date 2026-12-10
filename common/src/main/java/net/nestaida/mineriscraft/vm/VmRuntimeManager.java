@@ -68,7 +68,10 @@ public final class VmRuntimeManager implements AutoCloseable {
         for (RunningGuest existing : guests.values()) {
             if (existing.reservation().ownerId().equals(ownerId)
                     && existing.firmwareProfileName().equals(firmwareProfileName)) {
-                throw new IllegalArgumentException("A VM with this persistent profile is already active.");
+                // A profile is exclusive while its VM is active. Creation APIs
+                // report this resource conflict through the same empty result
+                // used for server-wide and per-owner capacity limits.
+                return Optional.empty();
             }
         }
 
