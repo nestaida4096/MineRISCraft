@@ -21,6 +21,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
 import javax.imageio.ImageIO;
 
 /**
@@ -51,6 +53,19 @@ public final class VmExecutionWorker implements AutoCloseable {
     private volatile long nextFirmwareSaveNanos;
     private volatile long nextDiagnosticNanos;
     private final Map<UUID, Long> lastRetiredInstructions = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastBoardStepNanos = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastBoardStepBatches = new ConcurrentHashMap<>();
+    private final AtomicLong windowSliceNanos = new AtomicLong();
+    private final AtomicLong windowManagerTickNanos = new AtomicLong();
+    private final AtomicLong windowGuestIoNanos = new AtomicLong();
+    private final AtomicLong windowSliceGapNanos = new AtomicLong();
+    private final AtomicLong windowSliceGapSamples = new AtomicLong();
+    private final AtomicLong windowSliceCount = new AtomicLong();
+    private volatile long lastSliceEndNanos;
+    private long previousSchedulerTicks;
+    private long previousSchedulerNanos;
+    private long previousSchedulerExecutorNanos;
+    private long previousGcCollectionMillis = gcCollectionMillis();
 
     public VmExecutionWorker(VmRuntimeManager manager, VmResourceLimits limits) {
         this.manager = Objects.requireNonNull(manager, "manager");
@@ -77,11 +92,23 @@ public final class VmExecutionWorker implements AutoCloseable {
         if (closed.get()) {
             return;
         }
-        long now = System.nanoTime();
-        long interval = Math.max(0L, (now - startedAtNanos) / ACCOUNTING_INTERVAL_NANOS);
+        long sliceStarted = System.nanoTime();
+        long previousEnd = lastSliceEndNanos;
+        if (previousEnd > 0L && sliceStarted >= previousEnd) {
+            windowSliceGapNanos.addAndGet(sliceStarted - previousEnd);
+            windowSliceGapSamples.incrementAndGet();
+        }
+        long interval = Math.max(0L, (sliceStarted - startedAtNanos) / ACCOUNTING_INTERVAL_NANOS);
         try {
+            long tickStarted = System.nanoTime();
             manager.tick(interval, maximumInstructionsPerSlice);
-            sampleGuestIo(now);
+            windowManagerTickNanos.addAndGet(Math.max(0L, System.nanoTime() - tickStarted));
+
+            long ioStarted = System.nanoTime();
+            sampleGuestIo(System.nanoTime());
+            windowGuestIoNanos.addAndGet(Math.max(0L, System.nanoTime() - ioStarted));
+
+            long now = System.nanoTime();
             if (now >= nextFirmwareSaveNanos) {
                 nextFirmwareSaveNanos = now + FIRMWARE_SAVE_INTERVAL_NANOS;
                 try {
@@ -96,10 +123,41 @@ public final class VmExecutionWorker implements AutoCloseable {
             }
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.error("MineRISCraft background VM execution slice failed.", exception);
+        } finally {
+            long ended = System.nanoTime();
+            windowSliceNanos.addAndGet(Math.max(0L, ended - sliceStarted));
+            windowSliceCount.incrementAndGet();
+            lastSliceEndNanos = ended;
         }
     }
 
     private void logGuestProgress(long now) {
+        long slices = windowSliceCount.getAndSet(0L);
+        long sliceNanos = windowSliceNanos.getAndSet(0L);
+        long tickNanos = windowManagerTickNanos.getAndSet(0L);
+        long ioNanos = windowGuestIoNanos.getAndSet(0L);
+        long gapSamples = windowSliceGapSamples.getAndSet(0L);
+        long gapNanos = windowSliceGapNanos.getAndSet(0L);
+        long gcNow = gcCollectionMillis();
+        long gcPauseMillis = Math.max(0L, gcNow - previousGcCollectionMillis);
+        previousGcCollectionMillis = gcNow;
+
+        VmExecutionScheduler.Metrics scheduler = manager.executionSchedulerMetrics();
+        long schedulerTicks = Math.max(0L, scheduler.ticks() - previousSchedulerTicks);
+        long schedulerNanos = Math.max(0L, scheduler.totalTickNanos() - previousSchedulerNanos);
+        long executorNanos = Math.max(0L,
+                scheduler.totalExecutorNanos() - previousSchedulerExecutorNanos);
+        previousSchedulerTicks = scheduler.ticks();
+        previousSchedulerNanos = scheduler.totalTickNanos();
+        previousSchedulerExecutorNanos = scheduler.totalExecutorNanos();
+        long schedulerOverheadNanos = Math.max(0L, schedulerNanos - executorNanos);
+        long sliceAvgUs = slices == 0 ? 0 : sliceNanos / slices / 1_000L;
+        long managerTickAvgUs = slices == 0 ? 0 : tickNanos / slices / 1_000L;
+        long guestIoAvgUs = slices == 0 ? 0 : ioNanos / slices / 1_000L;
+        long sliceGapAvgUs = gapSamples == 0 ? 0 : gapNanos / gapSamples / 1_000L;
+        long schedulerAvgUs = schedulerTicks == 0 ? 0
+                : schedulerOverheadNanos / schedulerTicks / 1_000L;
+
         for (VmRuntimeManager.GuestHandle handle : manager.listHandles()) {
             manager.getGuestInfo(handle.id()).ifPresent(info -> {
                 long previous = lastRetiredInstructions.getOrDefault(handle.id(), info.instructionsRetired());
@@ -110,6 +168,20 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long[] registers = snapshot == null ? new long[32] : snapshot.generalRegisters();
                 byte[] instructionBytes = snapshot == null ? new byte[0] : snapshot.instructionBytes();
                 String fetchStatus = snapshot == null ? "unavailable" : snapshot.fetchStatus();
+
+                long boardStepTotalNanos = info.executionMetrics().boardStepNanos();
+                long previousBoardStepNanos = lastBoardStepNanos.getOrDefault(handle.id(), boardStepTotalNanos);
+                long boardStepDeltaNanos = Math.max(0L, boardStepTotalNanos - previousBoardStepNanos);
+                long batchDelta = Math.max(0L, info.executionMetrics().batches()
+                        - lastBoardStepBatches.getOrDefault(handle.id(), info.executionMetrics().batches()));
+                lastBoardStepNanos.put(handle.id(), boardStepTotalNanos);
+                lastBoardStepBatches.put(handle.id(), info.executionMetrics().batches());
+                long boardStepAvgUs = batchDelta == 0 ? 0
+                        : boardStepDeltaNanos / batchDelta / 1_000L;
+                long batchOverheadAvgUs = batchDelta == 0 ? 0
+                        : Math.max(0L, info.executionMetrics().totalNanos()
+                                - info.executionMetrics().boardStepNanos()) / Math.max(1L, info.executionMetrics().batches())
+                                / 1_000L;
 
                 IoMailbox mailbox = mailboxes.get(handle.id());
                 String serialTail = mailbox == null ? "" : mailbox.serialTail.toString();
@@ -129,7 +201,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "ra=0x{}, sp=0x{}, a0=0x{}, a1=0x{}, a2=0x{}, " +
                                 "codeFlash={}, varsFlash={}, serialTail={}, " +
                                 "frameSnapshotAvgUs={}, frameEncodeAvgUs={}, frameEncodeMaxMs={}, " +
-                                "frameEncoded={}, frameCoalesced={}",
+                                "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
+                                "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
+                                "sliceGapAvgUs={}, gcPauseMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
@@ -155,10 +229,23 @@ public final class VmExecutionWorker implements AutoCloseable {
                         hexRegister(registers, 12),
                         formatFlashAccess(codeFlash), formatFlashAccess(varsFlash),
                         sanitizeSerialTail(serialTail), frameSnapshotAvgUs, frameEncodeAvgUs,
-                        frameEncodeMaxMs, frameEncoded, frameCoalesced);
+                        frameEncodeMaxMs, frameEncoded, frameCoalesced,
+                        boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
+                        guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, gcPauseMillis, slices);
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastBoardStepNanos.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastBoardStepBatches.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+    }
+
+    private static long gcCollectionMillis() {
+        long total = 0L;
+        for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) {
+            long value = bean.getCollectionTime();
+            if (value > 0L) total = Math.addExact(total, value);
+        }
+        return total;
     }
 
     private static String formatFlashAccess(FirmwareFlashDevice.AccessSnapshot access) {
@@ -391,6 +478,8 @@ public final class VmExecutionWorker implements AutoCloseable {
         } finally {
             mailboxes.clear();
             lastRetiredInstructions.clear();
+            lastBoardStepNanos.clear();
+            lastBoardStepBatches.clear();
         }
     }
 
