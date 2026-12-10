@@ -5,6 +5,7 @@
       <label text="UART Console"/>
       <spacer width="fill"/>
       <button id="keyboard-capture" text="Keyboard: Off" width="fixed" width-value="110"/>
+      <button id="display" text="UEFI Display" width="fixed" width-value="100"/>
       <button id="back" text="Back" width="fixed" width-value="70"/>
     </row>
     <scroll id="uart-scroll" width="fill" height="fill">
