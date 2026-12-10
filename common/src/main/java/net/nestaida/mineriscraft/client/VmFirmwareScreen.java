@@ -17,9 +17,19 @@ public final class VmFirmwareScreen extends Screen {
 
     private final UUID guestId;
     private final Screen parent;
+    private static final long POINTER_SEND_INTERVAL_NANOS = 16_000_000L;
+
     private int buttons;
-    private int lastX = -1;
-    private int lastY = -1;
+    private int pointerX = GUEST_WIDTH / 2;
+    private int pointerY = GUEST_HEIGHT / 2;
+    private int pendingX = pointerX;
+    private int pendingY = pointerY;
+    private int pendingButtons;
+    private int lastSentX = -1;
+    private int lastSentY = -1;
+    private int lastSentButtons = -1;
+    private long lastPointerSendNanos;
+    private boolean pointerPending;
     private int displayX;
     private int displayY;
     private int displayWidth;
@@ -33,6 +43,7 @@ public final class VmFirmwareScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        flushPointer();
         graphics.fill(0, 0, width, height, 0xff080d18);
         graphics.drawString(font, Component.translatable("screen.mineriscraft.firmware.title"),
                 16, 12, 0xffe7edf8, false);
@@ -70,14 +81,14 @@ public final class VmFirmwareScreen extends Screen {
 
     @Override
     public void mouseMoved(double mouseX, double mouseY) {
-        sendPointer(mouseX, mouseY);
+        sendPointer(mouseX, mouseY, false);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button >= 0 && button <= 2 && insideDisplay(mouseX, mouseY)) {
             buttons |= 1 << button;
-            sendPointer(mouseX, mouseY);
+            sendPointer(mouseX, mouseY, true);
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
@@ -88,10 +99,9 @@ public final class VmFirmwareScreen extends Screen {
         if (button >= 0 && button <= 2) {
             buttons &= ~(1 << button);
             if (insideDisplay(mouseX, mouseY)) {
-                sendPointer(mouseX, mouseY);
-            } else if (lastX >= 0 && lastY >= 0) {
-                VmControlPackets.requestPointerInput(guestId, lastX, lastY, buttons);
-                lastButtons = buttons;
+                sendPointer(mouseX, mouseY, true);
+            } else {
+                queuePointer(pointerX, pointerY, true);
             }
             return true;
         }
@@ -127,7 +137,7 @@ public final class VmFirmwareScreen extends Screen {
                 && y >= displayY && y < displayY + displayHeight;
     }
 
-    private void sendPointer(double mouseX, double mouseY) {
+    private void sendPointer(double mouseX, double mouseY, boolean force) {
         if (!insideDisplay(mouseX, mouseY)) {
             return;
         }
@@ -135,22 +145,48 @@ public final class VmFirmwareScreen extends Screen {
                 (int) ((mouseX - displayX) * GUEST_WIDTH / displayWidth)));
         int y = Math.max(0, Math.min(GUEST_HEIGHT - 1,
                 (int) ((mouseY - displayY) * GUEST_HEIGHT / displayHeight)));
-        if (x != lastX || y != lastY || buttons != lastButtons) {
-            VmControlPackets.requestPointerInput(guestId, x, y, buttons);
-            lastX = x;
-            lastY = y;
-            lastButtons = buttons;
+        queuePointer(x, y, force);
+    }
+
+    private void queuePointer(int x, int y, boolean force) {
+        pointerX = Math.max(0, Math.min(GUEST_WIDTH - 1, x));
+        pointerY = Math.max(0, Math.min(GUEST_HEIGHT - 1, y));
+        pendingX = pointerX;
+        pendingY = pointerY;
+        pendingButtons = buttons;
+        if (pendingX == lastSentX && pendingY == lastSentY && pendingButtons == lastSentButtons) {
+            pointerPending = false;
+            return;
+        }
+        long now = System.nanoTime();
+        if (force || now - lastPointerSendNanos >= POINTER_SEND_INTERVAL_NANOS) {
+            flushPointerNow(now);
+        } else {
+            pointerPending = true;
         }
     }
 
-    private int lastButtons = -1;
+    private void flushPointer() {
+        if (pointerPending && System.nanoTime() - lastPointerSendNanos >= POINTER_SEND_INTERVAL_NANOS) {
+            flushPointerNow(System.nanoTime());
+        }
+    }
+
+    private void flushPointerNow(long now) {
+        VmControlPackets.requestPointerInput(guestId, pendingX, pendingY, pendingButtons);
+        lastSentX = pendingX;
+        lastSentY = pendingY;
+        lastSentButtons = pendingButtons;
+        lastPointerSendNanos = now;
+        pointerPending = false;
+    }
 
     @Override
     public void onClose() {
         buttons = 0;
-        VmControlPackets.requestPointerInput(guestId,
-                lastX < 0 ? GUEST_WIDTH / 2 : lastX,
-                lastY < 0 ? GUEST_HEIGHT / 2 : lastY, 0);
+        pendingButtons = 0;
+        pointerPending = false;
+        VmControlPackets.requestPointerInput(guestId, pointerX, pointerY, 0);
         minecraft.setScreen(parent);
     }
 
