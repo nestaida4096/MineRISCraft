@@ -20,3 +20,6 @@ build/
 # Locally built OpenSBI/EDK2 firmware images
 /.firmware-build/
 /run/firmware/
+
+# Locally generated compressed firmware resources embedded into release JARs
+/common/src/main/resources/assets/mineriscraft/firmware/
