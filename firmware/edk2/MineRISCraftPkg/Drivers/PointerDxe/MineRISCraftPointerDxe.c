@@ -180,7 +180,7 @@ MineRISCraftPointerEntryPoint (
                   &mPointer.Protocol
                   );
   if (EFI_ERROR (Status)) {
-    gBS->CancelTimer (mPointer.TimerEvent);
+    gBS->SetTimer (mPointer.TimerEvent, TimerCancel, 0);
     gBS->CloseEvent (mPointer.TimerEvent);
     gBS->CloseEvent (mPointer.WaitEvent);
   }
