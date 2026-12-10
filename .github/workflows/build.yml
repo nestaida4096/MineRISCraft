@@ -59,6 +59,17 @@ jobs:
               echo "::error::No compiled class files found in: $jar_file"
               exit 1
             fi
+            for metadata_resource in \
+              META-INF/mineriscraft/third-party.json \
+              META-INF/mineriscraft/THIRD-PARTY-NOTICES.md \
+              META-INF/mineriscraft/licenses/Sedna-MIT.txt \
+              META-INF/mineriscraft/licenses/opensbi/COPYING.BSD \
+              META-INF/mineriscraft/licenses/edk2/License.txt; do
+              if ! grep -Fx "$metadata_resource" jar-contents.txt >/dev/null; then
+                echo "::error::Third-party metadata or license missing from $jar_file: $metadata_resource"
+                exit 1
+              fi
+            done
             for firmware_resource in \
               assets/mineriscraft/firmware/fw_jump.bin.gz \
               assets/mineriscraft/firmware/RISCV_VIRT_CODE.fd.gz \
