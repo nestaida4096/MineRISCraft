@@ -140,7 +140,7 @@ public final class VmExecutionWorker implements AutoCloseable {
         long gapSamples = windowSliceGapSamples.getAndSet(0L);
         long gapNanos = windowSliceGapNanos.getAndSet(0L);
         long gcNow = gcCollectionMillis();
-        long gcPauseMillis = Math.max(0L, gcNow - previousGcCollectionMillis);
+        long gcCollectionMillis = Math.max(0L, gcNow - previousGcCollectionMillis);
         previousGcCollectionMillis = gcNow;
 
         VmExecutionScheduler.Metrics scheduler = manager.executionSchedulerMetrics();
@@ -208,7 +208,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "frameSnapshotAvgUs={}, frameEncodeAvgUs={}, frameEncodeMaxMs={}, " +
                                 "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
-                                "sliceGapAvgUs={}, gcPauseMs={}, slices={}",
+                                "sliceGapAvgUs={}, gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
@@ -236,7 +236,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                         sanitizeSerialTail(serialTail), frameSnapshotAvgUs, frameEncodeAvgUs,
                         frameEncodeMaxMs, frameEncoded, frameCoalesced,
                         boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
-                        guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, gcPauseMillis, slices);
+                        guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, gcCollectionMillis, slices);
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
