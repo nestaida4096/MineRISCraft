@@ -43,8 +43,12 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB) {
+        return create(ownerId, ramMiB, "default");
+    }
+
+    public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB, String firmwareProfileName) {
         ensureOpen();
-        int firmwareProfileSlot = findAvailableFirmwareProfileSlot(ownerId);
+        validateFirmwareProfileName(firmwareProfileName);
         Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
         if (reservation.isEmpty()) {
             return Optional.empty();
@@ -58,7 +62,7 @@ public final class VmRuntimeManager implements AutoCloseable {
             try {
                 Optional<RiscVFirmwareBundle> embedded = RiscVFirmwareBundle.loadEmbeddedIfPresent();
                 if (embedded.isPresent()) {
-                    vm.installFirmware(restoreVariables(embedded.get(), ownerId, firmwareProfileSlot));
+                    vm.installFirmware(restoreVariables(embedded.get(), ownerId, firmwareProfileName));
                 }
             } catch (IOException exception) {
                 throw new IllegalStateException("The embedded MineRISCraft UEFI firmware or saved variables are invalid.", exception);
@@ -72,7 +76,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                 reservations.release(slot.id());
                 return Optional.empty();
             }
-            guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime(), firmwareProfileSlot));
+            guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime(), firmwareProfileName));
             return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
         } catch (RuntimeException exception) {
             if (vm != null) {
@@ -99,7 +103,7 @@ public final class VmRuntimeManager implements AutoCloseable {
             return false;
         }
         guest.vm().installFirmware(restoreVariables(
-                RiscVFirmwareBundle.loadEmbedded(), guest.reservation().ownerId(), guest.firmwareProfileSlot()));
+                RiscVFirmwareBundle.loadEmbedded(), guest.reservation().ownerId(), guest.firmwareProfileName()));
         return true;
     }
 
@@ -114,7 +118,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         }
         guest.vm().installFirmware(restoreVariables(
                 RiscVFirmwareBundle.load(firmwareDirectory),
-                guest.reservation().ownerId(), guest.firmwareProfileSlot()));
+                guest.reservation().ownerId(), guest.firmwareProfileName()));
         return true;
     }
 
@@ -367,29 +371,19 @@ public final class VmRuntimeManager implements AutoCloseable {
         return reservations.reservedRamMiB();
     }
 
-    private int findAvailableFirmwareProfileSlot(UUID ownerId) {
-        boolean[] used = new boolean[limits.maxVmsPerOwner()];
-        for (RunningGuest guest : guests.values()) {
-            if (guest.reservation().ownerId().equals(ownerId)
-                    && guest.firmwareProfileSlot() >= 0
-                    && guest.firmwareProfileSlot() < used.length) {
-                used[guest.firmwareProfileSlot()] = true;
-            }
+    private static void validateFirmwareProfileName(String profileName) {
+        if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
+            throw new IllegalArgumentException(
+                    "VM profile names must be 1-32 ASCII letters, digits, dots, underscores or hyphens.");
         }
-        for (int slot = 0; slot < used.length; slot++) {
-            if (!used[slot]) {
-                return slot;
-            }
-        }
-        return 0;
     }
 
     private RiscVFirmwareBundle restoreVariables(
-            RiscVFirmwareBundle bundle, UUID ownerId, int profileSlot) throws IOException {
+            RiscVFirmwareBundle bundle, UUID ownerId, String profileName) throws IOException {
         if (firmwareVariableStore == null) {
             return bundle;
         }
-        byte[] saved = firmwareVariableStore.load(ownerId, profileSlot);
+        byte[] saved = firmwareVariableStore.load(ownerId, profileName);
         return saved == null ? bundle : bundle.withVariables(saved);
     }
 
@@ -400,7 +394,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         byte[] image = guest.vm().captureFirmwareVariablesImage();
         if (image.length == FirmwareFlashDevice.IMAGE_SIZE) {
             firmwareVariableStore.save(
-                    guest.reservation().ownerId(), guest.firmwareProfileSlot(), image);
+                    guest.reservation().ownerId(), guest.firmwareProfileName(), image);
         }
     }
 
@@ -446,6 +440,6 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm,
-                                long createdAtNanos, int firmwareProfileSlot) {
+                                long createdAtNanos, String firmwareProfileName) {
     }
 }
