@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-LICENSE_NAMES = re.compile(r"^(license(?:\..*)?|copying(?:\..*)?|copyright(?:\..*)?)$", re.I)
+LICENSE_NAMES = re.compile(r"^(license|copying|copyright|notice)(?:\..*)?$", re.I)
 
 
 def git(root, *args):
