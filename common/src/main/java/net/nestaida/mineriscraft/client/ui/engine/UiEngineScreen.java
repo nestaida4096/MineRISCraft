@@ -42,7 +42,7 @@ public abstract class UiEngineScreen extends Screen {
     protected final void relayout(){if(root!=null)bounds=layoutEngine.layout(root,new UiRect(0,0,width,height));input.setLayoutBounds(bounds);}
     @Override public void resize(Minecraft minecraft,int width,int height){super.resize(minecraft,width,height);relayout();}
     @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float partialTick){
-        renderBackground(graphics);relayout();renderer.render(graphics,font,root,bounds,mouseX,mouseY,input.focused());
+        renderBackground(graphics,mouseX,mouseY,partialTick);relayout();renderer.render(graphics,font,root,bounds,mouseX,mouseY,input.focused());
         UiNode hovered=null;long area=Long.MAX_VALUE;
         for(var e:bounds.entrySet()){UiNode n=e.getKey();UiRect r=e.getValue();if(!n.visible()||n.tooltip().isEmpty()||!r.contains(mouseX,mouseY)||!insideScroll(n,mouseX,mouseY))continue;
             long a=(long)r.width()*r.height();if(a<area){area=a;hovered=n;}}
