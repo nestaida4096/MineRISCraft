@@ -42,6 +42,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public static final int VIRTIO_NETWORK_INTERRUPT = 2;
     public static final long VIRTIO_KEYBOARD_BASE = 0x10003000L;
     public static final int VIRTIO_KEYBOARD_INTERRUPT = 3;
+    public static final long POINTER_BASE = 0x10004000L;
     public static final long FRAMEBUFFER_BASE = 0x30000000L;
     public static final long AUDIO_BASE = 0x10005000L;
     public static final long FIRMWARE_CODE_BASE = 0x20000000L;
@@ -53,6 +54,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private VirtIOBlockDevice virtioBlock;
     private VirtIONetworkDevice virtioNetwork;
     private VirtIOKeyboardDevice virtioKeyboard;
+    private GuestPointerDevice pointer;
     private GuestFramebufferDevice framebuffer;
     private GuestPcmAudioDevice audioDevice;
     private FirmwareFlashDevice firmwareCode;
@@ -84,6 +86,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(VirtIONetworkDevice.class, new VirtIONetworkDeviceProvider());
         DeviceTreeRegistry.putProvider(VirtIOKeyboardDevice.class, new VirtIOKeyboardDeviceProvider());
         DeviceTreeRegistry.putProvider(GuestFramebufferDevice.class, new GuestFramebufferDeviceProvider());
+        DeviceTreeRegistry.putProvider(GuestPointerDevice.class, new GuestPointerDeviceProvider());
         DeviceTreeRegistry.putProvider(GuestPcmAudioDevice.class, new GuestPcmAudioDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
         board = new R5Board();
@@ -110,8 +113,18 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         keyboard.getInterrupt().set(VIRTIO_KEYBOARD_INTERRUPT, board.getInterruptController());
         virtioKeyboard = keyboard;
 
+        pointer = new GuestPointerDevice();
+        if (!board.addDevice(POINTER_BASE, pointer)) {
+            board.removeDevice(keyboard);
+            board.removeDevice(uart);
+            board.removeDevice(ram);
+            closeRamAfterConstructionFailure();
+            throw new IllegalStateException("Could not map the guest absolute pointer device.");
+        }
+
         framebuffer = new GuestFramebufferDevice();
         if (!board.addDevice(FRAMEBUFFER_BASE, framebuffer)) {
+            board.removeDevice(pointer);
             board.removeDevice(keyboard);
             board.removeDevice(uart);
             board.removeDevice(ram);
@@ -122,6 +135,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         audioDevice = new GuestPcmAudioDevice();
         if (!board.addDevice(AUDIO_BASE, audioDevice)) {
             board.removeDevice(framebuffer);
+            board.removeDevice(pointer);
             board.removeDevice(keyboard);
             board.removeDevice(uart);
             board.removeDevice(ram);
@@ -140,6 +154,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         } catch (MemoryAccessException | RuntimeException exception) {
             board.removeDevice(audioDevice);
             board.removeDevice(framebuffer);
+            board.removeDevice(pointer);
             board.removeDevice(virtioKeyboard);
             board.removeDevice(uart);
             board.removeDevice(ram);
@@ -338,6 +353,19 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             return;
         }
         virtioKeyboard.sendKeyEvent(evdevKeyCode, pressed);
+    }
+
+    public synchronized boolean hasPointerDevice() {
+        ensureOpen();
+        return pointer != null;
+    }
+
+    /** Updates the host-fed absolute pointer state consumed by the UEFI driver. */
+    public synchronized void sendPointerEvent(int x, int y, int buttons) {
+        ensureOpen();
+        if (pointer != null) {
+            pointer.update(x, y, buttons);
+        }
     }
 
     public synchronized boolean hasNetworkDevice() {
@@ -613,6 +641,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         if (virtioKeyboard != null) {
             board.removeDevice(virtioKeyboard);
             virtioKeyboard = null;
+        }
+        if (pointer != null) {
+            board.removeDevice(pointer);
+            pointer = null;
         }
         if (framebuffer != null) {
             board.removeDevice(framebuffer);
