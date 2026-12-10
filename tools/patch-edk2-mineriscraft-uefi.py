@@ -67,6 +67,15 @@ def main() -> int:
         )
         fdf = fdf[:apriori_start] + apriori + fdf[apriori_end:]
 
+    video_anchor = "# Video support\\nINF  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\\n"
+    video_block = (
+        "# Video support\\n"
+        "INF  MineRISCraftPkg/Drivers/GopDxe/MineRISCraftGopDxe.inf\\n"
+        "INF  MineRISCraftPkg/Drivers/PointerDxe/MineRISCraftPointerDxe.inf\\n"
+        "INF  OvmfPkg/QemuVideoDxe/QemuVideoDxe.inf\\n"
+    )
+    fdf = replace_once(fdf, video_anchor, video_block, "FDF GOP and pointer modules")
+
     app_anchor = "INF  MdeModulePkg/Application/UiApp/UiApp.inf\n"
     fdf = replace_once(
         fdf,
