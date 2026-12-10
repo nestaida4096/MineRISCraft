@@ -10,6 +10,7 @@ import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.device.serial.SerialDevice;
 import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.api.memory.MemoryMap;
+import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.device.serial.UART16550A;
 import li.cil.sedna.device.virtio.VirtIOBlockDevice;
@@ -18,6 +19,7 @@ import li.cil.sedna.device.virtio.VirtIOKeyboardDevice;
 import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import li.cil.sedna.riscv.R5;
+import li.cil.sedna.riscv.R5CSR;
 import li.cil.sedna.riscv.R5Board;
 
 import java.io.IOException;
@@ -395,13 +397,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     /**
      * Captures non-invasive guest execution state for boot diagnostics.
-     * loadDebug() translates the current virtual PC without changing guest state.
+     * Sedna's debug memory API performs address translation while bypassing
+     * guest access permissions and without mutating the CPU TLB.
      */
     public synchronized ExecutionSnapshot executionSnapshot() {
         ensureOpen();
         CPUDebugInterface debug = board.getCpu().getDebugInterface();
         long pc = debug.getProgramCounter();
         long[] registers = debug.getGeneralRegisters().clone();
+        long privilege = debug.getRegister(68);
+        long satp = debug.getRegister(0x1000 + R5CSR.SATP);
         byte[] instructionBytes;
         String fetchStatus;
         try {
@@ -411,15 +416,154 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             instructionBytes = new byte[0];
             fetchStatus = "unmapped";
         }
-        return new ExecutionSnapshot(pc, registers, instructionBytes, fetchStatus);
+
+        TranslationSnapshot translation = translateForDiagnostics(pc, privilege, satp);
+        MappedMemoryRange mapped = translation.translated()
+                ? board.getMemoryMap().getMemoryRange(translation.physicalAddress()) : null;
+        String mappedDevice = mapped == null ? "unmapped"
+                : mapped.device.getClass().getSimpleName();
+        long mappedStart = mapped == null ? 0L : mapped.start;
+        long mappedEnd = mapped == null ? 0L : mapped.end;
+
+        return new ExecutionSnapshot(pc, registers, instructionBytes, fetchStatus,
+                privilege, satp, translation.physicalAddress(), translation.status(),
+                translation.leafLevel(), mappedDevice, mappedStart, mappedEnd,
+                disassemble(instructionBytes),
+                firmwareCode == null ? null : firmwareCode.accessSnapshot(),
+                firmwareVariables == null ? null : firmwareVariables.accessSnapshot());
+    }
+
+    private TranslationSnapshot translateForDiagnostics(long virtualAddress, long privilege, long satp) {
+        if (privilege == R5.PRIVILEGE_M) {
+            return new TranslationSnapshot(true, virtualAddress, "bare-m", -1);
+        }
+
+        int mode = (int) (satp >>> 60);
+        if (mode == 0) {
+            return new TranslationSnapshot(true, virtualAddress, "bare", -1);
+        }
+
+        final int levels;
+        final String modeName;
+        if (mode == 8) {
+            levels = 3;
+            modeName = "sv39";
+        } else if (mode == 9) {
+            levels = 4;
+            modeName = "sv48";
+        } else if (mode == 10) {
+            levels = 5;
+            modeName = "sv57";
+        } else {
+            return new TranslationSnapshot(false, 0L, "unsupported-mode-" + mode, -1);
+        }
+
+        int addressBits = 12 + 9 * levels;
+        int canonicalShift = Long.SIZE - addressBits;
+        if ((virtualAddress << canonicalShift >> canonicalShift) != virtualAddress) {
+            return new TranslationSnapshot(false, 0L, modeName + "-noncanonical", -1);
+        }
+
+        long ppnMask = (1L << 44) - 1L;
+        long tableAddress = (satp & ppnMask) << 12;
+        try {
+            for (int level = levels - 1; level >= 0; level--) {
+                int vpnShift = 12 + 9 * level;
+                long vpn = (virtualAddress >>> vpnShift) & 0x1ffL;
+                long pteAddress = tableAddress + vpn * 8L;
+                long pte = board.getMemoryMap().load(pteAddress, 3);
+
+                boolean valid = (pte & 1L) != 0;
+                boolean read = (pte & 2L) != 0;
+                boolean write = (pte & 4L) != 0;
+                boolean execute = (pte & 8L) != 0;
+                if (!valid || (write && !read)) {
+                    return new TranslationSnapshot(false, 0L,
+                            modeName + "-invalid-pte-l" + level, level);
+                }
+
+                if (!read && !write && !execute) {
+                    tableAddress = ((pte >>> 10) & ppnMask) << 12;
+                    continue;
+                }
+
+                long ppn = (pte >>> 10) & ppnMask;
+                if (level > 0) {
+                    long lowerPpnMask = (1L << (9 * level)) - 1L;
+                    if ((ppn & lowerPpnMask) != 0) {
+                        return new TranslationSnapshot(false, 0L,
+                                modeName + "-misaligned-superpage-l" + level, level);
+                    }
+                }
+                long pageMask = (1L << vpnShift) - 1L;
+                long physicalAddress = ((ppn << 12) & ~pageMask)
+                        | (virtualAddress & pageMask);
+                return new TranslationSnapshot(true, physicalAddress,
+                        modeName + "-leaf-l" + level, level);
+            }
+            return new TranslationSnapshot(false, 0L, modeName + "-no-leaf", -1);
+        } catch (MemoryAccessException | ArithmeticException exception) {
+            return new TranslationSnapshot(false, 0L, modeName + "-page-walk-failed", -1);
+        }
+    }
+
+    private static String disassemble(byte[] bytes) {
+        if (bytes.length < 4) return "unavailable";
+        int instruction = (bytes[0] & 0xff)
+                | ((bytes[1] & 0xff) << 8)
+                | ((bytes[2] & 0xff) << 16)
+                | ((bytes[3] & 0xff) << 24);
+        int opcode = instruction & 0x7f;
+        int rd = (instruction >>> 7) & 0x1f;
+        int funct3 = (instruction >>> 12) & 7;
+        int rs1 = (instruction >>> 15) & 0x1f;
+        int rs2 = (instruction >>> 20) & 0x1f;
+        int immediateI = instruction >> 20;
+        int immediateS = ((instruction >>> 25) << 5) | ((instruction >>> 7) & 0x1f);
+        if ((immediateS & 0x800) != 0) immediateS -= 0x1000;
+
+        if ((instruction & 3) != 3) return "compressed-0x" + Integer.toHexString(instruction & 0xffff);
+        if (opcode == 0x03) {
+            String[] loads = {"lb", "lh", "lw", "ld", "lbu", "lhu", "lwu", "?"};
+            return loads[funct3] + " x" + rd + ", " + immediateI + "(x" + rs1 + ")";
+        }
+        if (opcode == 0x23) {
+            String[] stores = {"sb", "sh", "sw", "sd", "?", "?", "?", "?"};
+            return stores[funct3] + " x" + rs2 + ", " + immediateS + "(x" + rs1 + ")";
+        }
+        if (opcode == 0x13 && funct3 == 0) {
+            return "addi x" + rd + ", x" + rs1 + ", " + immediateI;
+        }
+        if (opcode == 0x67 && funct3 == 0) {
+            return "jalr x" + rd + ", " + immediateI + "(x" + rs1 + ")";
+        }
+        if (opcode == 0x33 && funct3 == 0) {
+            return ((instruction >>> 30) & 1) != 0
+                    ? "sub x" + rd + ", x" + rs1 + ", x" + rs2
+                    : "add x" + rd + ", x" + rs1 + ", x" + rs2;
+        }
+        return "unknown-0x" + Integer.toHexString(instruction);
+    }
+
+    private record TranslationSnapshot(boolean translated, long physicalAddress,
+                                       String status, int leafLevel) {
     }
 
     public record ExecutionSnapshot(long programCounter, long[] generalRegisters,
-                                    byte[] instructionBytes, String fetchStatus) {
+                                    byte[] instructionBytes, String fetchStatus,
+                                    long privilege, long satp, long physicalProgramCounter,
+                                    String translationStatus, int pageTableLeafLevel,
+                                    String mappedDevice, long mappedRangeStart, long mappedRangeEnd,
+                                    String instructionText,
+                                    FirmwareFlashDevice.AccessSnapshot codeFlashAccess,
+                                    FirmwareFlashDevice.AccessSnapshot variablesFlashAccess) {
         public ExecutionSnapshot {
             generalRegisters = generalRegisters.clone();
             instructionBytes = instructionBytes.clone();
             Objects.requireNonNull(fetchStatus, "fetchStatus");
+            Objects.requireNonNull(translationStatus, "translationStatus");
+            Objects.requireNonNull(mappedDevice, "mappedDevice");
+            Objects.requireNonNull(instructionText, "instructionText");
         }
 
         @Override
