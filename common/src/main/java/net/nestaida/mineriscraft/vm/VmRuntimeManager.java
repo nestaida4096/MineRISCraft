@@ -72,6 +72,19 @@ public final class VmRuntimeManager implements AutoCloseable {
 
 
     /**
+     * Installs the OpenSBI/EDK2 images bundled inside the MineRISCraft mod JAR.
+     */
+    public synchronized boolean installEmbeddedFirmware(UUID guestId) throws IOException {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        guest.vm().installFirmware(RiscVFirmwareBundle.loadEmbedded());
+        return true;
+    }
+
+    /**
      * Installs administrator-built OpenSBI/EDK2 images before the guest boots.
      */
     public synchronized boolean installFirmware(UUID guestId, Path firmwareDirectory) throws IOException {
