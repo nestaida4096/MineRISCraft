@@ -115,7 +115,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                         snapshot == null ? "unavailable" : snapshot.instructionText(),
                         snapshot == null ? -1L : snapshot.privilege(),
                         snapshot == null ? "unavailable" : Long.toUnsignedString(snapshot.satp(), 16),
-                        snapshot == null || snapshot.translationStatus().contains("failed")
+                        snapshot == null || !snapshot.physicalAddressValid()
                                 ? "unavailable" : "0x" + Long.toUnsignedString(snapshot.physicalProgramCounter(), 16),
                         snapshot == null ? "unavailable" : snapshot.translationStatus(),
                         snapshot == null ? -1 : snapshot.pageTableLeafLevel(),
