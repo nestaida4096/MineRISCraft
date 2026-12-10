@@ -89,11 +89,18 @@ public final class VmExecutionWorker implements AutoCloseable {
                 byte[] instructionBytes = snapshot == null ? new byte[0] : snapshot.instructionBytes();
                 String fetchStatus = snapshot == null ? "unavailable" : snapshot.fetchStatus();
 
+                IoMailbox mailbox = mailboxes.get(handle.id());
+                String serialTail = mailbox == null ? "" : mailbox.serialTail.toString();
+                FirmwareFlashDevice.AccessSnapshot codeFlash = snapshot == null ? null : snapshot.codeFlashAccess();
+                FirmwareFlashDevice.AccessSnapshot varsFlash = snapshot == null ? null : snapshot.variablesFlashAccess();
+
                 MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta5s={}, " +
                                 "mips5s={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
-                                "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, ra=0x{}, sp=0x{}, " +
-                                "a0=0x{}, a1=0x{}, a2=0x{}",
+                                "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, disasm={}, " +
+                                "priv={}, satp=0x{}, pa={}, translation={}, leaf={}, mapped={}@[0x{},0x{}], " +
+                                "ra=0x{}, sp=0x{}, a0=0x{}, a1=0x{}, a2=0x{}, " +
+                                "codeFlash={}, varsFlash={}, serialTail={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
@@ -104,12 +111,49 @@ public final class VmExecutionWorker implements AutoCloseable {
                         Long.toUnsignedString(info.executionMetrics().lastBatchStartPc(), 16),
                         Long.toUnsignedString(info.executionMetrics().lastBatchEndPc(), 16),
                         info.halted(), fetchStatus, toHex(instructionBytes),
+                        snapshot == null ? "unavailable" : snapshot.instructionText(),
+                        snapshot == null ? -1L : snapshot.privilege(),
+                        snapshot == null ? "unavailable" : Long.toUnsignedString(snapshot.satp(), 16),
+                        snapshot == null || snapshot.translationStatus().contains("failed")
+                                ? "unavailable" : "0x" + Long.toUnsignedString(snapshot.physicalProgramCounter(), 16),
+                        snapshot == null ? "unavailable" : snapshot.translationStatus(),
+                        snapshot == null ? -1 : snapshot.pageTableLeafLevel(),
+                        snapshot == null ? "unavailable" : snapshot.mappedDevice(),
+                        snapshot == null ? 0L : snapshot.mappedRangeStart(),
+                        snapshot == null ? 0L : snapshot.mappedRangeEnd(),
                         hexRegister(registers, 1), hexRegister(registers, 2),
                         hexRegister(registers, 10), hexRegister(registers, 11),
-                        hexRegister(registers, 12));
+                        hexRegister(registers, 12),
+                        formatFlashAccess(codeFlash), formatFlashAccess(varsFlash),
+                        sanitizeSerialTail(serialTail));
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+    }
+
+    private static String formatFlashAccess(FirmwareFlashDevice.AccessSnapshot access) {
+        if (access == null) return "absent";
+        return "{reads=" + access.reads()
+                + ",writeAttempts=" + access.writeAttempts()
+                + ",writes=" + access.writes()
+                + ",lastRead=0x" + Long.toUnsignedString(access.lastReadOffset(), 16)
+                + "/v0x" + Long.toUnsignedString(access.lastReadValue(), 16)
+                + ",lastWrite=0x" + Long.toUnsignedString(access.lastWriteOffset(), 16)
+                + "/v0x" + Long.toUnsignedString(access.lastWriteValue(), 16)
+                + ",ro=" + access.readOnly() + "}";
+    }
+
+    private static String sanitizeSerialTail(String value) {
+        StringBuilder safe = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\\n') safe.append("\\\\n");
+            else if (ch == '\\r') safe.append("\\\\r");
+            else if (ch == '\\t') safe.append("\\\\t");
+            else if (ch >= 32 && ch <= 126) safe.append(ch);
+            else safe.append('.');
+        }
+        return safe.toString();
     }
 
     private static String hexRegister(long[] registers, int index) {
@@ -142,7 +186,10 @@ public final class VmExecutionWorker implements AutoCloseable {
             IoMailbox mailbox = mailboxes.computeIfAbsent(guest.id(), ignored -> new IoMailbox());
             if (sampleSerial) {
                 byte[] serial = manager.readSerialOutput(guest.id(), 256);
-                if (serial.length > 0) offerBounded(mailbox.serial, serial);
+                if (serial.length > 0) {
+                    offerBounded(mailbox.serial, serial);
+                    appendSerialTail(mailbox.serialTail, serial);
+                }
             }
             if (sampleAudio) {
                 int available = Math.min(manager.queuedAudioBytes(guest.id()), 12_288);
@@ -269,7 +316,20 @@ public final class VmExecutionWorker implements AutoCloseable {
         }
     }
 
+    private static void appendSerialTail(StringBuilder tail, byte[] bytes) {
+        for (byte value : bytes) {
+            int unsigned = value & 0xff;
+            if (unsigned >= 32 && unsigned <= 126) tail.append((char) unsigned);
+            else if (unsigned == 10) tail.append('\\n');
+            else if (unsigned == 13) tail.append('\\r');
+            else if (unsigned == 9) tail.append('\\t');
+            else tail.append('.');
+        }
+        if (tail.length() > 512) tail.delete(0, tail.length() - 512);
+    }
+
     private static final class IoMailbox {
+        private final StringBuilder serialTail = new StringBuilder(512);
         private final ArrayBlockingQueue<byte[]> serial = new ArrayBlockingQueue<>(MAX_SERIAL_CHUNKS);
         private final ArrayBlockingQueue<byte[]> audio = new ArrayBlockingQueue<>(MAX_AUDIO_CHUNKS);
         private final AtomicReference<byte[]> framebuffer = new AtomicReference<>();
