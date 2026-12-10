@@ -30,6 +30,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     private static final long DIAGNOSTIC_INTERVAL_NANOS = 5_000_000_000L;
     private static final long AUDIO_INTERVAL_NANOS = 10_000_000L;
     private static final long FRAME_INTERVAL_NANOS = 1_000_000_000L;
+    private static final long FIRMWARE_SAVE_INTERVAL_NANOS = 60_000_000_000L;
     private static final int MAX_AUDIO_CHUNKS = 8;
     private static final int MAX_SERIAL_CHUNKS = 16;
     private static final int MAX_FRAME_BYTES = 1024 * 1024;
@@ -43,6 +44,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     private volatile long nextAudioSampleNanos;
     private volatile long nextSerialSampleNanos;
     private volatile long nextFramebufferSampleNanos;
+    private volatile long nextFirmwareSaveNanos;
     private volatile long nextDiagnosticNanos;
     private final Map<UUID, Long> lastRetiredInstructions = new ConcurrentHashMap<>();
 
@@ -69,6 +71,14 @@ public final class VmExecutionWorker implements AutoCloseable {
         try {
             manager.tick(interval, maximumInstructionsPerSlice);
             sampleGuestIo(now);
+            if (now >= nextFirmwareSaveNanos) {
+                nextFirmwareSaveNanos = now + FIRMWARE_SAVE_INTERVAL_NANOS;
+                try {
+                    manager.persistFirmwareVariables();
+                } catch (IOException exception) {
+                    MineRISCraft.LOGGER.error("Could not checkpoint MineRISCraft UEFI variables.", exception);
+                }
+            }
             if (now >= nextDiagnosticNanos) {
                 nextDiagnosticNanos = now + DIAGNOSTIC_INTERVAL_NANOS;
                 logGuestProgress(now);
