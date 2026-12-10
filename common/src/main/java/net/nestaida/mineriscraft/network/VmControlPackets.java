@@ -536,15 +536,17 @@ public final class VmControlPackets {
             return;
         }
 
-        Path isoPath;
-        try {
-            isoPath = resolveIso(state.isoDirectory(), isoFileName);
-            if (!Files.isRegularFile(isoPath) || Files.size(isoPath) > state.config().maxIsoBytes()) {
-                throw new IOException("ISO file is missing or exceeds the 2 GiB server limit.");
+        Path isoPath = null;
+        if (isoFileName != null && !isoFileName.isBlank()) {
+            try {
+                isoPath = resolveIso(state.isoDirectory(), isoFileName);
+                if (!Files.isRegularFile(isoPath) || Files.size(isoPath) > state.config().maxIsoBytes()) {
+                    throw new IOException("ISO file is missing or exceeds the 2 GiB server limit.");
+                }
+            } catch (IOException | RuntimeException exception) {
+                report(serverPlayer, "MineRISCraft: " + exception.getMessage());
+                return;
             }
-        } catch (IOException | RuntimeException exception) {
-            report(serverPlayer, "MineRISCraft: " + exception.getMessage());
-            return;
         }
 
         VmRuntimeManager manager = state.manager();
