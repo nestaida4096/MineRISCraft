@@ -41,7 +41,7 @@ public final class UiRenderer {
             case CHECKBOX -> {int y=r.y()+(r.height()-12)/2;g.fill(r.x(),y,r.x()+12,y+12,theme.fieldBackground());
                 g.fill(r.x(),y,r.x()+12,y+1,theme.fieldBorder());if(node.checked())g.fill(r.x()+3,y+3,r.x()+9,y+9,theme.accent());
                 g.drawString(font,node.text(),r.x()+18,r.y()+Math.max(0,(r.height()-9)/2),node.enabled()?theme.text():theme.disabledText(),true);}
-            case TEXT_FIELD -> renderTextField(g,font,node,r,focused==node);
+            case TEXT_FIELD -> renderTextField(g,font,node,r,focused==node,inheritedClip);
             case LABEL -> g.drawString(font,node.text(),r.x(),r.y()+Math.max(0,(r.height()-9)/2),theme.mutedText(),true);
             case SEPARATOR -> g.fill(r.x(),r.y(),r.right(),r.y()+Math.max(1,r.height()),theme.separator());
             default -> { }
@@ -59,10 +59,11 @@ public final class UiRenderer {
         else for(UiNode child:node.children())renderDropdownOverlays(g,font,child,bounds,mx,my,focused,clip);
         if(scroll){g.disableScissor();if(inheritedClip!=null)g.enableScissor(inheritedClip.x(),inheritedClip.y(),inheritedClip.right(),inheritedClip.bottom());}
     }
-    private void renderTextField(GuiGraphics g,Font font,UiNode node,UiRect r,boolean focused){
+    private void renderTextField(GuiGraphics g,Font font,UiNode node,UiRect r,boolean focused,UiRect inheritedClip){
         g.fill(r.x(),r.y(),r.right(),r.bottom(),node.enabled()?theme.fieldBackground():0xFF292D33);
         g.fill(r.x(),r.y(),r.right(),r.y()+1,focused?theme.accent():theme.fieldBorder());
-        g.enableScissor(r.x()+3,r.y()+2,r.right()-3,r.bottom()-2);
+        UiRect textClip=intersect(inheritedClip,new UiRect(r.x()+3,r.y()+2,Math.max(0,r.width()-6),Math.max(0,r.height()-4)));
+        g.enableScissor(textClip.x(),textClip.y(),textClip.right(),textClip.bottom());
         String value=node.text();
         if(value.isEmpty()){int y=r.y()+Math.max(2,(r.height()-9)/2);g.drawString(font,node.placeholder(),r.x()+5,y,0xFF858D98,true);
             if(focused)g.fill(r.x()+5,y-1,r.x()+6,y+9,theme.text());}
@@ -77,6 +78,7 @@ public final class UiRenderer {
             g.drawString(font,visible,x,y,theme.text(),true);
             if(focused){int c=Math.max(0,Math.min(visible.length(),node.cursor()-start));int cx=x+font.width(visible.substring(0,c));g.fill(cx,y-1,cx+1,y+10,theme.text());}}
         g.disableScissor();
+        if(inheritedClip!=null)g.enableScissor(inheritedClip.x(),inheritedClip.y(),inheritedClip.right(),inheritedClip.bottom());
     }
     private void renderMultiline(GuiGraphics g,Font font,UiNode node,UiRect r,boolean focused){
         List<UiTextLayout.Line> lines=UiTextLayout.wrap(node.text(),Math.max(1,r.width()-12),font::width);
