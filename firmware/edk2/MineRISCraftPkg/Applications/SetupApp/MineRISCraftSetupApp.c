@@ -3,6 +3,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Library/BaseLib.h>
 #include <Library/HiiLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -40,6 +41,7 @@ STATIC EFI_BOOT_MANAGER_LOAD_OPTION *mOptions;
 STATIC UINTN mOptionCount;
 STATIC UINTN mSelected;
 STATIC CHAR16 mStatus[128];
+STATIC BOOLEAN mExitRequested;
 
 STATIC
 VOID
@@ -338,6 +340,7 @@ HandlePointerClick (
 
   if ((Y >= 438) && (Y < 478)) {
     if ((X >= 24) && (X < 150)) {
+      mExitRequested = TRUE;
       return;
     }
     if ((X >= 160) && (X < 300)) {
@@ -375,7 +378,7 @@ UefiMain (
   PreviousButtons = 0;
 
   ReloadBootOptions ();
-  while (TRUE) {
+  while (!mExitRequested) {
     DrawUi (PointerX, PointerY, HavePointer);
 
     Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
