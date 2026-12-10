@@ -10,10 +10,11 @@ import java.util.Objects;
 /**
  * Memory-mapped Intel P30-compatible CFI flash for the RISC-V virt address map.
  *
- * <p>The device models the two 16-bit flash lanes exposed through a 32-bit
- * memory-mapped interface. Commands are replicated in both halfwords, while
- * program data is written as ordinary 32-bit words. The backing image remains
- * byte-addressable for firmware reads and persistent variable snapshots.</p>
+ * <p>The device models the P30 command sequences used by EDK2's synchronous
+ * variable-store path, including word programming, 128-byte buffered
+ * programming, block erase, status, CFI signature, and unlocked block reads.
+ * Commands are replicated in both halfwords of the 32-bit bus. This is not a
+ * complete implementation of every P30 feature or protection mode.</p>
  */
 public final class FirmwareFlashDevice implements MemoryMappedDevice {
     public static final int IMAGE_SIZE = 32 * 1024 * 1024;
@@ -379,9 +380,9 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     }
 
     private long readDeviceId(int offset, int sizeLog2) {
-        // EDK2 reads the block-lock word at command address index 2. The
-        // variable flash is shipped with every erase block unlocked.
-        return offset % ERASE_BLOCK_SIZE == 8 ? 0L : 0L;
+        // EDK2's P30 path only consumes the block-lock word (index 2).
+        // Every variable-flash block is modelled as unlocked.
+        return 0L;
     }
 
     private long readCfiQuery(int offset, int sizeLog2) {
