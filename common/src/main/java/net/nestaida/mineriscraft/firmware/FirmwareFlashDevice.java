@@ -210,6 +210,15 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
         return result;
     }
 
+    /** Returns an immutable copy of the complete flash image for persistence. */
+    public synchronized byte[] snapshotImage() {
+        byte[] image = new byte[data.capacity()];
+        ByteBuffer copy = data.asReadOnlyBuffer();
+        copy.position(0);
+        copy.get(image);
+        return image;
+    }
+
     public synchronized AccessSnapshot accessSnapshot() {
         return new AccessSnapshot(readCount, writeAttempts, writeCount,
                 lastReadOffset, lastReadSizeLog2, lastReadValue,
