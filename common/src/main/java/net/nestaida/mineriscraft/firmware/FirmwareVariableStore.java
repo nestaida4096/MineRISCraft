@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Objects;
@@ -32,7 +33,12 @@ public final class FirmwareVariableStore {
 
     public byte[] load(UUID ownerId, String profileName) throws IOException {
         Path file = profilePath(ownerId, profileName);
-        if (!Files.exists(file)) {
+        Path ownerDirectory = root.resolve(ownerId.toString());
+        Path profileDirectory = file.getParent();
+        if (Files.isSymbolicLink(ownerDirectory) || Files.isSymbolicLink(profileDirectory)) {
+            throw new IOException("UEFI variable-store profile paths cannot be symbolic links.");
+        }
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file)) {
