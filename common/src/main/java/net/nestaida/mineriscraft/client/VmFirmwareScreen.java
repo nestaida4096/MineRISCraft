@@ -43,6 +43,7 @@ public final class VmFirmwareScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        super.render(graphics, mouseX, mouseY, partialTick);
         flushPointer();
         graphics.fill(0, 0, width, height, 0xff080d18);
         graphics.drawString(font, Component.translatable("screen.mineriscraft.firmware.title"),
@@ -76,7 +77,6 @@ public final class VmFirmwareScreen extends Screen {
         graphics.drawString(font,
                 Component.translatable("screen.mineriscraft.firmware.hint"),
                 16, height - 16, 0xff8997ad, false);
-        super.render(graphics, mouseX, mouseY, partialTick);
     }
 
     @Override
