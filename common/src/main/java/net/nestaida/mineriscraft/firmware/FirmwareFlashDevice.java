@@ -250,8 +250,9 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
                 return true;
             }
             case BUFFER_COUNT -> {
-                int words = (int) value + 1;
-                if (sizeLog2 != Sizes.SIZE_32_LOG2 || words < 1
+                int encodedWordCount = decodeP30Command(value, sizeLog2);
+                int words = encodedWordCount + 1;
+                if (encodedWordCount < 0 || words < 1
                         || words > BUFFER_SIZE / Integer.BYTES
                         || (bufferTargetOffset & (BUFFER_SIZE - 1)) != 0
                         || (bufferTargetOffset / BUFFER_SIZE)
