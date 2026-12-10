@@ -19,7 +19,6 @@ import li.cil.sedna.device.virtio.VirtIOKeyboardDevice;
 import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import li.cil.sedna.riscv.R5;
-import li.cil.sedna.riscv.R5CSR;
 import li.cil.sedna.riscv.R5Board;
 
 import java.io.IOException;
@@ -405,8 +404,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         CPUDebugInterface debug = board.getCpu().getDebugInterface();
         long pc = debug.getProgramCounter();
         long[] registers = debug.getGeneralRegisters().clone();
-        long privilege = debug.getRegister(68);
-        long satp = debug.getRegister(0x1000 + R5CSR.SATP);
+        // Sedna 2.1.0 exposes integer registers and memory inspection only;
+        // privilege and CSR reads are not part of its CPUDebugInterface.
+        long privilege = -1L;
+        long satp = 0L;
         byte[] instructionBytes;
         String fetchStatus;
         try {
@@ -417,7 +418,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             fetchStatus = "unmapped";
         }
 
-        TranslationSnapshot translation = translateForDiagnostics(pc, privilege, satp);
+        TranslationSnapshot translation = new TranslationSnapshot(
+                false, 0L, "csr-unavailable-sedna-2.1.0", -1);
         MappedMemoryRange mapped = translation.translated()
                 ? board.getMemoryMap().getMemoryRange(translation.physicalAddress()) : null;
         String mappedDevice = mapped == null ? "unmapped"
@@ -431,80 +433,6 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
                 disassemble(instructionBytes),
                 firmwareCode == null ? null : firmwareCode.accessSnapshot(),
                 firmwareVariables == null ? null : firmwareVariables.accessSnapshot());
-    }
-
-    private TranslationSnapshot translateForDiagnostics(long virtualAddress, long privilege, long satp) {
-        if (privilege == R5.PRIVILEGE_M) {
-            return new TranslationSnapshot(true, virtualAddress, "bare-m", -1);
-        }
-
-        int mode = (int) (satp >>> 60);
-        if (mode == 0) {
-            return new TranslationSnapshot(true, virtualAddress, "bare", -1);
-        }
-
-        final int levels;
-        final String modeName;
-        if (mode == 8) {
-            levels = 3;
-            modeName = "sv39";
-        } else if (mode == 9) {
-            levels = 4;
-            modeName = "sv48";
-        } else if (mode == 10) {
-            levels = 5;
-            modeName = "sv57";
-        } else {
-            return new TranslationSnapshot(false, 0L, "unsupported-mode-" + mode, -1);
-        }
-
-        int addressBits = 12 + 9 * levels;
-        int canonicalShift = Long.SIZE - addressBits;
-        if ((virtualAddress << canonicalShift >> canonicalShift) != virtualAddress) {
-            return new TranslationSnapshot(false, 0L, modeName + "-noncanonical", -1);
-        }
-
-        long ppnMask = (1L << 44) - 1L;
-        long tableAddress = (satp & ppnMask) << 12;
-        try {
-            for (int level = levels - 1; level >= 0; level--) {
-                int vpnShift = 12 + 9 * level;
-                long vpn = (virtualAddress >>> vpnShift) & 0x1ffL;
-                long pteAddress = tableAddress + vpn * 8L;
-                long pte = board.getMemoryMap().load(pteAddress, 3);
-
-                boolean valid = (pte & 1L) != 0;
-                boolean read = (pte & 2L) != 0;
-                boolean write = (pte & 4L) != 0;
-                boolean execute = (pte & 8L) != 0;
-                if (!valid || (write && !read)) {
-                    return new TranslationSnapshot(false, 0L,
-                            modeName + "-invalid-pte-l" + level, level);
-                }
-
-                if (!read && !write && !execute) {
-                    tableAddress = ((pte >>> 10) & ppnMask) << 12;
-                    continue;
-                }
-
-                long ppn = (pte >>> 10) & ppnMask;
-                if (level > 0) {
-                    long lowerPpnMask = (1L << (9 * level)) - 1L;
-                    if ((ppn & lowerPpnMask) != 0) {
-                        return new TranslationSnapshot(false, 0L,
-                                modeName + "-misaligned-superpage-l" + level, level);
-                    }
-                }
-                long pageMask = (1L << vpnShift) - 1L;
-                long physicalAddress = ((ppn << 12) & ~pageMask)
-                        | (virtualAddress & pageMask);
-                return new TranslationSnapshot(true, physicalAddress,
-                        modeName + "-leaf-l" + level, level);
-            }
-            return new TranslationSnapshot(false, 0L, modeName + "-no-leaf", -1);
-        } catch (MemoryAccessException | ArithmeticException exception) {
-            return new TranslationSnapshot(false, 0L, modeName + "-page-walk-failed", -1);
-        }
     }
 
     private static String disassemble(byte[] bytes) {
