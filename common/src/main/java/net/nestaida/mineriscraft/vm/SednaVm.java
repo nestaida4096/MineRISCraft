@@ -393,6 +393,46 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return new VmExecutionScheduler.BatchResult(retired, halted);
     }
 
+    /**
+     * Captures non-invasive guest execution state for boot diagnostics.
+     * loadDebug() translates the current virtual PC without changing guest state.
+     */
+    public synchronized ExecutionSnapshot executionSnapshot() {
+        ensureOpen();
+        CPUDebugInterface debug = board.getCpu().getDebugInterface();
+        long pc = debug.getProgramCounter();
+        long[] registers = debug.getGeneralRegisters().clone();
+        byte[] instructionBytes;
+        String fetchStatus;
+        try {
+            instructionBytes = debug.loadDebug(pc, 16);
+            fetchStatus = instructionBytes.length == 16 ? "ok" : "partial";
+        } catch (MemoryAccessException exception) {
+            instructionBytes = new byte[0];
+            fetchStatus = "unmapped";
+        }
+        return new ExecutionSnapshot(pc, registers, instructionBytes, fetchStatus);
+    }
+
+    public record ExecutionSnapshot(long programCounter, long[] generalRegisters,
+                                    byte[] instructionBytes, String fetchStatus) {
+        public ExecutionSnapshot {
+            generalRegisters = generalRegisters.clone();
+            instructionBytes = instructionBytes.clone();
+            Objects.requireNonNull(fetchStatus, "fetchStatus");
+        }
+
+        @Override
+        public long[] generalRegisters() {
+            return generalRegisters.clone();
+        }
+
+        @Override
+        public byte[] instructionBytes() {
+            return instructionBytes.clone();
+        }
+    }
+
     public synchronized long instructionsRetired() {
         ensureOpen();
         return board.getCpu().getInstructionsRetired();
