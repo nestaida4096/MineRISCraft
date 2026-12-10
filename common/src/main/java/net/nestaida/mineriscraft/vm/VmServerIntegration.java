@@ -82,9 +82,14 @@ public final class VmServerIntegration {
         if (state != null) {
             try {
                 state.worker.close();
+            } catch (RuntimeException exception) {
+                MineRISCraft.LOGGER.error("Failed to stop the MineRISCraft VM worker.", exception);
+            }
+            try {
                 state.manager.close();
             } catch (RuntimeException exception) {
-                MineRISCraft.LOGGER.error("Failed to release MineRISCraft VMs during server shutdown.", exception);
+                MineRISCraft.LOGGER.error(
+                        "Failed to close MineRISCraft VMs or persist their UEFI variables.", exception);
             }
         }
     }
