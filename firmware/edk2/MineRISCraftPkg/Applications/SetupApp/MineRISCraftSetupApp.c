@@ -287,6 +287,83 @@ PrintHiiAt (
 }
 
 STATIC
+UINTN
+BootOrderPosition (
+  IN UINT16  OptionNumber,
+  IN UINT16  *Order,
+  IN UINTN   Count
+  )
+{
+  UINTN Index;
+
+  for (Index = 0; Index < Count; ++Index) {
+    if (Order[Index] == OptionNumber) {
+      return Index;
+    }
+  }
+  return MAX_UINTN;
+}
+
+STATIC
+VOID
+SortBootOptionsByBootOrder (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+  UINTN Size;
+  UINTN Count;
+  UINTN Index;
+  UINTN Position;
+  UINTN PreviousPosition;
+  UINT16 *Order;
+  EFI_BOOT_MANAGER_LOAD_OPTION Temporary;
+
+  if ((mOptions == NULL) || (mOptionCount < 2)) {
+    return;
+  }
+
+  Size = 0;
+  Status = gRT->GetVariable (L"BootOrder", &gEfiGlobalVariableGuid, NULL, &Size, NULL);
+  if ((Status != EFI_BUFFER_TOO_SMALL) || (Size < sizeof (UINT16))
+      || ((Size % sizeof (UINT16)) != 0)) {
+    return;
+  }
+
+  Order = AllocatePool (Size);
+  if (Order == NULL) {
+    return;
+  }
+  Status = gRT->GetVariable (L"BootOrder", &gEfiGlobalVariableGuid, NULL, &Size, Order);
+  if (EFI_ERROR (Status)) {
+    FreePool (Order);
+    return;
+  }
+  Count = Size / sizeof (UINT16);
+
+  for (Index = 1; Index < mOptionCount; ++Index) {
+    Temporary = mOptions[Index];
+    Position = BootOrderPosition ((UINT16)Temporary.OptionNumber, Order, Count);
+    UINTN Insert = Index;
+    while (Insert > 0) {
+      PreviousPosition = BootOrderPosition (
+                           (UINT16)mOptions[Insert - 1].OptionNumber,
+                           Order,
+                           Count
+                           );
+      if (PreviousPosition <= Position) {
+        break;
+      }
+      mOptions[Insert] = mOptions[Insert - 1];
+      --Insert;
+    }
+    mOptions[Insert] = Temporary;
+  }
+
+  FreePool (Order);
+}
+
+STATIC
 VOID
 ReadBootOptions (
   VOID
@@ -299,6 +376,7 @@ ReadBootOptions (
   }
 
   mOptions = EfiBootManagerGetLoadOptions (&mOptionCount, LoadOptionTypeBoot);
+  SortBootOptionsByBootOrder ();
   if (mOptionCount == 0) {
     mSelected = 0;
     mFirstVisible = 0;
