@@ -90,6 +90,8 @@ GopBlt (
   UINTN  SourceOffset;
   UINTN  DestinationOffset;
   UINT64 Address;
+  UINT32 PixelValue;
+  UINT32 *Temporary;
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL Pixel;
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer;
 
@@ -97,14 +99,11 @@ GopBlt (
     return EFI_INVALID_PARAMETER;
   }
 
-  if ((BltOperation == EfiBltBufferToVideo) ||
-      (BltOperation == EfiBltVideoToBltBuffer) ||
+  if ((BltOperation == EfiBltVideoToBltBuffer) ||
       (BltOperation == EfiBltVideoToVideo)) {
     if ((SourceX + Width > MINE_RISC_CRAFT_WIDTH) ||
         (SourceY + Height > MINE_RISC_CRAFT_HEIGHT)) {
-      if (BltOperation != EfiBltBufferToVideo) {
-        return EFI_INVALID_PARAMETER;
-      }
+      return EFI_INVALID_PARAMETER;
     }
   }
 
@@ -134,7 +133,8 @@ GopBlt (
         Address = MINE_RISC_CRAFT_FB_BASE +
                   ((DestinationY + Y) * MINE_RISC_CRAFT_STRIDE) +
                   ((DestinationX + X) * sizeof (Pixel));
-        MmioWrite32 ((UINTN)Address, *(UINT32 *)&Pixel);
+        CopyMem (&PixelValue, &Pixel, sizeof (PixelValue));
+        MmioWrite32 ((UINTN)Address, PixelValue);
       }
     }
     return EFI_SUCCESS;
@@ -150,7 +150,8 @@ GopBlt (
         Address = MINE_RISC_CRAFT_FB_BASE +
                   ((DestinationY + Y) * MINE_RISC_CRAFT_STRIDE) +
                   ((DestinationX + X) * sizeof (Pixel));
-        MmioWrite32 ((UINTN)Address, *(UINT32 *)&Pixel);
+        CopyMem (&PixelValue, &Pixel, sizeof (PixelValue));
+        MmioWrite32 ((UINTN)Address, PixelValue);
       }
       Buffer = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)((UINT8 *)Buffer + BufferStride);
     }
@@ -166,7 +167,8 @@ GopBlt (
         Address = MINE_RISC_CRAFT_FB_BASE +
                   ((SourceY + Y) * MINE_RISC_CRAFT_STRIDE) +
                   ((SourceX + X) * sizeof (Pixel));
-        *(UINT32 *)&Pixel = MmioRead32 ((UINTN)Address);
+        PixelValue = MmioRead32 ((UINTN)Address);
+        CopyMem (&Pixel, &PixelValue, sizeof (Pixel));
         Buffer[X] = Pixel;
       }
       Buffer = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)((UINT8 *)Buffer + BufferStride);
@@ -175,16 +177,26 @@ GopBlt (
   }
 
   if (BltOperation == EfiBltVideoToVideo) {
+    Temporary = AllocatePool (Width * Height * sizeof (UINT32));
+    if (Temporary == NULL) {
+      return EFI_OUT_OF_RESOURCES;
+    }
     for (Y = 0; Y < Height; ++Y) {
       for (X = 0; X < Width; ++X) {
         SourceOffset = ((SourceY + Y) * MINE_RISC_CRAFT_STRIDE) +
                        ((SourceX + X) * sizeof (Pixel));
-        DestinationOffset = ((DestinationY + Y) * MINE_RISC_CRAFT_STRIDE) +
-                            ((DestinationX + X) * sizeof (Pixel));
-        Pixel = *(EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)(UINTN)(MINE_RISC_CRAFT_FB_BASE + SourceOffset);
-        MmioWrite32 ((UINTN)(MINE_RISC_CRAFT_FB_BASE + DestinationOffset), *(UINT32 *)&Pixel);
+        Temporary[Y * Width + X] = MmioRead32 ((UINTN)(MINE_RISC_CRAFT_FB_BASE + SourceOffset));
       }
     }
+    for (Y = 0; Y < Height; ++Y) {
+      for (X = 0; X < Width; ++X) {
+        DestinationOffset = ((DestinationY + Y) * MINE_RISC_CRAFT_STRIDE) +
+                            ((DestinationX + X) * sizeof (Pixel));
+        MmioWrite32 ((UINTN)(MINE_RISC_CRAFT_FB_BASE + DestinationOffset),
+                     Temporary[Y * Width + X]);
+      }
+    }
+    FreePool (Temporary);
     return EFI_SUCCESS;
   }
 
