@@ -1,4 +1,8 @@
 {
   "key.mineriscraft.open_vm_control": "MineRISCraft VM管理画面を開く",
-  "category.mineriscraft": "MineRISCraft"
+  "category.mineriscraft": "MineRISCraft",
+  "screen.mineriscraft.firmware": "MineRISCraft ファームウェア画面",
+  "screen.mineriscraft.firmware.title": "UEFI 画面",
+  "screen.mineriscraft.firmware.waiting": "フレームバッファを待機中...",
+  "screen.mineriscraft.firmware.hint": "マウス: ポインター操作  |  キーボード: ゲスト入力  |  Esc: 戻る"
 }
