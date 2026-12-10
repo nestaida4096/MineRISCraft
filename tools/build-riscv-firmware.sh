@@ -38,6 +38,7 @@ require_command git
 require_command make
 require_command python3
 require_command "${CROSS_COMPILE}gcc"
+export PYTHON_COMMAND="${PYTHON_COMMAND:-$(command -v python3)}"
 
 mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
 
@@ -64,6 +65,12 @@ echo "[2/3] Building EDK2 RISC-V virt UEFI payload ($EDK2_BUILD_TARGET, serial B
 if [[ "$EDK2_BUILD_TARGET" != "DEBUG" && "$EDK2_BUILD_TARGET" != "RELEASE" ]]; then
     echo "EDK2_BUILD_TARGET must be DEBUG or RELEASE." >&2
     exit 1
+fi
+if [[ "$EDK2_BUILD_TARGET" == "DEBUG" ]]; then
+    EDK2_BDS_DIAGNOSTICS="enabled"
+else
+    EDK2_BDS_DIAGNOSTICS="compiled-out (RELEASE target)"
+    echo "Warning: RELEASE disables DEBUG() output; use EDK2_BUILD_TARGET=DEBUG for BDS diagnostics." >&2
 fi
 python3 "$ROOT_DIR/tools/patch-edk2-bds-diagnostics.py" "$EDK2_DIR"
 export WORKSPACE="$EDK2_DIR"
@@ -114,7 +121,7 @@ truncate -s "$FLASH_SIZE" "$OUTPUT_DIR/RISCV_VIRT_VARS.fd"
     echo "EDK2 ref: $EDK2_REF"
     echo "EDK2 build target: $EDK2_BUILD_TARGET"
     echo "EDK2 serial debug mask: $EDK2_DEBUG_PRINT_ERROR_LEVEL"
-    echo "EDK2 BDS diagnostics: enabled"
+    echo "EDK2 BDS diagnostics: $EDK2_BDS_DIAGNOSTICS"
     echo "EDK2 commit: $(git -C "$EDK2_DIR" rev-parse HEAD)"
     echo "OpenSBI jump address: 0x20000000"
     echo "EDK2 code/vars flash size: 32 MiB each"
