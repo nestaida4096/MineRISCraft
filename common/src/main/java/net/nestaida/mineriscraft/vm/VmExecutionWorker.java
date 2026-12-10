@@ -12,12 +12,15 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.imageio.ImageIO;
 
 /**
@@ -39,6 +42,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final long maximumInstructionsPerSlice;
     private final long startedAtNanos = System.nanoTime();
     private final ScheduledExecutorService executor;
+    private final ExecutorService framebufferExecutor;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Map<UUID, IoMailbox> mailboxes = new ConcurrentHashMap<>();
     private volatile long nextAudioSampleNanos;
@@ -58,6 +62,13 @@ public final class VmExecutionWorker implements AutoCloseable {
             return thread;
         };
         executor = Executors.newSingleThreadScheduledExecutor(factory);
+        ThreadFactory framebufferFactory = task -> {
+            Thread thread = new Thread(task, "MineRISCraft-Framebuffer");
+            thread.setDaemon(true);
+            thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
+            return thread;
+        };
+        framebufferExecutor = Executors.newSingleThreadExecutor(framebufferFactory);
         executor.scheduleWithFixedDelay(this::runSlice, 0L,
                 SLICE_DELAY_NANOS, TimeUnit.NANOSECONDS);
     }
@@ -102,6 +113,11 @@ public final class VmExecutionWorker implements AutoCloseable {
 
                 IoMailbox mailbox = mailboxes.get(handle.id());
                 String serialTail = mailbox == null ? "" : mailbox.serialTail.toString();
+                long frameSnapshotAvgUs = mailbox == null ? 0 : mailbox.averageSnapshotMicros();
+                long frameEncodeAvgUs = mailbox == null ? 0 : mailbox.averageEncodeMicros();
+                long frameEncodeMaxMs = mailbox == null ? 0 : mailbox.maxEncodeNanos.get() / 1_000_000L;
+                long frameEncoded = mailbox == null ? 0 : mailbox.encodedFrames.get();
+                long frameCoalesced = mailbox == null ? 0 : mailbox.coalescedFrames.get();
                 FirmwareFlashDevice.AccessSnapshot codeFlash = snapshot == null ? null : snapshot.codeFlashAccess();
                 FirmwareFlashDevice.AccessSnapshot varsFlash = snapshot == null ? null : snapshot.variablesFlashAccess();
 
@@ -111,7 +127,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, disasm={}, " +
                                 "priv={}, satp=0x{}, pa={}, translation={}, leaf={}, mapped={}@[0x{},0x{}], " +
                                 "ra=0x{}, sp=0x{}, a0=0x{}, a1=0x{}, a2=0x{}, " +
-                                "codeFlash={}, varsFlash={}, serialTail={}",
+                                "codeFlash={}, varsFlash={}, serialTail={}, " +
+                                "frameSnapshotAvgUs={}, frameEncodeAvgUs={}, frameEncodeMaxMs={}, " +
+                                "frameEncoded={}, frameCoalesced={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, delta / 5_000_000.0,
                         info.executionMetrics().batches(),
@@ -136,7 +154,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                         hexRegister(registers, 10), hexRegister(registers, 11),
                         hexRegister(registers, 12),
                         formatFlashAccess(codeFlash), formatFlashAccess(varsFlash),
-                        sanitizeSerialTail(serialTail));
+                        sanitizeSerialTail(serialTail), frameSnapshotAvgUs, frameEncodeAvgUs,
+                        frameEncodeMaxMs, frameEncoded, frameCoalesced);
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
@@ -212,13 +231,16 @@ public final class VmExecutionWorker implements AutoCloseable {
                     if (pcm.length > 0) offerBounded(mailbox.audio, pcm);
                 }
             }
-            if (sampleFramebuffer) {
+            if (sampleFramebuffer && !closed.get()) {
+                long snapshotStarted = System.nanoTime();
                 byte[] pixels = manager.captureFramebuffer(guest.id());
+                long snapshotNanos = Math.max(0L, System.nanoTime() - snapshotStarted);
+                mailbox.frameSnapshotNanos.addAndGet(snapshotNanos);
+                mailbox.frameSnapshotSamples.incrementAndGet();
                 if (pixels.length == 640 * 480 * 4) {
-                    byte[] png = encodeThumbnail(pixels);
-                    if (png.length > 0 && png.length <= MAX_FRAME_BYTES) {
-                        mailbox.framebuffer.set(png);
-                    }
+                    byte[] replaced = mailbox.pendingFramebufferPixels.getAndSet(pixels);
+                    if (replaced != null) mailbox.coalescedFrames.incrementAndGet();
+                    scheduleFramebufferEncoding(guest.id(), mailbox);
                 }
             }
         }
@@ -229,6 +251,45 @@ public final class VmExecutionWorker implements AutoCloseable {
         if (!queue.offer(bytes)) {
             queue.poll();
             queue.offer(bytes);
+        }
+    }
+
+    private void scheduleFramebufferEncoding(UUID guestId, IoMailbox mailbox) {
+        if (closed.get() || !mailbox.framebufferEncoding.compareAndSet(false, true)) return;
+        try {
+            framebufferExecutor.execute(() -> encodePendingFramebufferFrames(guestId, mailbox));
+        } catch (RejectedExecutionException exception) {
+            mailbox.framebufferEncoding.set(false);
+            mailbox.pendingFramebufferPixels.set(null);
+            if (!closed.get()) {
+                MineRISCraft.LOGGER.warn("Could not queue MineRISCraft framebuffer encoding for guest {}.", guestId);
+            }
+        }
+    }
+
+    private void encodePendingFramebufferFrames(UUID guestId, IoMailbox mailbox) {
+        try {
+            while (!closed.get()) {
+                byte[] pixels = mailbox.pendingFramebufferPixels.getAndSet(null);
+                if (pixels == null) break;
+                long started = System.nanoTime();
+                byte[] png = encodeThumbnail(pixels);
+                long elapsed = Math.max(0L, System.nanoTime() - started);
+                mailbox.frameEncodeNanos.addAndGet(elapsed);
+                mailbox.frameEncodeSamples.incrementAndGet();
+                mailbox.maxEncodeNanos.accumulateAndGet(elapsed, Math::max);
+                if (png.length > 0 && png.length <= MAX_FRAME_BYTES
+                        && !closed.get() && mailboxes.get(guestId) == mailbox) {
+                    mailbox.framebuffer.set(png);
+                    mailbox.encodedFrames.incrementAndGet();
+                }
+            }
+        } finally {
+            mailbox.framebufferEncoding.set(false);
+            if (!closed.get() && mailboxes.get(guestId) == mailbox
+                    && mailbox.pendingFramebufferPixels.get() != null) {
+                scheduleFramebufferEncoding(guestId, mailbox);
+            }
         }
     }
 
@@ -316,13 +377,17 @@ public final class VmExecutionWorker implements AutoCloseable {
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
         executor.shutdownNow();
+        framebufferExecutor.shutdownNow();
         try {
             if (!executor.awaitTermination(2L, TimeUnit.SECONDS)) {
                 MineRISCraft.LOGGER.warn("MineRISCraft VM worker did not stop within two seconds.");
             }
+            if (!framebufferExecutor.awaitTermination(2L, TimeUnit.SECONDS)) {
+                MineRISCraft.LOGGER.warn("MineRISCraft framebuffer worker did not stop within two seconds.");
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            MineRISCraft.LOGGER.warn("Interrupted while stopping the MineRISCraft VM worker.");
+            MineRISCraft.LOGGER.warn("Interrupted while stopping MineRISCraft background workers.");
         } finally {
             mailboxes.clear();
             lastRetiredInstructions.clear();
@@ -346,5 +411,24 @@ public final class VmExecutionWorker implements AutoCloseable {
         private final ArrayBlockingQueue<byte[]> serial = new ArrayBlockingQueue<>(MAX_SERIAL_CHUNKS);
         private final ArrayBlockingQueue<byte[]> audio = new ArrayBlockingQueue<>(MAX_AUDIO_CHUNKS);
         private final AtomicReference<byte[]> framebuffer = new AtomicReference<>();
+        private final AtomicReference<byte[]> pendingFramebufferPixels = new AtomicReference<>();
+        private final AtomicBoolean framebufferEncoding = new AtomicBoolean();
+        private final AtomicLong frameSnapshotNanos = new AtomicLong();
+        private final AtomicLong frameSnapshotSamples = new AtomicLong();
+        private final AtomicLong frameEncodeNanos = new AtomicLong();
+        private final AtomicLong frameEncodeSamples = new AtomicLong();
+        private final AtomicLong maxEncodeNanos = new AtomicLong();
+        private final AtomicLong encodedFrames = new AtomicLong();
+        private final AtomicLong coalescedFrames = new AtomicLong();
+
+        private long averageSnapshotMicros() {
+            long samples = frameSnapshotSamples.get();
+            return samples == 0 ? 0 : frameSnapshotNanos.get() / samples / 1_000L;
+        }
+
+        private long averageEncodeMicros() {
+            long samples = frameEncodeSamples.get();
+            return samples == 0 ? 0 : frameEncodeNanos.get() / samples / 1_000L;
+        }
     }
 }
