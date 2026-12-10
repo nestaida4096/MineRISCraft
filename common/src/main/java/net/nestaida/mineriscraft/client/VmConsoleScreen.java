@@ -23,6 +23,7 @@ public final class VmConsoleScreen extends UiEngineScreen {
         bindTextChange("uart-input",v->inputValue=v);
         bindClick("send",this::sendInput);
         bindClick("keyboard-capture",()->{keyboardCapture=!keyboardCapture;component("keyboard-capture").setText(keyboardCapture?"Keyboard: On":"Keyboard: Off");});
+        bindClick("display",()->minecraft.setScreen(new VmFirmwareScreen(guestId,this)));
         bindClick("back",()->minecraft.setScreen(parent));
     }
     private void sendInput(){
