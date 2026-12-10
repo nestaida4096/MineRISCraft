@@ -234,11 +234,11 @@ public final class VmExecutionWorker implements AutoCloseable {
 
     private static byte[] encodeThumbnail(byte[] pixels) {
         try {
-            BufferedImage image = new BufferedImage(160, 120, BufferedImage.TYPE_INT_ARGB);
-            int[] thumbnail = new int[160 * 120];
-            for (int y = 0; y < 120; y++) {
-                for (int x = 0; x < 160; x++) {
-                    int offset = ((y * 4) * 640 + x * 4) * 4;
+            BufferedImage image = new BufferedImage(320, 240, BufferedImage.TYPE_INT_ARGB);
+            int[] thumbnail = new int[320 * 240];
+            for (int y = 0; y < 240; y++) {
+                for (int x = 0; x < 320; x++) {
+                    int offset = ((y * 2) * 640 + x * 2) * 4;
                     int blue = pixels[offset] & 0xff;
                     int green = pixels[offset + 1] & 0xff;
                     int red = pixels[offset + 2] & 0xff;
