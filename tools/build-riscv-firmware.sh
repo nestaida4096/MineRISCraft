@@ -144,3 +144,14 @@ ls -lh "$OUTPUT_DIR"
 
 echo "[4/4] Packaging compressed firmware into the mod resources"
 bash "$ROOT_DIR/tools/package-riscv-firmware-resources.sh" "$OUTPUT_DIR"
+
+SEDNA_VERSION="$(sed -n 's/^sedna_version=//p' "$ROOT_DIR/gradle.properties")"
+if [[ -z "$SEDNA_VERSION" ]]; then
+    echo "Could not determine the pinned Sedna version from gradle.properties." >&2
+    exit 1
+fi
+python3 "$ROOT_DIR/tools/generate-third-party-metadata.py" \
+    --opensbi-dir "$OPEN_SBI_DIR" \
+    --edk2-dir "$EDK2_DIR" \
+    --sedna-version "$SEDNA_VERSION" \
+    --output-resource-root "$ROOT_DIR/common/src/main/resources"
