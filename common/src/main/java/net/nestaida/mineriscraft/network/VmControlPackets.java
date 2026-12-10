@@ -622,8 +622,14 @@ public final class VmControlPackets {
             report(serverPlayer, "MineRISCraft: You do not own this VM.");
             return;
         }
-        manager.closeGuest(guestId);
-        report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
+        try {
+            manager.closeGuest(guestId);
+            report(serverPlayer, "MineRISCraft VM stopped: " + guestId);
+        } catch (RuntimeException exception) {
+            MineRISCraft.LOGGER.error("Could not cleanly stop MineRISCraft VM {}.", guestId, exception);
+            report(serverPlayer, "MineRISCraft: VM stopped, but UEFI settings could not be saved: "
+                    + exception.getMessage());
+        }
     }
 
     private record AttachIsoPayload(UUID guestId, String isoFileName) implements CustomPacketPayload {
