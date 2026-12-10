@@ -21,6 +21,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     private final boolean readOnly;
     // Intel P30 status/unlock command state used by EDK2's variable-store driver.
     private boolean statusReadMode;
+    private boolean deviceIdReadMode;
     private int command;
     private int writeCycle;
     private int statusRegister = 0x80;
@@ -77,6 +78,11 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             lastReadValue = value;
             return value;
         }
+        if (!readOnly && deviceIdReadMode) {
+            // QEMU's P30 model reports block-lock status as unlocked (zero).
+            lastReadValue = 0L;
+            return 0L;
+        }
         long value = switch (sizeLog2) {
             case Sizes.SIZE_8_LOG2 -> Byte.toUnsignedInt(data.get(offset));
             case Sizes.SIZE_16_LOG2 -> Short.toUnsignedInt(data.getShort(offset));
@@ -111,6 +117,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             if (norCommand == 0xFF) {
                 writeCycle = 0;
                 statusReadMode = false;
+                deviceIdReadMode = false;
                 command = 0;
                 writeCount++;
                 return;
@@ -119,10 +126,12 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             // interpreting a command as ordinary variable-store contents.
             writeCycle = 0;
             statusReadMode = false;
+            deviceIdReadMode = false;
             command = 0;
         } else if (norCommand == 0x70) {
             // READ STATUS REGISTER. P30 is two 16-bit devices on a 32-bit bus.
             statusReadMode = true;
+            deviceIdReadMode = false;
             command = 0x70;
             writeCount++;
             return;
@@ -131,12 +140,21 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
             command = 0x60;
             writeCycle = 1;
             statusReadMode = false;
+            deviceIdReadMode = false;
+            writeCount++;
+            return;
+        } else if (norCommand == 0x90) {
+            // READ DEVICE ID; lock-status words are zero (unlocked).
+            statusReadMode = false;
+            deviceIdReadMode = true;
+            command = 0x90;
             writeCount++;
             return;
         } else if (norCommand == 0x50) {
             // CLEAR STATUS REGISTER also returns the device to array mode.
             statusRegister = 0;
             statusReadMode = false;
+            deviceIdReadMode = false;
             command = 0;
             writeCycle = 0;
             writeCount++;
@@ -144,6 +162,7 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
         } else if (norCommand == 0xFF || norCommand == 0x00) {
             // READ ARRAY / reset command.
             statusReadMode = false;
+            deviceIdReadMode = false;
             command = 0;
             writeCycle = 0;
             writeCount++;
