@@ -93,7 +93,7 @@ jobs:
           )
           if [[ ${#jars[@]} -ne 2 ]]; then
             echo "::error::Expected one distributable Fabric JAR and one NeoForge JAR."
-            printf '%s\\n' "${jars[@]}"
+            printf '%s\n' "${jars[@]}"
             exit 1
           fi
           for jar_file in "${jars[@]}"; do
