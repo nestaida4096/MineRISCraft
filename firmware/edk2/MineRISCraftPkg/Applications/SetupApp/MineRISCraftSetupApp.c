@@ -12,6 +12,8 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/AbsolutePointer.h>
 #include <Protocol/SimpleTextIn.h>
+#include <Protocol/HiiFont.h>
+#include <Protocol/HiiImage.h>
 
 #include "MineRISCraftSetupAppStrDefs.h"
 
@@ -37,6 +39,7 @@ extern UINT8 MineRISCraftSetupAppStrings[];
 STATIC EFI_HII_HANDLE mHiiHandle;
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop;
 STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mPointer;
+STATIC EFI_HII_FONT_PROTOCOL *mFont;
 STATIC EFI_BOOT_MANAGER_LOAD_OPTION *mOptions;
 STATIC UINTN mOptionCount;
 STATIC UINTN mSelected;
@@ -95,6 +98,150 @@ PrintAt (
 
 STATIC
 VOID
+DrawImageOutput (
+  IN EFI_IMAGE_OUTPUT *Output,
+  IN UINTN X,
+  IN UINTN Y
+  )
+{
+  if ((Output == NULL) || (mGop == NULL)) {
+    return;
+  }
+  if (Output->Image.Bitmap != NULL) {
+    mGop->Blt (
+            mGop,
+            Output->Image.Bitmap,
+            EfiBltBufferToVideo,
+            0,
+            0,
+            X,
+            Y,
+            Output->Width,
+            Output->Height,
+            0
+            );
+    FreePool (Output->Image.Bitmap);
+  }
+  FreePool (Output);
+}
+
+STATIC
+VOID
+DrawText (
+  IN CONST CHAR16 *Text,
+  IN UINTN X,
+  IN UINTN Y,
+  IN UINT32 Foreground,
+  IN UINT32 Background
+  )
+{
+  EFI_STATUS Status;
+  EFI_FONT_DISPLAY_INFO DisplayInfo;
+  EFI_IMAGE_OUTPUT *Output;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL ForegroundPixel;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL BackgroundPixel;
+
+  if ((mFont == NULL) || (mGop == NULL) || (Text == NULL)) {
+    return;
+  }
+
+  ZeroMem (&DisplayInfo, sizeof (DisplayInfo));
+  ForegroundPixel.Blue = (UINT8)(Foreground & 0xff);
+  ForegroundPixel.Green = (UINT8)((Foreground >> 8) & 0xff);
+  ForegroundPixel.Red = (UINT8)((Foreground >> 16) & 0xff);
+  ForegroundPixel.Reserved = 0;
+  BackgroundPixel.Blue = (UINT8)(Background & 0xff);
+  BackgroundPixel.Green = (UINT8)((Background >> 8) & 0xff);
+  BackgroundPixel.Red = (UINT8)((Background >> 16) & 0xff);
+  BackgroundPixel.Reserved = 0;
+  DisplayInfo.ForegroundColor = ForegroundPixel;
+  DisplayInfo.BackgroundColor = BackgroundPixel;
+  DisplayInfo.FontInfoMask = EFI_FONT_INFO_SYS_FONT | EFI_FONT_INFO_SYS_STYLE;
+  DisplayInfo.FontInfo.FontSize = 16;
+
+  Output = NULL;
+  Status = mFont->StringToImage (
+                    mFont,
+                    0,
+                    Text,
+                    &DisplayInfo,
+                    &Output,
+                    0,
+                    0,
+                    NULL,
+                    NULL,
+                    NULL
+                    );
+  if (!EFI_ERROR (Status)) {
+    DrawImageOutput (Output, X, Y);
+  }
+}
+
+STATIC
+VOID
+DrawTextToken (
+  IN EFI_STRING_ID Token,
+  IN UINTN X,
+  IN UINTN Y,
+  IN UINT32 Foreground,
+  IN UINT32 Background
+  )
+{
+  EFI_STATUS Status;
+  EFI_FONT_DISPLAY_INFO DisplayInfo;
+  EFI_IMAGE_OUTPUT *Output;
+
+  if ((mFont == NULL) || (mGop == NULL)) {
+    return;
+  }
+
+  ZeroMem (&DisplayInfo, sizeof (DisplayInfo));
+  DisplayInfo.ForegroundColor.Blue = (UINT8)(Foreground & 0xff);
+  DisplayInfo.ForegroundColor.Green = (UINT8)((Foreground >> 8) & 0xff);
+  DisplayInfo.ForegroundColor.Red = (UINT8)((Foreground >> 16) & 0xff);
+  DisplayInfo.BackgroundColor.Blue = (UINT8)(Background & 0xff);
+  DisplayInfo.BackgroundColor.Green = (UINT8)((Background >> 8) & 0xff);
+  DisplayInfo.BackgroundColor.Red = (UINT8)((Background >> 16) & 0xff);
+  DisplayInfo.FontInfoMask = EFI_FONT_INFO_SYS_FONT | EFI_FONT_INFO_SYS_STYLE;
+  DisplayInfo.FontInfo.FontSize = 16;
+
+  Output = NULL;
+  Status = mFont->StringIdToImage (
+                    mFont,
+                    0,
+                    mHiiHandle,
+                    Token,
+                    NULL,
+                    &DisplayInfo,
+                    &Output,
+                    0,
+                    0,
+                    NULL,
+                    NULL,
+                    NULL
+                    );
+  if (!EFI_ERROR (Status)) {
+    DrawImageOutput (Output, X, Y);
+  }
+}
+
+STATIC
+VOID
+SetStatusToken (
+  IN EFI_STRING_ID Token
+  )
+{
+  EFI_STRING Text;
+
+  Text = HiiGetString (mHiiHandle, Token, NULL);
+  if (Text != NULL) {
+    StrCpyS (mStatus, ARRAY_SIZE (mStatus), Text);
+    FreePool (Text);
+  }
+}
+
+STATIC
+VOID
 PrintHiiAt (
   IN UINTN Column,
   IN UINTN Row,
@@ -127,12 +274,12 @@ ReloadBootOptions (
   mOptions = EfiBootManagerGetLoadOptions (&mOptionCount, LoadOptionTypeBoot);
   if (mOptionCount == 0) {
     mSelected = 0;
-    StrCpyS (mStatus, ARRAY_SIZE (mStatus), L"No boot entries found. Attach an EFI-bootable ISO.");
+    SetStatusToken (STRING_TOKEN (STR_STATUS_NO_BOOT));
   } else {
     if (mSelected >= mOptionCount) {
       mSelected = mOptionCount - 1;
     }
-    StrCpyS (mStatus, ARRAY_SIZE (mStatus), L"Boot entries refreshed.");
+    SetStatusToken (STRING_TOKEN (STR_STATUS_REFRESHED));
   }
 }
 
@@ -207,7 +354,7 @@ MoveBootOption (
   FreePool (Order);
   if (!EFI_ERROR (Status)) {
     ReloadBootOptions ();
-    StrCpyS (mStatus, ARRAY_SIZE (mStatus), L"Boot priority saved to UEFI NVRAM.");
+    SetStatusToken (STRING_TOKEN (STR_STATUS_PRIORITY_SAVED));
   }
 }
 
@@ -240,7 +387,7 @@ ToggleLanguage (
                   (VOID *)Next
                   );
   if (!EFI_ERROR (Status)) {
-    StrCpyS (mStatus, ARRAY_SIZE (mStatus), L"Language preference saved.");
+    SetStatusToken (STRING_TOKEN (STR_STATUS_LANGUAGE_SAVED));
   }
 }
 
@@ -254,7 +401,7 @@ BootSelected (
     return;
   }
   EfiBootManagerBoot (&mOptions[mSelected]);
-  UnicodeSPrint (mStatus, sizeof (mStatus), L"Boot returned: %r", mOptions[mSelected].Status);
+  SetStatusToken (STRING_TOKEN (STR_STATUS_BOOT_RETURNED));
 }
 
 STATIC
@@ -267,42 +414,74 @@ DrawUi (
 {
   UINTN Index;
   UINTN VisibleCount;
-  UINTN Row;
-  CHAR16 Line[160];
+  UINTN RowY;
+  CHAR16 Line[96];
+  UINT32 PanelBackground;
 
   FillRect (0, 0, UI_WIDTH, UI_HEIGHT, COLOR_BG);
   FillRect (18, 16, 604, 62, COLOR_PANEL);
   FillRect (18, 88, 604, 284, COLOR_PANEL);
   FillRect (18, 382, 604, 78, COLOR_PANEL);
 
-  gST->ConOut->ClearScreen (gST->ConOut);
-  PrintHiiAt (3, 1, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE), STRING_TOKEN (STR_SETUP_TITLE));
-  PrintHiiAt (3, 3, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_SETUP_SUBTITLE));
-  PrintHiiAt (4, 6, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_BOOT_DEVICES));
+  if (mFont == NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+    PrintHiiAt (3, 1, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE), STRING_TOKEN (STR_SETUP_TITLE));
+    PrintHiiAt (3, 3, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_SETUP_SUBTITLE));
+    PrintHiiAt (4, 6, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_BOOT_DEVICES));
+  } else {
+    DrawTextToken (STRING_TOKEN (STR_SETUP_TITLE), 32, 28, COLOR_TEXT, COLOR_PANEL);
+    DrawTextToken (STRING_TOKEN (STR_SETUP_SUBTITLE), 32, 54, COLOR_MUTED, COLOR_PANEL);
+    DrawTextToken (STRING_TOKEN (STR_BOOT_DEVICES), 38, 98, COLOR_ACCENT, COLOR_PANEL);
+  }
 
   VisibleCount = (mOptionCount < UI_MAX_ROWS) ? mOptionCount : UI_MAX_ROWS;
   if (VisibleCount == 0) {
-    PrintHiiAt (6, 9, EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK), STRING_TOKEN (STR_NO_BOOT_OPTIONS));
+    if (mFont != NULL) {
+      DrawTextToken (STRING_TOKEN (STR_NO_BOOT_OPTIONS), 48, 140, COLOR_MUTED, COLOR_PANEL);
+    } else {
+      PrintHiiAt (6, 9, EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK), STRING_TOKEN (STR_NO_BOOT_OPTIONS));
+    }
   } else {
     for (Index = 0; Index < VisibleCount; ++Index) {
-      Row = 8 + Index * 2;
-      if (Index == mSelected) {
-        FillRect (32, UI_LIST_TOP + Index * UI_ROW_HEIGHT, 576, 38, COLOR_SELECTED);
+      RowY = UI_LIST_TOP + Index * UI_ROW_HEIGHT;
+      PanelBackground = (Index == mSelected) ? COLOR_SELECTED : COLOR_PANEL;
+      FillRect (32, RowY, 576, 38, PanelBackground);
+      UnicodeSPrint (Line, sizeof (Line), L"%02u  %.48s", Index + 1, mOptions[Index].Description);
+      if (mFont != NULL) {
+        DrawText (Line, 48, RowY + 10, COLOR_TEXT, PanelBackground);
+      } else {
+        PrintAt (5, 8 + Index * 2,
+                 Index == mSelected ? EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+                                    : EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK),
+                 Line);
       }
-      UnicodeSPrint (Line, sizeof (Line), L"%02u  %s", Index + 1, mOptions[Index].Description);
-      PrintAt (5, Row, Index == mSelected
-              ? EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
-              : EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), Line);
     }
   }
 
-  PrintHiiAt (3, 20, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_MOVE_UP));
-  PrintHiiAt (18, 20, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_MOVE_DOWN));
-  PrintHiiAt (37, 20, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_REFRESH));
-  PrintHiiAt (54, 20, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_LANGUAGE));
-  PrintHiiAt (3, 22, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_EXIT));
-  PrintHiiAt (18, 22, EFI_TEXT_ATTR (EFI_GREEN, EFI_BLACK), STRING_TOKEN (STR_BOOT_NOW));
-  PrintAt (3, 24, EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK), mStatus);
+  FillRect (24, 390, 92, 38, COLOR_PANEL2);
+  FillRect (120, 390, 92, 38, COLOR_PANEL2);
+  FillRect (320, 390, 120, 38, COLOR_PANEL2);
+  FillRect (448, 390, 150, 38, COLOR_PANEL2);
+  FillRect (24, 438, 126, 38, COLOR_PANEL2);
+  FillRect (160, 438, 140, 38, COLOR_ACCENT);
+
+  if (mFont != NULL) {
+    DrawTextToken (STRING_TOKEN (STR_MOVE_UP), 38, 401, COLOR_TEXT, COLOR_PANEL2);
+    DrawTextToken (STRING_TOKEN (STR_MOVE_DOWN), 130, 401, COLOR_TEXT, COLOR_PANEL2);
+    DrawTextToken (STRING_TOKEN (STR_REFRESH), 345, 401, COLOR_TEXT, COLOR_PANEL2);
+    DrawTextToken (STRING_TOKEN (STR_LANGUAGE), 470, 401, COLOR_TEXT, COLOR_PANEL2);
+    DrawTextToken (STRING_TOKEN (STR_EXIT), 36, 448, COLOR_TEXT, COLOR_PANEL2);
+    DrawTextToken (STRING_TOKEN (STR_BOOT_NOW), 176, 448, COLOR_BG, COLOR_ACCENT);
+    DrawText (mStatus, 32, 428, COLOR_MUTED, COLOR_PANEL);
+  } else {
+    PrintHiiAt (3, 20, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_MOVE_UP));
+    PrintHiiAt (18, 20, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_MOVE_DOWN));
+    PrintHiiAt (37, 20, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_REFRESH));
+    PrintHiiAt (54, 20, EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK), STRING_TOKEN (STR_LANGUAGE));
+    PrintHiiAt (3, 22, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK), STRING_TOKEN (STR_EXIT));
+    PrintHiiAt (18, 22, EFI_TEXT_ATTR (EFI_GREEN, EFI_BLACK), STRING_TOKEN (STR_BOOT_NOW));
+    PrintAt (3, 24, EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK), mStatus);
+  }
 
   if (DrawCursor && (PointerX < UI_WIDTH) && (PointerY < UI_HEIGHT)) {
     DrawPointer (PointerX, PointerY);
@@ -371,6 +550,7 @@ UefiMain (
   }
 
   gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
+  gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont);
   Status = gBS->LocateProtocol (&gEfiAbsolutePointerProtocolGuid, NULL, (VOID **)&mPointer);
   HavePointer = !EFI_ERROR (Status);
   PointerX = UI_WIDTH / 2;
