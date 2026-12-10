@@ -18,6 +18,9 @@ public final class VmExecutionScheduler {
     private final VmTickBudget budget;
     private final Map<UUID, Guest> guests = new LinkedHashMap<>();
     private int roundRobinCursor;
+    private long totalTickNanos;
+    private long totalExecutorNanos;
+    private long measuredTicks;
 
     public VmExecutionScheduler(VmResourceLimits limits) {
         this.budget = new VmTickBudget(Objects.requireNonNull(limits, "limits"));
@@ -52,8 +55,12 @@ public final class VmExecutionScheduler {
         if (maximumInstructions < 1) {
             throw new IllegalArgumentException("Maximum instructions per slice must be positive.");
         }
+        long tickStarted = System.nanoTime();
         budget.beginTick(serverTick);
-        if (guests.isEmpty()) return new TickResult(0, List.of(), List.of());
+        if (guests.isEmpty()) {
+            recordTick(tickStarted);
+            return new TickResult(0, List.of(), List.of());
+        }
 
         List<Guest> active = new ArrayList<>(guests.values());
         List<UUID> halted = new ArrayList<>();
@@ -75,9 +82,16 @@ public final class VmExecutionScheduler {
                     Math.min(maximumInstructions - reserved, budget.remainingInstructions()));
             if (quota <= 0) break;
             try {
-                BatchResult result = Objects.requireNonNull(
-                        guest.executor.executeInstructions((int) quota),
-                        "InstructionExecutor returned null");
+                long executorStarted = System.nanoTime();
+                BatchResult result;
+                try {
+                    result = Objects.requireNonNull(
+                            guest.executor.executeInstructions((int) quota),
+                            "InstructionExecutor returned null");
+                } finally {
+                    totalExecutorNanos = Math.addExact(totalExecutorNanos,
+                            Math.max(0L, System.nanoTime() - executorStarted));
+                }
                 budget.recordExecutedInstructions(result.instructionsRetired());
                 executed += result.instructionsRetired();
                 reserved += result.instructionsRetired();
@@ -104,7 +118,21 @@ public final class VmExecutionScheduler {
             }
             if (guests.isEmpty()) break;
         }
+        recordTick(tickStarted);
         return new TickResult(executed, List.copyOf(halted), List.copyOf(failures));
+    }
+
+    private void recordTick(long started) {
+        totalTickNanos = Math.addExact(totalTickNanos,
+                Math.max(0L, System.nanoTime() - started));
+        measuredTicks++;
+    }
+
+    public Metrics metrics() {
+        return new Metrics(measuredTicks, totalTickNanos, totalExecutorNanos);
+    }
+
+    public record Metrics(long ticks, long totalTickNanos, long totalExecutorNanos) {
     }
 
     @FunctionalInterface
