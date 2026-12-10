@@ -22,3 +22,6 @@
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid
+
+[Depex]
+  TRUE
