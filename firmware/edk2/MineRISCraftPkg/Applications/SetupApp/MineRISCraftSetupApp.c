@@ -43,6 +43,7 @@ STATIC EFI_HII_FONT_PROTOCOL *mFont;
 STATIC EFI_BOOT_MANAGER_LOAD_OPTION *mOptions;
 STATIC UINTN mOptionCount;
 STATIC UINTN mSelected;
+STATIC UINTN mFirstVisible;
 STATIC CHAR16 mStatus[128];
 STATIC BOOLEAN mExitRequested;
 
@@ -279,6 +280,11 @@ ReloadBootOptions (
     if (mSelected >= mOptionCount) {
       mSelected = mOptionCount - 1;
     }
+    if (mSelected < mFirstVisible) {
+      mFirstVisible = mSelected;
+    } else if (mSelected >= mFirstVisible + UI_MAX_ROWS) {
+      mFirstVisible = mSelected - UI_MAX_ROWS + 1;
+    }
     SetStatusToken (STRING_TOKEN (STR_STATUS_REFRESHED));
   }
 }
@@ -415,6 +421,7 @@ DrawUi (
   UINTN Index;
   UINTN VisibleCount;
   UINTN RowY;
+  UINTN OptionIndex;
   CHAR16 Line[96];
   UINT32 PanelBackground;
 
@@ -434,7 +441,10 @@ DrawUi (
     DrawTextToken (STRING_TOKEN (STR_BOOT_DEVICES), 38, 98, COLOR_ACCENT, COLOR_PANEL);
   }
 
-  VisibleCount = (mOptionCount < UI_MAX_ROWS) ? mOptionCount : UI_MAX_ROWS;
+  VisibleCount = (mOptionCount > mFirstVisible) ? mOptionCount - mFirstVisible : 0;
+  if (VisibleCount > UI_MAX_ROWS) {
+    VisibleCount = UI_MAX_ROWS;
+  }
   if (VisibleCount == 0) {
     if (mFont != NULL) {
       DrawTextToken (STRING_TOKEN (STR_NO_BOOT_OPTIONS), 48, 140, COLOR_MUTED, COLOR_PANEL);
@@ -443,15 +453,16 @@ DrawUi (
     }
   } else {
     for (Index = 0; Index < VisibleCount; ++Index) {
+      OptionIndex = mFirstVisible + Index;
       RowY = UI_LIST_TOP + Index * UI_ROW_HEIGHT;
-      PanelBackground = (Index == mSelected) ? COLOR_SELECTED : COLOR_PANEL;
+      PanelBackground = (OptionIndex == mSelected) ? COLOR_SELECTED : COLOR_PANEL;
       FillRect (32, RowY, 576, 38, PanelBackground);
-      UnicodeSPrint (Line, sizeof (Line), L"%02u  %.48s", Index + 1, mOptions[Index].Description);
+      UnicodeSPrint (Line, sizeof (Line), L"%02u  %.48s", OptionIndex + 1, mOptions[OptionIndex].Description);
       if (mFont != NULL) {
         DrawText (Line, 48, RowY + 10, COLOR_TEXT, PanelBackground);
       } else {
         PrintAt (5, 8 + Index * 2,
-                 Index == mSelected ? EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+                 OptionIndex == mSelected ? EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
                                     : EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK),
                  Line);
       }
@@ -498,8 +509,8 @@ HandlePointerClick (
   if ((Y >= UI_LIST_TOP) && (Y < UI_LIST_TOP + UI_MAX_ROWS * UI_ROW_HEIGHT)) {
     UINTN Row;
     Row = (Y - UI_LIST_TOP) / UI_ROW_HEIGHT;
-    if (Row < mOptionCount) {
-      mSelected = Row;
+    if (mFirstVisible + Row < mOptionCount) {
+      mSelected = mFirstVisible + Row;
     }
     return;
   }
@@ -542,7 +553,6 @@ UefiMain (
   UINTN PointerX;
   UINTN PointerY;
   BOOLEAN HavePointer;
-  EFI_STRING Title;
 
   mHiiHandle = HiiAddPackages (&mSetupPackageGuid, ImageHandle, MineRISCraftSetupAppStrings, NULL);
   if (mHiiHandle == NULL) {
@@ -566,9 +576,17 @@ UefiMain (
       if (Key.ScanCode == SCAN_ESC) {
         break;
       } else if (Key.ScanCode == SCAN_UP) {
-        if (mSelected > 0) --mSelected;
+        if (mSelected > 0) {
+          --mSelected;
+          if (mSelected < mFirstVisible) mFirstVisible = mSelected;
+        }
       } else if (Key.ScanCode == SCAN_DOWN) {
-        if ((mSelected + 1) < mOptionCount) ++mSelected;
+        if ((mSelected + 1) < mOptionCount) {
+          ++mSelected;
+          if (mSelected >= mFirstVisible + UI_MAX_ROWS) {
+            mFirstVisible = mSelected - UI_MAX_ROWS + 1;
+          }
+        }
       } else if (Key.ScanCode == SCAN_F2) {
         ToggleLanguage ();
       } else if (Key.ScanCode == SCAN_F5) {
