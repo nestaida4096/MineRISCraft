@@ -111,6 +111,15 @@ public final class RiscVFirmwareBundle {
         }
     }
 
+    /** Creates a bundle with a validated persistent UEFI variable-store image. */
+    public RiscVFirmwareBundle withVariables(byte[] variableImage) {
+        Objects.requireNonNull(variableImage, "variableImage");
+        if (variableImage.length != FirmwareFlashDevice.IMAGE_SIZE) {
+            throw new IllegalArgumentException("UEFI variable store must be exactly 32 MiB.");
+        }
+        return new RiscVFirmwareBundle(opensbi.clone(), edk2Code.clone(), variableImage.clone());
+    }
+
     public byte[] opensbiImage() {
         return opensbi.clone();
     }
