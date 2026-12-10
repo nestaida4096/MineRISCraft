@@ -31,7 +31,7 @@ public final class VmThumbnailCache {
             ResourceLocation textureId = Minecraft.getInstance().getTextureManager()
                     .register("mineriscraft_vm_" + guestId.toString().replace('-', '_'), texture);
             ResourceLocation previous = TEXTURES.put(guestId, textureId);
-            if (previous != null) {
+            if (previous != null && !previous.equals(textureId)) {
                 Minecraft.getInstance().getTextureManager().release(previous);
             }
         } catch (IOException ignored) {
