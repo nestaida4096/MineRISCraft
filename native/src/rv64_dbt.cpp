@@ -36,10 +36,10 @@ llvm::Value* field_ptr(llvm::IRBuilder<>& b,llvm::Value* s,llvm::Type* i8,std::s
  return b.CreateInBoundsGEP(i8,s,llvm::ConstantInt::get(llvm::Type::getInt64Ty(b.getContext()),off));
 }
 llvm::Value* load64(llvm::IRBuilder<>& b,llvm::Value* s,llvm::Type* i8,llvm::Type* i64,std::size_t off){
- return b.CreateLoad(i64,b.CreateBitCast(field_ptr(b,s,i8,off),llvm::PointerType::getUnqual(i64)));
+ return b.CreateLoad(i64,b.CreateBitCast(field_ptr(b,s,i8,off),llvm::PointerType::getUnqual(b.getContext())));
 }
 void store64(llvm::IRBuilder<>& b,llvm::Value* s,llvm::Type* i8,llvm::Type* i64,std::size_t off,llvm::Value* v){
- b.CreateStore(v,b.CreateBitCast(field_ptr(b,s,i8,off),llvm::PointerType::getUnqual(i64)));
+ b.CreateStore(v,b.CreateBitCast(field_ptr(b,s,i8,off),llvm::PointerType::getUnqual(b.getContext())));
 }
 }
 struct Rv64Dbt::Impl {
@@ -62,7 +62,7 @@ struct Rv64Dbt::Impl {
   }
   auto owner=std::make_unique<llvm::LLVMContext>();auto& c=*owner;
   auto m=std::make_unique<llvm::Module>("rv64_tb",c);m->setDataLayout(jit->getDataLayout());m->setTargetTriple(triple);
-  auto* i8=llvm::Type::getInt8Ty(c);auto* i64=llvm::Type::getInt64Ty(c);auto* ptr=llvm::PointerType::getUnqual(i8);
+  auto* i8=llvm::Type::getInt8Ty(c);auto* i64=llvm::Type::getInt64Ty(c);auto* ptr=llvm::PointerType::getUnqual(c);
   auto* ft=llvm::FunctionType::get(i64,{ptr},false);const auto name="rv64_tb_"+std::to_string(symbol_id++);
   auto* f=llvm::Function::Create(ft,llvm::Function::ExternalLinkage,name,m.get());auto* arg=f->getArg(0);
   auto* entry=llvm::BasicBlock::Create(c,"entry",f);llvm::IRBuilder<> b(entry);
