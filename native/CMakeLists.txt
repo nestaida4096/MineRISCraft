@@ -36,3 +36,8 @@ add_executable(rv64-dbt-tests tests/rv64_dbt_tests.cpp)
 target_compile_features(rv64-dbt-tests PRIVATE cxx_std_20)
 target_link_libraries(rv64-dbt-tests PRIVATE mineriscraft_rv64_dbt)
 add_test(NAME rv64-dbt-tests COMMAND rv64-dbt-tests)
+
+add_executable(rv64-dbt-c-api-tests tests/rv64_dbt_c_api_tests.cpp)
+target_compile_features(rv64-dbt-c-api-tests PRIVATE cxx_std_20)
+target_link_libraries(rv64-dbt-c-api-tests PRIVATE mineriscraft_rv64_dbt_c)
+add_test(NAME rv64-dbt-c-api-tests COMMAND rv64-dbt-c-api-tests)
