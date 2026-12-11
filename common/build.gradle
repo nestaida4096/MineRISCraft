@@ -37,3 +37,18 @@ tasks.register("benchmarkVmTraces", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.SednaVmTraceBenchmark"
 }
+
+tasks.register("benchmarkVmProfile", JavaExec) {
+    group = "verification"
+    description = "Records a Java Flight Recorder profile of the Sedna RV64 interpreter hot path."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.SednaVmBenchmark"
+
+    def profileFile = layout.buildDirectory.file("reports/benchmarks/sedna-hotpath.jfr").get().asFile
+    doFirst {
+        profileFile.parentFile.mkdirs()
+    }
+    jvmArgs "-XX:StartFlightRecording=filename=${profileFile},settings=profile,dumponexit=true"
+    args "100000000", "1000000000", "250000"
+}
