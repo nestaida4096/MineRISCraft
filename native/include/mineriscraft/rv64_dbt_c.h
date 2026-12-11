@@ -27,7 +27,7 @@ typedef struct mcrv64_cpu_state {
     uint64_t retired;
     uint8_t halted;
     uint8_t stop_requested;
-    uint32_t exit_reason;
+    uint32_t exit_reason;\n    uint64_t fault_pc;\n    uint64_t fault_value;\n    uint32_t exception_cause;\n    uint32_t fault_instruction;
 } mcrv64_cpu_state;
 
 MCRV64_API mcrv64_dbt* mcrv64_dbt_create(void);
