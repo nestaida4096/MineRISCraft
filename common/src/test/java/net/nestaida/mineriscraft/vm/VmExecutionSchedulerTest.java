@@ -23,19 +23,19 @@ class VmExecutionSchedulerTest {
             return new VmExecutionScheduler.BatchResult(maximum, false);
         }));
 
-        var result = scheduler.tick(10, 50_000);
-        assertEquals(50_000, result.executedInstructions());
-        assertEquals(50_000, first.get() + second.get());
+        var result = scheduler.tick(10, 500_000);
+        assertEquals(500_000, result.executedInstructions());
+        assertEquals(500_000, first.get() + second.get());
         assertEquals(0, scheduler.budget().remainingInstructions());
-        assertEquals(25_000, first.get());
-        assertEquals(25_000, second.get());
+        assertEquals(250_000, first.get());
+        assertEquals(250_000, second.get());
         assertEquals(1, scheduler.metrics().ticks());
         assertTrue(scheduler.metrics().totalTickNanos() > 0);
         assertTrue(scheduler.metrics().totalExecutorNanos() > 0);
         assertTrue(scheduler.metrics().totalExecutorNanos() <= scheduler.metrics().totalTickNanos());
 
-        assertEquals(0, scheduler.tick(10, 50_000).executedInstructions());
-        assertEquals(50_000, scheduler.tick(11, 50_000).executedInstructions());
+        assertEquals(0, scheduler.tick(10, 500_000).executedInstructions());
+        assertEquals(500_000, scheduler.tick(11, 500_000).executedInstructions());
     }
 
     @Test
