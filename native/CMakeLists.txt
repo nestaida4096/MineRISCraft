@@ -16,7 +16,7 @@ target_compile_features(mineriscraft_rv64_dbt PUBLIC cxx_std_20)
 target_include_directories(mineriscraft_rv64_dbt PUBLIC include)
 llvm_map_components_to_libnames(LLVM_LIBS Core OrcJIT ExecutionEngine RuntimeDyld native Passes Support)
 target_link_libraries(mineriscraft_rv64_dbt PRIVATE ${LLVM_LIBS})
-set_target_properties(mineriscraft_rv64_dbt PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(mineriscraft_rv64_dbt PROPERTIES\n    POSITION_INDEPENDENT_CODE ON\n    OUTPUT_NAME mineriscraft_rv64_dbt_core)
 
 add_library(mineriscraft_rv64_dbt_c SHARED src/rv64_dbt_c.cpp)
 target_compile_features(mineriscraft_rv64_dbt_c PUBLIC cxx_std_20)
