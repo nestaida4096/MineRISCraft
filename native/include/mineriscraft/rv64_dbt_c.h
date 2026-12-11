@@ -1,0 +1,50 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(_WIN32)
+  #if defined(MINERISCRAFT_DBT_C_EXPORTS)
+    #define MCRV64_API __declspec(dllexport)
+  #else
+    #define MCRV64_API __declspec(dllimport)
+  #endif
+#else
+  #define MCRV64_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct mcrv64_dbt mcrv64_dbt;
+
+typedef struct mcrv64_cpu_state {
+    uint64_t x[32];
+    uint8_t* ram;
+    uint64_t ram_base;
+    uint64_t ram_size;
+    uint64_t pc;
+    uint64_t retired;
+    uint8_t halted;
+    uint8_t stop_requested;
+    uint32_t exit_reason;
+} mcrv64_cpu_state;
+
+MCRV64_API mcrv64_dbt* mcrv64_dbt_create(void);
+MCRV64_API void mcrv64_dbt_destroy(mcrv64_dbt* dbt);
+
+/* Returns 0 on success, -1 on error. executed receives the exact retired count. */
+MCRV64_API int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
+        uint64_t instruction_budget, uint64_t* executed,
+        char* error_message, size_t error_capacity);
+
+MCRV64_API void mcrv64_dbt_request_stop(mcrv64_dbt* dbt);
+MCRV64_API void mcrv64_dbt_clear_stop(mcrv64_dbt* dbt);
+MCRV64_API void mcrv64_dbt_invalidate_range(mcrv64_dbt* dbt,
+        uint64_t address, uint64_t size);
+MCRV64_API void mcrv64_dbt_invalidate_all(mcrv64_dbt* dbt);
+MCRV64_API size_t mcrv64_dbt_cached_blocks(const mcrv64_dbt* dbt);
+
+#ifdef __cplusplus
+}
+#endif
