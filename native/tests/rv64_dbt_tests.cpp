@@ -93,6 +93,37 @@ int main() try {
     require(s.x[1]==3&&s.x[2]==6&&s.x[31]==0&&s.x[0]==0,
             "cross-block SSA values and PHI merge");
 
+    // Illegal instructions are returned as precise guest exception exits.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00100093U);  // ADDI x1,x0,1
+    emit(ram,4,0xffffffffU);  // illegal opcode
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=8;s.pc=base;
+    require(dbt.run(s,8)==1&&s.retired==1,"illegal instruction precise retired count");
+    require(s.pc==base+4&&s.fault_pc==base+4&&s.fault_instruction==0xffffffffU,
+            "illegal instruction precise fault PC and bits");
+    require(s.exception_cause==2
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::GuestException),
+            "illegal instruction exception cause");
+
+    // An instruction fetch beyond RAM is surfaced after the preceding JAL.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0080006fU); // JAL x0,+8
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=4;s.pc=base;
+    require(dbt.run(s,4)==1&&s.retired==1,"instruction access fault retired count");
+    require(s.pc==base+8&&s.fault_pc==base+8&&s.exception_cause==1,
+            "instruction access fault precise state");
+
+    // IALIGN=32 without C: a two-byte-aligned target is an address-misaligned fault.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0020006fU); // JAL x0,+2
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=64;s.pc=base;
+    require(dbt.run(s,4)==1&&s.retired==1,"misaligned target retired count");
+    require(s.pc==base+2&&s.fault_pc==base+2&&s.exception_cause==0,
+            "instruction address misaligned precise state");
+
     std::cout<<"rv64-dbt-tests: PASS\n";return 0;
 } catch(const std::exception& e) {
     std::cerr<<"rv64-dbt-tests: FAIL: "<<e.what()<<'\n';return 1;
