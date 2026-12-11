@@ -72,6 +72,27 @@ int main() try {
     s.pc=base;s.retired=0;s.x[1]=0;s.x[2]=0;
     require(dbt.run(s,10)==10&&s.retired==10,"direct chained dispatch retired count");
     require(s.pc==base+12&&s.x[1]==1&&s.x[2]==3,"direct chained dispatch state");
+    // Warm all three blocks, then execute a cached branch diamond as one
+    // LLVM region. The loop carries x1/x31 across blocks and merges x2 at entry.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00108093U);
+    emit(ram,4,0xffff8f93U);
+    emit(ram,8,0x000f9663U);
+    emit(ram,12,0x00308113U);
+    emit(ram,16,0xff1ff06fU);
+    emit(ram,20,0x00508113U);
+    emit(ram,24,0xfe9ff06fU);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[31]=3;
+    require(dbt.run(s,15)==15&&s.pc==base&&s.x[1]==3&&s.x[2]==6&&s.x[31]==0,
+            "warm multi-block branch diamond");
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[31]=3;
+    require(dbt.cached_blocks()==3,"all branch successors cached");
+    require(dbt.run(s,15)==15&&s.retired==15&&s.pc==base,
+            "single-region multi-block retired count");
+    require(s.x[1]==3&&s.x[2]==6&&s.x[31]==0&&s.x[0]==0,
+            "cross-block SSA values and PHI merge");
+
     std::cout<<"rv64-dbt-tests: PASS\n";return 0;
 } catch(const std::exception& e) {
     std::cerr<<"rv64-dbt-tests: FAIL: "<<e.what()<<'\n';return 1;
