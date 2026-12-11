@@ -9,7 +9,7 @@ package net.nestaida.mineriscraft.vm;
 public final class SednaVmBenchmark {
     private static final int DEFAULT_WARMUP_INSTRUCTIONS = 20_000_000;
     private static final int DEFAULT_MEASURE_INSTRUCTIONS = 50_000_000;
-    private static final int DEFAULT_BATCH_SIZE = 100_000;
+    private static final int DEFAULT_BATCH_SIZE = 250_000;
 
     private SednaVmBenchmark() {
     }
