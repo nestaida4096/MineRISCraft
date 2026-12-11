@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class VmExecutionSchedulerTest {
     @Test
     void executesBatchesFairlyAndEnforcesSharedInstructionLimit() {
-        VmResourceLimits limits = new VmResourceLimits(2, 2, 128, 256, 50_000, 1024, 1024);
+        VmResourceLimits limits = new VmResourceLimits(2, 2, 128, 256, 500_000, 1024, 1024);
         VmExecutionScheduler scheduler = new VmExecutionScheduler(limits);
         AtomicInteger first = new AtomicInteger();
         AtomicInteger second = new AtomicInteger();
