@@ -145,6 +145,15 @@ int main() try {
     require(s.pc==base+2&&s.fault_pc==base+2&&s.exception_cause==0,
             "instruction address misaligned precise state");
 
+    // A 16-bit encoding is identified from its first halfword even at RAM end.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    ram[0]=0x01;ram[1]=0x00; // C.NOP encoding; C extension is unavailable.
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=2;s.pc=base;
+    require(dbt.run(s,1)==0&&s.retired==0,"compressed instruction not retired");
+    require(s.exception_cause==2&&s.fault_instruction==1&&s.fault_pc==base,
+            "compressed instruction illegal exception");
+
     // A stop requested concurrently is observed at an instruction boundary.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
