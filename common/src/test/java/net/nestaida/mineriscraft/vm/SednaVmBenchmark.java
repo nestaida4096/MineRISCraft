@@ -1,5 +1,11 @@
 package net.nestaida.mineriscraft.vm;
 
+import jdk.jfr.Recording;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+
 /**
  * Manual, deterministic interpreter/JIT warm-up benchmark.
  *
@@ -14,7 +20,7 @@ public final class SednaVmBenchmark {
     private SednaVmBenchmark() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         int warmupInstructions = argument(args, 0, DEFAULT_WARMUP_INSTRUCTIONS);
         int measureInstructions = argument(args, 1, DEFAULT_MEASURE_INSTRUCTIONS);
         int batchSize = argument(args, 2, DEFAULT_BATCH_SIZE);
@@ -47,9 +53,33 @@ public final class SednaVmBenchmark {
             long warmupRetired = vm.instructionsRetired() - warmupStart;
 
             long measuredStart = vm.instructionsRetired();
-            long started = System.nanoTime();
-            runInstructions(vm, measureInstructions, batchSize);
-            long elapsedNanos = System.nanoTime() - started;
+            long started;
+            long elapsedNanos;
+            if (args.length > 3) {
+                Path profileFile = Path.of(args[3]).toAbsolutePath();
+                Path parent = profileFile.getParent();
+                if (parent != null) {
+                    java.nio.file.Files.createDirectories(parent);
+                }
+                try (Recording recording = new Recording()) {
+                    recording.enable("jdk.ExecutionSample")
+                            .withPeriod(Duration.ofMillis(1))
+                            .withStackTrace();
+                    recording.enable("jdk.ObjectAllocationSample").withStackTrace();
+                    recording.start();
+                    started = System.nanoTime();
+                    runInstructions(vm, measureInstructions, batchSize);
+                    elapsedNanos = System.nanoTime() - started;
+                    recording.stop();
+                    recording.dump(profileFile);
+                }
+                System.out.println("jfrFile=" + profileFile);
+                System.out.println("jfrWindow=measured-instruction-loop-only");
+            } else {
+                started = System.nanoTime();
+                runInstructions(vm, measureInstructions, batchSize);
+                elapsedNanos = System.nanoTime() - started;
+            }
             long measuredRetired = vm.instructionsRetired() - measuredStart;
 
             double seconds = elapsedNanos / 1_000_000_000.0;
