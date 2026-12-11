@@ -9,11 +9,15 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Support/TargetSelect.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -47,11 +51,22 @@ struct Rv64Dbt::Impl {
  std::unique_ptr<llvm::orc::LLJIT> jit;
  std::unordered_map<std::uint64_t,Block> cache;
  std::string triple;
+ std::string dump_directory;
  std::uint64_t symbol_id{};
  Impl(){
   if(llvm::InitializeNativeTarget()||llvm::InitializeNativeTargetAsmPrinter()||llvm::InitializeNativeTargetAsmParser())throw std::runtime_error("LLVM host target init failed");
   auto j=llvm::orc::LLJITBuilder().create();if(!j)throw std::runtime_error("LLJIT creation failed: "+error_text(j.takeError()));
   jit=std::move(*j);triple=llvm::sys::getDefaultTargetTriple();
+  if(const auto* dir=std::getenv("MINE_RV64_DBT_DUMP_DIR");dir&&*dir){
+   dump_directory=dir;std::filesystem::create_directories(dump_directory);
+   auto object_id=std::make_shared<std::uint64_t>(0);const auto output_dir=dump_directory;
+   jit->getObjTransformLayer().setTransform([object_id,output_dir](std::unique_ptr<llvm::MemoryBuffer> object){
+    const auto path=output_dir+"/jit-"+std::to_string((*object_id)++)+".o";
+    std::ofstream out(path,std::ios::binary);
+    if(out)out.write(object->getBufferStart(),static_cast<std::streamsize>(object->getBufferSize()));
+    return std::move(object);
+   });
+  }
  }
  Block compile(const CpuState& s){
   const auto start=s.pc;std::vector<std::uint32_t> insns;insns.reserve(Rv64Dbt::max_block_instructions);auto scan=start;
@@ -103,7 +118,13 @@ struct Rv64Dbt::Impl {
   b.CreateRet(ci(insns.size()));
   llvm::LoopAnalysisManager lam;llvm::FunctionAnalysisManager fam;llvm::CGSCCAnalysisManager cgam;llvm::ModuleAnalysisManager mam;
   llvm::PassBuilder pb;pb.registerModuleAnalyses(mam);pb.registerCGSCCAnalyses(cgam);pb.registerFunctionAnalyses(fam);pb.registerLoopAnalyses(lam);pb.crossRegisterProxies(lam,fam,cgam,mam);
+  if(!dump_directory.empty()){
+   std::ofstream ir(dump_directory+"/"+name+".pre.ll");if(ir)m->print(ir,nullptr);
+  }
   auto pipeline=pb.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);pipeline.run(*m,mam);
+  if(!dump_directory.empty()){
+   std::ofstream ir(dump_directory+"/"+name+".opt.ll");if(ir)m->print(ir,nullptr);
+  }
   llvm::orc::ThreadSafeContext tsc(std::move(owner));
   if(auto e=jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(m),std::move(tsc))))throw std::runtime_error("ORC add module failed: "+error_text(std::move(e)));
   auto sym=jit->lookup(name);if(!sym)throw std::runtime_error("ORC lookup failed: "+error_text(sym.takeError()));
