@@ -1,0 +1,65 @@
+#include "mineriscraft/rv64_dbt_c.h"
+
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+}
+
+int main() try {
+    constexpr std::uint64_t base = 0x80000000ULL;
+    std::vector<std::uint8_t> ram(64);
+    const std::uint32_t code[] = {0x00700093U, 0xffdff06fU}; // ADDI x1,x0,7; JAL x0,-4
+    for (unsigned n = 0; n < 2; ++n) {
+        for (unsigned byte = 0; byte < 4; ++byte) {
+            ram[n * 4 + byte] = static_cast<std::uint8_t>(code[n] >> (byte * 8));
+        }
+    }
+
+    mcrv64_dbt* dbt = mcrv64_dbt_create();
+    require(dbt != nullptr, "C ABI DBT construction");
+    mcrv64_cpu_state state{};
+    state.ram = ram.data();
+    state.ram_base = base;
+    state.ram_size = ram.size();
+    state.pc = base;
+
+    std::uint64_t executed = 0;
+    char error[256]{};
+    mcrv64_dbt_request_stop(dbt);
+    int status = mcrv64_dbt_run(dbt, &state, 2, &executed, error, sizeof(error));
+    require(status == 0 && executed == 0
+            && state.exit_reason == 2 && state.stop_requested == 1,
+            "C ABI precise stop request");
+    mcrv64_dbt_clear_stop(dbt);
+    status = mcrv64_dbt_run(dbt, &state, 2, &executed, error, sizeof(error));
+    if (status != 0) {
+        mcrv64_dbt_destroy(dbt);
+        throw std::runtime_error(error);
+    }
+    require(executed == 2 && state.retired == 2, "C ABI exact retired count");
+    require(state.x[1] == 7 && state.pc == base, "C ABI architectural state");
+    require(mcrv64_dbt_cached_blocks(dbt) == 1, "C ABI translation cache");
+    mcrv64_dbt_invalidate_range(dbt, base + 1, 1);
+    require(mcrv64_dbt_cached_blocks(dbt) == 0, "C ABI range invalidation");
+
+    ram[0]=0xff;ram[1]=0xff;ram[2]=0xff;ram[3]=0xff;
+    state.pc=base;state.retired=0;
+    mcrv64_dbt_invalidate_all(dbt);
+    status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
+    require(status==0&&executed==0&&state.exit_reason==4
+            &&state.exception_cause==2&&state.fault_pc==base
+            &&state.fault_instruction==0xffffffffU,
+            "C ABI precise guest exception metadata");
+    mcrv64_dbt_destroy(dbt);
+    std::cout << "rv64-dbt-c-api-tests: PASS\n";
+    return 0;
+} catch (const std::exception& exception) {
+    std::cerr << "rv64-dbt-c-api-tests: FAIL: " << exception.what() << '\n';
+    return 1;
+}

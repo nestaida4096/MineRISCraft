@@ -1,67 +1,102 @@
 # RV64 native DBT prototype
 
-This backend is isolated from the Minecraft runtime and Sedna. Its purpose is to validate the dynamic translation model and measure it independently before integration.
+This backend is isolated from Minecraft and the existing Sedna execution path. It validates a native RV64 translation engine before any VM integration. Sedna remains the reference/fallback engine.
 
-## Requirements
+## Requirements and build
 
 - CMake 3.20+
 - C++20 compiler
 - LLVM 18+ development package with ORC JIT and native target components
 
-On Ubuntu, configure using the LLVM CMake package:
-
-```bash
+~~~bash
 cmake -S native -B native/build -DLLVM_DIR="$(llvm-config-18 --cmakedir)" -DCMAKE_BUILD_TYPE=Release
 cmake --build native/build --parallel
 ctest --test-dir native/build --output-on-failure
-```
+~~~
 
-Run deterministic workloads corresponding to the Java/Sedna baselines:
+The equivalent opt-in Gradle task is:
 
-```bash
+~~~bash
+gradle :common:testNativeDbt -PllvmDir="$(llvm-config-18 --cmakedir)"
+~~~
+
+## Benchmarks
+
+~~~bash
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000
-native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --trace
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --mixed
-```
+native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --trace
+native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --region
+~~~
 
-Translation and warm-up are excluded from the measured interval. Native block dispatch and retired-state accounting are included. The benchmark validates exact retirement count, PC, x0 and expected integer registers. Synthetic results are not a claim about Linux performance.
+The --region workload has three guest blocks, a conditional diamond and a loop.
+It is specifically intended to verify direct edges between cached blocks and
+register-value merging at the loop header. It compares the final architectural
+state against an independent scalar reference.
 
-## Implemented subset
+Translation and warm-up are excluded from the measured interval. Native region
+execution and retirement accounting are included. The linear --trace workload
+is an optimizer stress case: LLVM can combine repeated additions, so its MIPS
+result is not a measure of one host operation per guest instruction. Synthetic
+MIPS results do not establish Linux or Minecraft workload performance.
 
-RV64I integer operations: ADDI, XORI, ORI, ANDI, SLLI, SRLI, SRAI, ADD, SUB, XOR, OR, AND, SLL, SRL, SRA, LUI, AUIPC, JAL, JALR, BEQ, BNE, BLT, BGE, BLTU and BGEU.
+## Translation and execution model
 
-RV64C, loads/stores, CSR, privileged instructions, MMU, interrupts, atomics, self-modifying-code tracking and Java integration are not yet included. Unsupported instructions fail explicitly.
+- Guest blocks are decoded and cached by guest PC.
+- All cached blocks are emitted into one LLVM function as a control-flow graph.
+- Known branch targets and fallthroughs are direct LLVM basic-block edges.
+- Guest integer registers and the local PC/retired counters are represented by
+  allocas that LLVM's O2 pipeline promotes to SSA values and PHI nodes across
+  block boundaries and loops.
+- CpuState is committed only at region exits: instruction budget, host stop
+  request, or a transfer to an untranslated guest PC.
+- A guard runs before every guest instruction. A budget may end inside a
+  translation block without executing past the requested count.
+- Host stop requests are polled with acquire atomic loads at guest instruction
+  boundaries. Use request_stop and clear_stop; do not write the flag from
+  another thread directly.
+- Rebuilding a region uses an ORC resource tracker and releases the previous
+  region's JIT resources rather than retaining every dispatcher generation.
 
-## Execution model
+Guest code writes must be reported through invalidate_range(address, size)
+or invalidate_all(). Range invalidation removes every cached block whose
+instruction bytes overlap the written range, then rebuilds the region. The
+engine does not intercept arbitrary writes to the RAM pointer; the future
+Minecraft memory-bus/JNI adapter must notify it for every executable-memory
+write, including DMA/device writes and page-table/code aliasing where relevant.
 
-The decoder emits translation blocks ending at a control-flow instruction or the maximum block length. Guest integer registers remain LLVM SSA values within a block; LLVM O2 lowers the IR through ORC LLJIT to host machine code. Blocks are cached by guest PC. A generated LLVM dispatcher switches on guest PC and makes direct calls to already-compiled block functions. It runs across known successor blocks without returning to the C++ hash-map lookup for each block. If execution reaches an uncached PC, it returns to C++, compiles that block, and rebuilds the dispatcher. Each block still commits its architectural registers to CpuState; cross-block host-register retention is a separate optimization and is not yet implemented.
+## Current ISA and platform boundaries
 
-Guest code writes require `invalidate_all()`. The prototype currently uses flat identity-mapped RAM and 32-bit instruction fetches.
+Implemented translation subset: RV64I integer register/immediate ALU
+operations, LUI, AUIPC, JAL, JALR, and conditional branches (BEQ, BNE, BLT,
+BGE, BLTU, BGEU). RV64C, loads/stores, CSR, privileged instructions, MMU,
+architectural interrupt/trap entry, atomics, and device access are not yet
+implemented. Illegal encodings, instruction access faults and instruction
+address misalignment produce precise exception exits; privilege/MMU trap entry
+remains a platform responsibility.
 
-## Benchmark interpretation and code-generation inspection
+A host stop request provides a precise instruction-boundary exit so the VM
+scheduler can arbitrate an interrupt or stop. It is not itself architectural
+RISC-V interrupt delivery. Privileged trap state and exception delegation must
+be implemented by the platform integration before this engine can boot Linux.
 
-The `--mixed` workload executes a 16-instruction loop containing dependent ADDI,
-XOR, SLLI, ADD, SRLI, AND, OR, SUB and a conditional BNE. Its full register
-state and final PC are checked against an independent scalar reference. Counts
-and batch sizes must align to the workload's translation-block size. A requested
-batch is rounded down to a whole block.
+## IR and machine-code inspection
 
-The `--trace` workload is intentionally a linear-ALU stress case. LLVM may
-combine its repeated additions, so its MIPS number is a translated guest-work
-throughput result, not a measure of one host operation per guest instruction.
-Do not use it alone as evidence of general RV64 execution speed.
-
-To capture pre- and post-optimization LLVM IR and the native object emitted by
-ORC, run:
-
-```bash
+~~~bash
 mkdir -p native/build/jit-dump
-MINE_RV64_DBT_DUMP_DIR="$PWD/native/build/jit-dump" \
-  native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --mixed
-llvm-objdump -d --demangle --no-show-raw-insn native/build/jit-dump/*.o
-```
+MINE_RV64_DBT_DUMP_DIR="$PWD/native/build/jit-dump" native/build/rv64-dbt-benchmark 1000000 10000000 250000 --region
+/usr/lib/llvm-18/bin/llvm-objdump -d --demangle --no-show-raw-insn native/build/jit-dump/*.o
+~~~
 
-Each translated block produces `rv64_tb_N.pre.ll`, `rv64_tb_N.opt.ll`,
-and a `jit-N.o` object. Compare the two IR files to see LLVM's transformations;
-use the disassembly to inspect the host instructions. Object capture is opt-in
-and has no intended effect on normal benchmark runs.
+The dump contains pre- and post-optimization region IR plus the ORC-generated
+host object. For the region workload, inspect the optimized IR for PHI nodes
+and the disassembly for direct branches between guest blocks. A region may
+still spill values under host register pressure; SSA continuity does not mean
+every guest register remains in a physical host register at all times.
+
+## Minecraft integration preparation
+
+See [INTEGRATION.md](INTEGRATION.md) for the C ABI/JNI boundary, memory
+coherency contract, scheduler/interrupt handoff, native-library packaging, and
+the staged Sedna fallback strategy. No production Minecraft execution path is
+switched to this prototype yet.

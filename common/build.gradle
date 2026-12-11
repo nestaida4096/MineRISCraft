@@ -65,3 +65,35 @@ tasks.register("benchmarkVmTraceProfile", JavaExec) {
     }
     args "100000000", "1000000000", "250000", profileFile.absolutePath
 }
+
+/*
+ * Native DBT is opt-in. Ordinary Minecraft/Java builds and the Sedna fallback
+ * must not require CMake, LLVM, or a native compiler.
+ */
+tasks.register("configureNativeDbt", Exec) {
+    group = "build"
+    description = "Configures the standalone LLVM ORC RV64 DBT."
+    workingDir rootProject.projectDir
+    def configureArgs = ["cmake", "-S", "native", "-B", "native/build",
+                         "-DCMAKE_BUILD_TYPE=Release"]
+    if (project.hasProperty("llvmDir")) {
+        configureArgs.add("-DLLVM_DIR=" + project.property("llvmDir"))
+    }
+    commandLine configureArgs
+}
+
+tasks.register("buildNativeDbt", Exec) {
+    group = "build"
+    description = "Builds the opt-in native RV64 DBT and its C ABI shared library."
+    dependsOn tasks.named("configureNativeDbt")
+    workingDir rootProject.projectDir
+    commandLine "cmake", "--build", "native/build", "--parallel"
+}
+
+tasks.register("testNativeDbt", Exec) {
+    group = "verification"
+    description = "Runs the native DBT CTest suite."
+    dependsOn tasks.named("buildNativeDbt")
+    workingDir rootProject.projectDir
+    commandLine "ctest", "--test-dir", "native/build", "--output-on-failure"
+}

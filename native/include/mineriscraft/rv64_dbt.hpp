@@ -5,6 +5,14 @@
 #include <string>
 
 namespace mineriscraft::dbt {
+enum class ExitReason : std::uint32_t {
+    None = 0,
+    BudgetExhausted = 1,
+    StopRequested = 2,
+    UntranslatedTarget = 3,
+    GuestException = 4
+};
+
 struct CpuState {
     std::uint64_t x[32]{};
     std::uint8_t* ram{};
@@ -13,6 +21,12 @@ struct CpuState {
     std::uint64_t pc{};
     std::uint64_t retired{};
     bool halted{};
+    std::uint8_t stop_requested{};
+    std::uint32_t exit_reason{};
+    std::uint64_t fault_pc{};
+    std::uint64_t fault_value{};
+    std::uint32_t exception_cause{};
+    std::uint32_t fault_instruction{};
 };
 
 class Rv64Dbt final {
@@ -25,11 +39,17 @@ public:
     Rv64Dbt(Rv64Dbt&&) noexcept;
     Rv64Dbt& operator=(Rv64Dbt&&) noexcept;
 
-    // Executes exactly instruction_count instructions. The count must end at a
-    // translation-block boundary; partial blocks are never executed.
+    // Executes at most instruction_count instructions and returns the exact
+    // number retired. Execution may stop early at a host stop request or halt.
     std::uint64_t run(CpuState& state, std::uint64_t instruction_count);
-    // Call after modifying guest code. Compiled code is reclaimed at destruction.
+
+    // Call after guest RAM writes. Range invalidation removes every translated
+    // block whose instruction bytes overlap [address, address + size).
+    void request_stop(CpuState& state) noexcept;
+    void clear_stop(CpuState& state) noexcept;
+    void invalidate_range(std::uint64_t address, std::uint64_t size);
     void invalidate_all();
+
     [[nodiscard]] std::size_t cached_blocks() const noexcept;
     [[nodiscard]] const std::string& host_triple() const noexcept;
 private:
