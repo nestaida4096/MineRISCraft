@@ -120,6 +120,13 @@ int main() try {
             &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::GuestException),
             "illegal instruction exception cause");
 
+    // Rewriting the faulting instruction must invalidate its cached fault stub.
+    emit(ram,4,0x00900113U); // ADDI x2,x0,9
+    dbt.invalidate_range(base+4,4);
+    s.pc=base+4;
+    require(dbt.run(s,1)==1&&s.x[2]==9&&s.pc==base+8,
+            "fault-site invalidation and successful retranslation");
+
     // An instruction fetch beyond RAM is surfaced after the preceding JAL.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
