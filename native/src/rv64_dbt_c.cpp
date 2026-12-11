@@ -27,7 +27,7 @@ void copy_in(mineriscraft::dbt::CpuState& destination, const mcrv64_cpu_state& s
     destination.halted = source.halted != 0;
     std::atomic_ref<std::uint8_t>(destination.stop_requested)
             .store(source.stop_requested, std::memory_order_release);
-    destination.exit_reason = source.exit_reason;
+    destination.exit_reason = source.exit_reason;\n    destination.fault_pc = source.fault_pc;\n    destination.fault_value = source.fault_value;\n    destination.exception_cause = source.exception_cause;\n    destination.fault_instruction = source.fault_instruction;\n    destination.fault_pc = source.fault_pc;\n    destination.fault_value = source.fault_value;\n    destination.exception_cause = source.exception_cause;\n    destination.fault_instruction = source.fault_instruction;
 }
 
 void copy_out(mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& destination) {
