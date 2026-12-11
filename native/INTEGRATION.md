@@ -37,6 +37,12 @@ CpuState for each call and copies them back at return. This is intentional:
 the API remains independent of the Java object layout. The guest RAM pointer
 is borrowed only for the duration of execution and is not owned by the DBT.
 
+The C ABI state structure is copied field-by-field; it is not reinterpreted as
+the C++ CpuState type. Its stop_requested byte is output-only. Requests must
+use mcrv64_dbt_request_stop / mcrv64_dbt_clear_stop so the active native run
+uses atomic safe-point polling. exit_reason values and supported synchronous
+exception causes are documented in rv64_dbt_c.h.
+
 ## Sedna integration sequence
 
 1. Add a Java NativeRv64Dbt owner and JNI adapter without changing SednaVm.
