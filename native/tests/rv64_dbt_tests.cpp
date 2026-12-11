@@ -96,6 +96,17 @@ int main() try {
     require(s.x[1]==3&&s.x[2]==6&&s.x[31]==0&&s.x[0]==0,
             "cross-block SSA values and PHI merge");
 
+    // Invalidate only the taken arm, rewrite it, and ensure the next
+    // translation observes new guest bytes while retaining unrelated blocks.
+    dbt.invalidate_range(base+20,4);
+    require(dbt.cached_blocks()==2,"range invalidation preserves non-overlapping blocks");
+    emit(ram,20,0x00908113U); // changed taken arm: ADDI x2,x1,9
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[31]=2;
+    require(dbt.run(s,10)==10&&s.retired==10,"execute rewritten branch arm");
+    require(s.x[1]==2&&s.x[2]==5&&s.x[31]==0,
+            "rewritten code observed and original fallthrough retained");
+    require(dbt.cached_blocks()==3,"rewritten block retranslated");
+
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
