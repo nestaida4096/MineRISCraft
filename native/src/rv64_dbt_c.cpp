@@ -25,8 +25,10 @@ void copy_in(mineriscraft::dbt::CpuState& destination, const mcrv64_cpu_state& s
     destination.pc = source.pc;
     destination.retired = source.retired;
     destination.halted = source.halted != 0;
+    // Stop requests are controlled through the handle API, not copied from
+    // an unsynchronized byte in the caller-owned state structure.
     std::atomic_ref<std::uint8_t>(destination.stop_requested)
-            .store(source.stop_requested, std::memory_order_release);
+            .store(0, std::memory_order_release);
     destination.exit_reason = source.exit_reason;\n    destination.fault_pc = source.fault_pc;\n    destination.fault_value = source.fault_value;\n    destination.exception_cause = source.exception_cause;\n    destination.fault_instruction = source.fault_instruction;\n    destination.fault_pc = source.fault_pc;\n    destination.fault_value = source.fault_value;\n    destination.exception_cause = source.exception_cause;\n    destination.fault_instruction = source.fault_instruction;
 }
 
