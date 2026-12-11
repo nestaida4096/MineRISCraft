@@ -163,7 +163,7 @@ int main() try {
     require(dbt.run(s,2)==2,"warm asynchronous stop loop");
     s.pc=base;s.retired=0;s.x[1]=0;s.stop_requested=0;
     std::thread stopper([&dbt,&s] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
         dbt.request_stop(s);
     });
     const auto interrupted = dbt.run(s, UINT64_MAX);
