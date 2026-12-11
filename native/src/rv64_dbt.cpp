@@ -628,7 +628,10 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
         const auto block_size = iterator->second.byte_size;
         const auto block_end = block_size > std::numeric_limits<std::uint64_t>::max() - block_start
                 ? std::numeric_limits<std::uint64_t>::max() : block_start + block_size;
-        if (address < block_end && block_start < end) {
+        const bool overlaps_translated_bytes = address < block_end && block_start < end;
+        const bool overlaps_fault_site = iterator->second.fault
+                && iterator->second.fault_pc >= address && iterator->second.fault_pc < end;
+        if (overlaps_translated_bytes || overlaps_fault_site) {
             iterator = impl_->cache.erase(iterator);
             changed = true;
         } else {
