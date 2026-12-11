@@ -82,6 +82,12 @@ physical-memory write path, with device DMA routed through the same observer.
 If the Sedna memory abstraction cannot expose all writes, the native engine
 must not execute code from memory regions with unobservable writers.
 
+Guest RAM must not be mutated concurrently with mcrv64_dbt_run. An asynchronous
+writer must request a stop, wait until the native run has returned, perform the
+write, invalidate the affected physical range, and only then resume execution.
+The C ABI serializes run and invalidation calls, but it cannot serialize an
+external raw-pointer write that bypasses the adapter.
+
 ## Scheduler and state contract
 
 - A call executes at most the requested instruction budget.
