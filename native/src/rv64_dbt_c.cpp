@@ -87,6 +87,7 @@ int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
 
     std::lock_guard<std::mutex> lock(dbt->run_mutex);
     copy_in(dbt->active_state, *state);
+    const auto starting_retired = dbt->active_state.retired;
     dbt->active.store(&dbt->active_state, std::memory_order_release);
     if (dbt->pending_stop.exchange(false, std::memory_order_acq_rel)) {
         dbt->engine.request_stop(dbt->active_state);
@@ -99,11 +100,13 @@ int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         if (error_message && error_capacity) error_message[0] = '\0';
         return 0;
     } catch (const std::exception& exception) {
+        *executed = dbt->active_state.retired - starting_retired;
         copy_out(dbt->active_state, *state);
         dbt->active.store(nullptr, std::memory_order_release);
         write_error(error_message, error_capacity, exception.what());
         return -1;
     } catch (...) {
+        *executed = dbt->active_state.retired - starting_retired;
         copy_out(dbt->active_state, *state);
         dbt->active.store(nullptr, std::memory_order_release);
         write_error(error_message, error_capacity, "unknown native DBT failure");
