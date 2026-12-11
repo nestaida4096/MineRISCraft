@@ -17,6 +17,7 @@
 #include <llvm/Support/TargetSelect.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -247,9 +248,14 @@ struct Rv64Dbt::Impl {
                 builder.CreateStore(constant(builder, guest_pc), pc_slot);
                 auto* executed = builder.CreateLoad(i64, executed_slot);
                 auto* within_budget = builder.CreateICmpULT(executed, budget);
-                auto* stop_byte = load_integer(builder, state, i8, i8,
-                        offsetof(CpuState, stop_requested));
-                auto* no_stop = builder.CreateICmpEQ(stop_byte, llvm::ConstantInt::get(i8, 0));
+                auto* stop_address = builder.CreateBitCast(
+                        field_ptr(builder, state, i8, offsetof(CpuState, stop_requested)),
+                        llvm::PointerType::getUnqual(context));
+                auto* stop_load = builder.CreateLoad(i8, stop_address);
+                stop_load->setAtomic(llvm::AtomicOrdering::Acquire);
+                stop_load->setAlignment(llvm::Align(1));
+                auto* no_stop = builder.CreateICmpEQ(
+                        stop_load, llvm::ConstantInt::get(i8, 0));
                 auto* may_execute = builder.CreateAnd(within_budget, no_stop);
                 auto* execute = llvm::BasicBlock::Create(context,
                         "execute." + std::to_string(guest_pc), function);
@@ -395,9 +401,14 @@ struct Rv64Dbt::Impl {
         store_integer(builder, state, i8, i64, offsetof(CpuState, retired),
                 builder.CreateAdd(retired_base, executed_total));
 
+        auto* stop_address_at_exit = builder.CreateBitCast(
+                field_ptr(builder, state, i8, offsetof(CpuState, stop_requested)),
+                llvm::PointerType::getUnqual(context));
+        auto* stop_load_at_exit = builder.CreateLoad(i8, stop_address_at_exit);
+        stop_load_at_exit->setAtomic(llvm::AtomicOrdering::Acquire);
+        stop_load_at_exit->setAlignment(llvm::Align(1));
         auto* stop_at_exit = builder.CreateICmpNE(
-                load_integer(builder, state, i8, i8, offsetof(CpuState, stop_requested)),
-                llvm::ConstantInt::get(i8, 0));
+                stop_load_at_exit, llvm::ConstantInt::get(i8, 0));
         auto* budget_at_exit = builder.CreateICmpUGE(executed_total, budget);
         auto* reason = builder.CreateSelect(stop_at_exit,
                 llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(ExitReason::StopRequested)),
@@ -486,7 +497,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
 
     std::uint64_t total = 0;
     while (total < instruction_count && !state.halted) {
-        if (state.stop_requested) {
+        if (std::atomic_ref<std::uint8_t>(state.stop_requested).load(std::memory_order_acquire) != 0) {
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::StopRequested);
             break;
         }
@@ -511,6 +522,14 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
         }
     }
     return total;
+}
+
+void Rv64Dbt::request_stop(CpuState& state) noexcept {
+    std::atomic_ref<std::uint8_t>(state.stop_requested).store(1, std::memory_order_release);
+}
+
+void Rv64Dbt::clear_stop(CpuState& state) noexcept {
+    std::atomic_ref<std::uint8_t>(state.stop_requested).store(0, std::memory_order_release);
 }
 
 void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
