@@ -87,13 +87,15 @@ void reference_mixed(CpuState& s, std::uint64_t iterations) {
 int main(int argc, char** argv) try {
     const auto warm = argc > 1 ? std::stoull(argv[1]) : 100'000'000ULL;
     const auto measure = argc > 2 ? std::stoull(argv[2]) : 1'000'000'000ULL;
-    const auto batch = argc > 3 ? std::stoull(argv[3]) : 250'000ULL;
+    const auto requested_batch = argc > 3 ? std::stoull(argv[3]) : 250'000ULL;
     const std::string mode = argc > 4 ? argv[4] : "--integer";
     const bool mixed = mode == "--mixed";
     const bool trace = mode == "--trace";
     if (mode != "--integer" && !mixed && !trace) throw std::invalid_argument("mode must be --integer, --mixed, or --trace");
-    if (!warm || !measure || !batch) throw std::invalid_argument("counts must be positive");
+    if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
     const auto block_size = mixed ? 16ULL : (trace ? 256ULL : 4ULL);
+    const auto batch = requested_batch - requested_batch % block_size;
+    if (!batch) throw std::invalid_argument("batch is smaller than one translation block");
     if (warm % block_size || measure % block_size || batch % block_size)
         throw std::invalid_argument("warmup, measured and batch counts must be multiples of the workload block size");
 
