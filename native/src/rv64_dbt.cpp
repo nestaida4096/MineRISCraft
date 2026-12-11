@@ -79,6 +79,34 @@ std::int64_t imm_j(std::uint32_t instruction) {
     return sext(value, 21);
 }
 
+bool valid_encoding(std::uint32_t instruction) {
+    const unsigned opcode = instruction & 0x7fU;
+    const unsigned funct3 = (instruction >> 12) & 7U;
+    const unsigned funct7 = instruction >> 25;
+    switch (opcode) {
+        case 0x13U:
+            switch (funct3) {
+                case 0: case 4: case 6: case 7: return true;
+                case 1: return (instruction >> 26) == 0;
+                case 5: return (instruction >> 26) == 0 || (instruction >> 26) == 0x10U;
+                default: return false;
+            }
+        case 0x33U:
+            switch (funct3) {
+                case 0: return funct7 == 0 || funct7 == 0x20U;
+                case 4: case 6: case 7: case 1: return funct7 == 0;
+                case 5: return funct7 == 0 || funct7 == 0x20U;
+                default: return false;
+            }
+        case 0x37U: case 0x17U: case 0x6fU: return true;
+        case 0x67U: return funct3 == 0;
+        case 0x63U:
+            return funct3 == 0 || funct3 == 1 || funct3 == 4
+                    || funct3 == 5 || funct3 == 6 || funct3 == 7;
+        default: return false;
+    }
+}
+
 llvm::Value* field_ptr(llvm::IRBuilder<>& builder, llvm::Value* state,
         llvm::Type* i8, std::size_t offset) {
     auto* index = llvm::ConstantInt::get(llvm::Type::getInt64Ty(builder.getContext()), offset);
@@ -104,6 +132,11 @@ struct Rv64Dbt::Impl {
     struct Block {
         std::vector<std::uint32_t> instructions;
         std::uint64_t byte_size{};
+        bool fault{};
+        std::uint64_t fault_pc{};
+        std::uint64_t fault_value{};
+        std::uint32_t fault_instruction{};
+        std::uint32_t exception_cause{};
     };
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
@@ -149,16 +182,32 @@ struct Rv64Dbt::Impl {
         Block block;
         auto pc = state.pc;
         while (block.instructions.size() < Rv64Dbt::max_block_instructions) {
-            const auto instruction = fetch32(state, pc);
-            if ((instruction & 3U) != 3U) {
-                throw std::runtime_error("RV64C is not implemented");
+            if ((pc & 3U) != 0) {
+                block.fault = true;
+                block.fault_pc = pc;
+                block.fault_value = pc;
+                block.exception_cause = 0; // Instruction address misaligned.
+                break;
+            }
+            std::uint32_t instruction = 0;
+            try {
+                instruction = fetch32(state, pc);
+            } catch (const std::exception&) {
+                block.fault = true;
+                block.fault_pc = pc;
+                block.fault_value = pc;
+                block.exception_cause = 1; // Instruction access fault.
+                break;
+            }
+            if ((instruction & 3U) != 3U || !valid_encoding(instruction)) {
+                block.fault = true;
+                block.fault_pc = pc;
+                block.fault_value = instruction;
+                block.fault_instruction = instruction;
+                block.exception_cause = 2; // Illegal instruction.
+                break;
             }
             const auto opcode = instruction & 0x7fU;
-            if (opcode != 0x13U && opcode != 0x33U && opcode != 0x37U
-                    && opcode != 0x17U && opcode != 0x63U && opcode != 0x6fU
-                    && opcode != 0x67U) {
-                throw std::runtime_error("unsupported RV64 instruction " + std::to_string(instruction));
-            }
             block.instructions.push_back(instruction);
             pc += 4;
             if (opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U) {
@@ -204,10 +253,13 @@ struct Rv64Dbt::Impl {
         auto* retired_slot = builder.CreateAlloca(i64, nullptr, "guest.retired");
         auto* initial_retired = load_integer(builder, state, i8, i64, offsetof(CpuState, retired));
         auto* executed_slot = builder.CreateAlloca(i64, nullptr, "region.executed");
+        auto* exit_reason_slot = builder.CreateAlloca(i32, nullptr, "region.exit.reason");
         auto* initial_pc = load_integer(builder, state, i8, i64, offsetof(CpuState, pc));
         builder.CreateStore(initial_pc, pc_slot);
         builder.CreateStore(initial_retired, retired_slot);
         builder.CreateStore(llvm::ConstantInt::get(i64, 0), executed_slot);
+        builder.CreateStore(llvm::ConstantInt::get(i32,
+                static_cast<std::uint32_t>(ExitReason::UntranslatedTarget)), exit_reason_slot);
 
         std::unordered_map<std::uint64_t, llvm::BasicBlock*> guest_blocks;
         for (const auto& item : cache) {
@@ -382,7 +434,34 @@ struct Rv64Dbt::Impl {
                 builder.CreateStore(ci(guest_pc), pc_slot);
             }
 
-            if (!terminated) {
+            if (!terminated && block.fault) {
+                builder.CreateStore(constant(builder, block.fault_pc), pc_slot);
+                auto* executed_at_fault = builder.CreateLoad(i64, executed_slot);
+                auto* within_budget = builder.CreateICmpULT(executed_at_fault, budget);
+                auto* stop_address = builder.CreateBitCast(
+                        field_ptr(builder, state, i8, offsetof(CpuState, stop_requested)),
+                        llvm::PointerType::getUnqual(context));
+                auto* stop_load = builder.CreateLoad(i8, stop_address);
+                stop_load->setAtomic(llvm::AtomicOrdering::Acquire);
+                stop_load->setAlignment(llvm::Align(1));
+                auto* no_stop = builder.CreateICmpEQ(stop_load, llvm::ConstantInt::get(i8, 0));
+                auto* may_raise = builder.CreateAnd(within_budget, no_stop);
+                auto* fault_block = llvm::BasicBlock::Create(context,
+                        "guest.fault." + std::to_string(block.fault_pc), function);
+                builder.CreateCondBr(may_raise, fault_block, exit);
+                builder.SetInsertPoint(fault_block);
+                store_integer(builder, state, i8, i64, offsetof(CpuState, fault_pc),
+                        constant(builder, block.fault_pc));
+                store_integer(builder, state, i8, i64, offsetof(CpuState, fault_value),
+                        constant(builder, block.fault_value));
+                store_integer(builder, state, i8, i32, offsetof(CpuState, exception_cause),
+                        llvm::ConstantInt::get(i32, block.exception_cause));
+                store_integer(builder, state, i8, i32, offsetof(CpuState, fault_instruction),
+                        llvm::ConstantInt::get(i32, block.fault_instruction));
+                builder.CreateStore(llvm::ConstantInt::get(i32,
+                        static_cast<std::uint32_t>(ExitReason::GuestException)), exit_reason_slot);
+                builder.CreateBr(exit);
+            } else if (!terminated) {
                 const auto successor = guest_start + block.byte_size;
                 builder.CreateStore(constant(builder, successor), pc_slot);
                 const auto found = guest_blocks.find(successor);
@@ -412,11 +491,12 @@ struct Rv64Dbt::Impl {
         auto* stop_at_exit = builder.CreateICmpNE(
                 stop_load_at_exit, llvm::ConstantInt::get(i8, 0));
         auto* budget_at_exit = builder.CreateICmpUGE(executed_total, budget);
+        auto* default_reason = builder.CreateLoad(i32, exit_reason_slot);
         auto* reason = builder.CreateSelect(stop_at_exit,
                 llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(ExitReason::StopRequested)),
                 builder.CreateSelect(budget_at_exit,
                     llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(ExitReason::BudgetExhausted)),
-                    llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(ExitReason::UntranslatedTarget))));
+                    default_reason));
         store_integer(builder, state, i8, i32, offsetof(CpuState, exit_reason), reason);
         builder.CreateRet(executed_total);
 
@@ -517,8 +597,12 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             throw std::runtime_error("translation region exceeded instruction budget");
         }
         total += executed;
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)) {
+            break;
+        }
         if (!executed) {
-            if (state.stop_requested || state.halted) break;
+            if (std::atomic_ref<std::uint8_t>(state.stop_requested)
+                    .load(std::memory_order_acquire) != 0 || state.halted) break;
             if (impl_->cache.find(state.pc) == impl_->cache.end()) continue;
             throw std::runtime_error("native region made no progress");
         }
