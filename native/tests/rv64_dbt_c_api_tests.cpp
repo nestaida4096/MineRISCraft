@@ -47,6 +47,15 @@ int main() try {
     require(mcrv64_dbt_cached_blocks(dbt) == 1, "C ABI translation cache");
     mcrv64_dbt_invalidate_range(dbt, base + 1, 1);
     require(mcrv64_dbt_cached_blocks(dbt) == 0, "C ABI range invalidation");
+
+    ram[0]=0xff;ram[1]=0xff;ram[2]=0xff;ram[3]=0xff;
+    state.pc=base;state.retired=0;
+    mcrv64_dbt_invalidate_all(dbt);
+    status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
+    require(status==0&&executed==0&&state.exit_reason==4
+            &&state.exception_cause==2&&state.fault_pc==base
+            &&state.fault_instruction==0xffffffffU,
+            "C ABI precise guest exception metadata");
     mcrv64_dbt_destroy(dbt);
     std::cout << "rv64-dbt-c-api-tests: PASS\n";
     return 0;
