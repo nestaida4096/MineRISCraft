@@ -30,6 +30,13 @@ std::uint32_t enc_b(int imm, unsigned rs2, unsigned rs1, unsigned funct3) {
            (((u >> 1U) & 0xfU) << 8U) | (((u >> 11U) & 1U) << 7U) | 0x63U;
 }
 
+std::uint32_t enc_j(int imm, unsigned rd = 0) {
+    const auto u = static_cast<std::uint32_t>(imm) & 0x1fffffU;
+    return (((u >> 20U) & 1U) << 31U) | (((u >> 1U) & 0x3ffU) << 21U)
+            | (((u >> 11U) & 1U) << 20U) | (((u >> 12U) & 0xffU) << 12U)
+            | (rd << 7U) | 0x6fU;
+}
+
 void run_exact(Rv64Dbt& dbt, CpuState& s, std::uint64_t count, std::uint64_t batch) {
     const auto start = s.retired;
     while (s.retired - start < count) {
@@ -59,6 +66,29 @@ void build_mixed(std::vector<std::uint8_t>& ram) {
         enc_b(-60, 0, 31, 1)                       // bne x31,x0,-60
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i) put32(ram, i * 4, code[i]);
+}
+
+void build_region(std::vector<std::uint8_t>& ram) {
+    // Three cached guest blocks form a loop with a conditional diamond.
+    // Both branch successors jump back to the entry, forcing cross-block
+    // register PHIs in the generated native region.
+    put32(ram, 0, enc_i(1, 1, 0, 1));       // addi x1,x1,1
+    put32(ram, 4, enc_i(0xfff, 31, 0, 31)); // addi x31,x31,-1
+    put32(ram, 8, enc_b(12, 0, 31, 1));    // bne x31,x0,+12
+    put32(ram, 12, enc_i(3, 1, 0, 2));     // fallthrough: addi x2,x1,3
+    put32(ram, 16, enc_j(-16));            // jal x0,entry
+    put32(ram, 20, enc_i(5, 1, 0, 2));     // taken: addi x2,x1,5
+    put32(ram, 24, enc_j(-24));            // jal x0,entry
+}
+
+void reference_region(CpuState& s, std::uint64_t iterations) {
+    for (std::uint64_t i = 0; i < iterations; ++i) {
+        ++s.x[1];
+        --s.x[31];
+        s.x[2] = s.x[31] == 0 ? s.x[1] + 3 : s.x[1] + 5;
+    }
+    s.pc = base;
+    s.x[0] = 0;
 }
 
 void reference_mixed(CpuState& s, std::uint64_t iterations) {
@@ -91,9 +121,10 @@ int main(int argc, char** argv) try {
     const std::string mode = argc > 4 ? argv[4] : "--integer";
     const bool mixed = mode == "--mixed";
     const bool trace = mode == "--trace";
-    if (mode != "--integer" && !mixed && !trace) throw std::invalid_argument("mode must be --integer, --mixed, or --trace");
+    const bool region = mode == "--region";
+    if (mode != "--integer" && !mixed && !trace && !region) throw std::invalid_argument("mode must be --integer, --mixed, or --trace");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
-    const auto block_size = mixed ? 16ULL : (trace ? 256ULL : 4ULL);
+    const auto block_size = mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL));
     const auto batch = requested_batch - requested_batch % block_size;
     if (!batch) throw std::invalid_argument("batch is smaller than one translation block");
     if (warm % block_size || measure % block_size || batch % block_size)
@@ -117,7 +148,7 @@ int main(int argc, char** argv) try {
     state.ram_base = base;
     state.ram_size = ram.size();
     state.pc = base;
-    if (mixed) state.x[31] = (warm + measure) / block_size;
+    if (mixed || region) state.x[31] = (warm + measure) / block_size;
 
     Rv64Dbt dbt;
     run_exact(dbt, state, warm, batch);
