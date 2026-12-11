@@ -9,7 +9,8 @@ enum class ExitReason : std::uint32_t {
     None = 0,
     BudgetExhausted = 1,
     StopRequested = 2,
-    UntranslatedTarget = 3
+    UntranslatedTarget = 3,
+    GuestException = 4
 };
 
 struct CpuState {
