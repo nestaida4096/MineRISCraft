@@ -37,6 +37,18 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,3)==3&&s.retired==3,"conditional branch retired count");
     require(s.pc==base+16&&s.x[3]==0&&s.x[0]==0,"conditional branch target and skipped instruction");
+    // Compile both sides of a branch, then exercise the cached native dispatcher.
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00100093U);  // ADDI x1,x0,1
+    emit(ram,4,0x00108463U);  // BEQ x1,x1,+8 -> base+12
+    emit(ram,12,0x00208113U); // ADDI x2,x1,2
+    emit(ram,16,0xffdff06fU); // JAL x0,-4 -> base+12
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.pc==base+12,"compile first chained block");
+    require(dbt.run(s,2)==2&&s.pc==base+12,"compile second chained block");
+    s.pc=base;s.retired=0;s.x[1]=0;s.x[2]=0;
+    require(dbt.run(s,10)==10&&s.retired==10,"direct chained dispatch retired count");
+    require(s.pc==base+12&&s.x[1]==1&&s.x[2]==3,"direct chained dispatch state");
     std::cout<<"rv64-dbt-tests: PASS\n";return 0;
 } catch(const std::exception& e) {
     std::cerr<<"rv64-dbt-tests: FAIL: "<<e.what()<<'\n';return 1;
