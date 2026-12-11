@@ -122,7 +122,7 @@ int main(int argc, char** argv) try {
     const bool mixed = mode == "--mixed";
     const bool trace = mode == "--trace";
     const bool region = mode == "--region";
-    if (mode != "--integer" && !mixed && !trace && !region) throw std::invalid_argument("mode must be --integer, --mixed, or --trace");
+    if (mode != "--integer" && !mixed && !trace && !region) throw std::invalid_argument("mode must be --integer, --mixed, --trace, or --region");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
     const auto block_size = mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL));
     const auto batch = requested_batch - requested_batch % block_size;
@@ -133,6 +133,8 @@ int main(int argc, char** argv) try {
     std::vector<std::uint8_t> ram(4096);
     if (mixed) {
         build_mixed(ram);
+    } else if (region) {
+        build_region(ram);
     } else if (trace) {
         for (std::size_t i = 0; i < 255; ++i) put32(ram, i * 4, 0x00108093U);
         put32(ram, 255 * 4, 0xc05ff06fU); // JAL x0,-1020
@@ -166,6 +168,9 @@ int main(int argc, char** argv) try {
     if (mixed) {
         expected.x[31] = total / block_size;
         reference_mixed(expected, total / block_size);
+    } else if (region) {
+        expected.x[31] = total / block_size;
+        reference_region(expected, total / block_size);
     } else {
         const auto loops = total / block_size;
         expected.x[1] = loops * (trace ? 255ULL : 1ULL);
