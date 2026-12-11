@@ -28,6 +28,27 @@ int main() try {
     require(dbt.cached_blocks()==1,"translation cache");
     dbt.invalidate_all();require(dbt.cached_blocks()==0,"cache invalidation");
 
+    // A budget may end in the middle of a translated block without overshooting.
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.retired==2,"partial block budget count");
+    require(s.pc==base+8&&s.x[1]==5&&s.x[2]==7,"partial block architectural state");
+    require(dbt.run(s,3)==3&&s.retired==5,"resume partial block");
+    require(s.pc==base&&s.x[3]==12&&s.x[4]==5,"partial block resume results");
+
+    // Stop requests are observed before the next guest instruction.
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.stop_requested=true;
+    require(dbt.run(s,10)==0&&s.retired==0&&s.pc==base,"precise host stop point");
+    require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
+            "stop exit reason");
+    s.stop_requested=false;
+
+    // Range invalidation removes a block when any byte of its instruction span is written.
+    dbt.invalidate_all();
+    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1,"compile block for range invalidation");
+    dbt.invalidate_range(base+2,1);
+    require(dbt.cached_blocks()==0,"overlapping code range invalidation");
+
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5
     emit(ram,4,0x00500113U);  // ADDI x2,x0,5
