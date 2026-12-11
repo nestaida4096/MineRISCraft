@@ -14,7 +14,7 @@ import java.time.Duration;
  */
 public final class SednaVmTraceBenchmark {
     private static final int PAGE_BYTES = 4096;
-    private static final int INSTRUCTIONS_PER_TRACE = PAGE_BYTES / 4;
+    private static final int INSTRUCTIONS_PER_TRACE = 256;
     private static final int ADDI_INSTRUCTIONS_PER_TRACE = INSTRUCTIONS_PER_TRACE - 1;
     private static final int DEFAULT_BATCH_SIZE = 262_144;
     private static final int DEFAULT_WARMUP_INSTRUCTIONS = 20_971_520;
@@ -115,8 +115,8 @@ public final class SednaVmTraceBenchmark {
         for (int i = 0; i < ADDI_INSTRUCTIONS_PER_TRACE; i++) {
             buffer.putInt(0x00108093);
         }
-        // jal x0, -4092: return from the end of this page to its first instruction.
-        buffer.putInt(0x804ff06f);
+        // jal x0, -1020: return from the end of this 256-instruction trace.
+        buffer.putInt(0xc05ff06f);
         return buffer.array();
     }
 
