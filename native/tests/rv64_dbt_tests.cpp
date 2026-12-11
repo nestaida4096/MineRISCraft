@@ -1,4 +1,5 @@
 #include "mineriscraft/rv64_dbt.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
