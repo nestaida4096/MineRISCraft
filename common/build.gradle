@@ -29,3 +29,11 @@ tasks.named("sourcesJar") {
 tasks.named("remapSourcesJar") {
     archiveClassifier.set("common-sources")
 }
+
+tasks.register("benchmarkVmTraces", JavaExec) {
+    group = "verification"
+    description = "Runs a long straight-line Sedna trace benchmark to isolate branch dispatch overhead."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.SednaVmTraceBenchmark"
+}
