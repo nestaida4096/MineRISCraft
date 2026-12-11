@@ -184,7 +184,7 @@ int main(int argc, char** argv) try {
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
-              << "\nworkload=" << (mixed ? "mixed-dependent-alu-branch" : (trace ? "linear-alu-trace" : "integer-loop"))
+              << "\nworkload=" << (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop")))
               << "\nwarmupInstructions=" << warm << "\nmeasuredInstructions=" << retired
               << "\nbatchInstructions=" << batch << "\nblockInstructions=" << block_size
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
