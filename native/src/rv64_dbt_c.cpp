@@ -47,6 +47,10 @@ void copy_out(mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& destination
     destination.stop_requested = std::atomic_ref<std::uint8_t>(
             source.stop_requested).load(std::memory_order_acquire);
     destination.exit_reason = source.exit_reason;
+    destination.fault_pc = source.fault_pc;
+    destination.fault_value = source.fault_value;
+    destination.exception_cause = source.exception_cause;
+    destination.fault_instruction = source.fault_instruction;
 }
 
 void write_error(char* destination, size_t capacity, const char* message) {
