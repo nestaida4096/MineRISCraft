@@ -273,7 +273,7 @@ struct Rv64Dbt::Impl {
             initial_switch->addCase(llvm::ConstantInt::get(i64, item.first), item.second);
         }
 
-        auto constant = [i64](llvm::IRBuilder<>& b, std::uint64_t value) -> llvm::Constant* {
+        auto constant = [i64](llvm::IRBuilder<>& b, std::uint64_t value) -> llvm::ConstantInt* {
             return llvm::ConstantInt::get(i64, value);
         };
         auto load_register = [&](llvm::IRBuilder<>& b, unsigned index) -> llvm::Value* {
@@ -324,7 +324,7 @@ struct Rv64Dbt::Impl {
                 const unsigned funct7 = instruction >> 25;
                 auto* lhs = load_register(builder, rs1);
                 auto* rhs = load_register(builder, rs2);
-                auto ci = [&](std::uint64_t value) -> llvm::Constant* {
+                auto ci = [&](std::uint64_t value) -> llvm::ConstantInt* {
                     return constant(builder, value);
                 };
 
