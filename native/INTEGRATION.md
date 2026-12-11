@@ -11,7 +11,7 @@ self-modifying-code and memory-coherency tests described below.
 A C ABI shared library is now built as mineriscraft_rv64_dbt. The exported
 header is native/include/mineriscraft/rv64_dbt_c.h. It deliberately avoids
 exposing C++ classes, LLVM types, STL containers, or exceptions across the ABI.
-The C ABI reports errors through a return code and caller-owned error buffer.
+The C ABI reports host/API errors through a return code and caller-owned error buffer. Guest exceptions are successful precise exits, identified by exit_reason and the fault metadata fields.
 
 ## Proposed JNI adapter
 
@@ -80,7 +80,7 @@ must not execute code from memory regions with unobservable writers.
 - The returned retired count is exact; partial execution is valid on stop.
 - Registers, PC and retired count are committed at every native exit.
 - x0 is always zero.
-- A stop request is polled at each guest instruction boundary.
+- A stop request is polled atomically at each guest instruction boundary.\n- Illegal instruction, instruction access fault and instruction-address\n  misalignment return a precise guest exception exit without retiring the faulting instruction.
 - The scheduler owns interrupt arbitration and trap entry.
 - The DBT must not hold Java locks while executing guest code.
 - Native handles are closed before their RAM owner or classloader is released.
@@ -104,7 +104,7 @@ GitHub Actions remain opt-in; no automatic CI workflow is introduced by this pla
 - Multi-block region tests prove direct control-flow edges and PHI-based register
   merges, including loops and both sides of conditional branches.
 - Arbitrary instruction budgets stop exactly at the requested guest instruction.
-- Stop requests from another host thread produce a precise PC and retired count.
+- Stop requests from another host thread produce a precise PC and retired count.\n- Illegal instruction, instruction access fault and instruction-address\n  misalignment produce precise fault metadata and do not retire the faulting instruction.
 - Code range invalidation covers partial overlap, multiple blocks and a block
   whose bytes are changed while another block remains cached.
 - Differential tests match Sedna on every supported instruction and control-flow
