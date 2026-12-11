@@ -1,8 +1,11 @@
 #include "mineriscraft/rv64_dbt.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 using mineriscraft::dbt::CpuState;
 using mineriscraft::dbt::Rv64Dbt;
@@ -123,6 +126,25 @@ int main() try {
     require(dbt.run(s,4)==1&&s.retired==1,"misaligned target retired count");
     require(s.pc==base+2&&s.fault_pc==base+2&&s.exception_cause==0,
             "instruction address misaligned precise state");
+
+    // A stop requested concurrently is observed at an instruction boundary.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00108093U);  // ADDI x1,x1,1
+    emit(ram,4,0xffdff06fU); // JAL x0,-4
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2,"warm asynchronous stop loop");
+    s.pc=base;s.retired=0;s.x[1]=0;s.stop_requested=0;
+    std::thread stopper([&dbt,&s] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        dbt.request_stop(s);
+    });
+    const auto interrupted = dbt.run(s, UINT64_MAX);
+    stopper.join();
+    require(interrupted>0&&s.retired==interrupted,"asynchronous stop exact retired count");
+    require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
+            "asynchronous stop exit reason");
+    require(s.pc==base||s.pc==base+4,"asynchronous stop instruction boundary");
 
     std::cout<<"rv64-dbt-tests: PASS\n";return 0;
 } catch(const std::exception& e) {
