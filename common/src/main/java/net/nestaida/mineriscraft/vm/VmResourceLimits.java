@@ -25,11 +25,11 @@ public record VmResourceLimits(
     }
 
     /**
-     * Conservative initial defaults for a shared Minecraft server.
+     * High-throughput defaults for a single guest on a dedicated execution worker.
      * One active, single-vCPU guest is allowed until profiling justifies more.
      */
     public static VmResourceLimits multiplayerDefaults() {
         return new VmResourceLimits(1, 1, 512, 512,
-                5_000_000, 2L * 1024 * 1024, 256L * 1024);
+                50_000_000, 2L * 1024 * 1024, 256L * 1024);
     }
 }
