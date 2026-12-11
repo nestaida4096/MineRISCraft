@@ -27,11 +27,14 @@ public final class SednaVmTraceBenchmark {
         int warmupInstructions = argument(args, 0, DEFAULT_WARMUP_INSTRUCTIONS);
         int measureInstructions = argument(args, 1, DEFAULT_MEASURE_INSTRUCTIONS);
         int batchSize = argument(args, 2, DEFAULT_BATCH_SIZE);
-        if (warmupInstructions < 4 || measureInstructions < 4 || batchSize < 4
-                || (warmupInstructions & 3) != 0 || (measureInstructions & 3) != 0
+        if (warmupInstructions < INSTRUCTIONS_PER_TRACE
+                || measureInstructions < INSTRUCTIONS_PER_TRACE || batchSize < 4
+                || warmupInstructions % INSTRUCTIONS_PER_TRACE != 0
+                || measureInstructions % INSTRUCTIONS_PER_TRACE != 0
                 || (batchSize & 3) != 0) {
             throw new IllegalArgumentException(
-                    "Warmup, measurement and batch sizes must be positive multiples of four.");
+                    "Warmup and measurement counts must be positive multiples of the trace length; "
+                            + "batch size must be a positive multiple of four.");
         }
 
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
