@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +32,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -141,6 +143,8 @@ struct Rv64Dbt::Impl {
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
+    std::unordered_set<std::uint64_t> region_blocks;
+    static constexpr std::size_t max_region_blocks = 128;
     std::string triple;
     std::string dump_directory;
     std::uint64_t region_id{};
@@ -218,7 +222,35 @@ struct Rv64Dbt::Impl {
         return block;
     }
 
-    void rebuild_region() {
+    void rebuild_region(std::uint64_t entry_pc) {
+        // Build a bounded reachable region. Large guest programs are split into
+        // native regions instead of recompiling the entire cache.
+        std::unordered_set<std::uint64_t> selected_blocks;
+        std::deque<std::uint64_t> pending{entry_pc};
+        while (!pending.empty() && selected_blocks.size() < max_region_blocks) {
+            const auto guest_pc = pending.front();
+            pending.pop_front();
+            const auto found = cache.find(guest_pc);
+            if (found == cache.end() || !selected_blocks.insert(guest_pc).second) {
+                continue;
+            }
+            const auto& decoded = found->second;
+            if (decoded.fault || decoded.instructions.empty()) {
+                continue;
+            }
+            const auto last = decoded.instructions.back();
+            const auto opcode = last & 0x7fU;
+            if (opcode == 0x63U) {
+                pending.push_back(guest_pc + imm_b(last));
+                pending.push_back(guest_pc + decoded.byte_size);
+            } else if (opcode == 0x6fU) {
+                pending.push_back(guest_pc + imm_j(last));
+            } else if (opcode == 0x67U) {
+                for (const auto& cached : cache) pending.push_back(cached.first);
+            } else {
+                pending.push_back(guest_pc + decoded.byte_size);
+            }
+        }
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -262,9 +294,9 @@ struct Rv64Dbt::Impl {
                 static_cast<std::uint32_t>(ExitReason::UntranslatedTarget)), exit_reason_slot);
 
         std::unordered_map<std::uint64_t, llvm::BasicBlock*> guest_blocks;
-        for (const auto& item : cache) {
-            guest_blocks.emplace(item.first, llvm::BasicBlock::Create(
-                    context, "guest." + std::to_string(item.first), function));
+        for (const auto guest_pc : selected_blocks) {
+            guest_blocks.emplace(guest_pc, llvm::BasicBlock::Create(
+                    context, "guest." + std::to_string(guest_pc), function));
         }
 
         auto* initial_switch = builder.CreateSwitch(initial_pc, exit,
@@ -289,9 +321,8 @@ struct Rv64Dbt::Impl {
             b.CreateStore(b.CreateAdd(current, llvm::ConstantInt::get(i64, 1)), executed_slot);
         };
 
-        for (const auto& item : cache) {
-            const auto guest_start = item.first;
-            const auto& block = item.second;
+        for (const auto guest_start : selected_blocks) {
+            const auto& block = cache.at(guest_start);
             builder.SetInsertPoint(guest_blocks.at(guest_start));
             std::uint64_t guest_pc = guest_start;
             bool terminated = false;
@@ -551,11 +582,13 @@ struct Rv64Dbt::Impl {
             }
         }
         region_tracker = std::move(tracker);
+        region_blocks = std::move(selected_blocks);
         region = new_region;
     }
 
     void clear_region() {
         region = nullptr;
+        region_blocks.clear();
         if (region_tracker) {
             if (auto error = region_tracker->remove()) {
                 llvm::consumeError(std::move(error));
@@ -587,7 +620,9 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
         if (found == impl_->cache.end()) {
             auto decoded = impl_->decode(state);
             impl_->cache.emplace(state.pc, std::move(decoded));
-            impl_->rebuild_region();
+        }
+        if (!impl_->region || !impl_->region_blocks.contains(state.pc)) {
+            impl_->rebuild_region(state.pc);
         }
         if (!impl_->region) throw std::runtime_error("native region is not available");
 
@@ -639,11 +674,7 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
         }
     }
     if (changed) {
-        if (impl_->cache.empty()) {
-            impl_->clear_region();
-        } else {
-            impl_->rebuild_region();
-        }
+        impl_->clear_region();
     }
 }
 
