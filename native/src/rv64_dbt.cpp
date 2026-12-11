@@ -49,6 +49,16 @@ std::int64_t sext(std::uint64_t value, unsigned bits) {
     return static_cast<std::int64_t>(value << shift) >> shift;
 }
 
+std::uint16_t fetch16(const CpuState& state, std::uint64_t pc) {
+    if (pc < state.ram_base || pc - state.ram_base > state.ram_size
+            || state.ram_size - (pc - state.ram_base) < 2) {
+        throw std::runtime_error("instruction fetch outside RAM");
+    }
+    const auto offset = static_cast<std::size_t>(pc - state.ram_base);
+    return std::uint16_t(state.ram[offset])
+            | (std::uint16_t(state.ram[offset + 1]) << 8);
+}
+
 std::uint32_t fetch32(const CpuState& state, std::uint64_t pc) {
     if (pc < state.ram_base || pc - state.ram_base > state.ram_size
             || state.ram_size - (pc - state.ram_base) < 4) {
@@ -193,6 +203,24 @@ struct Rv64Dbt::Impl {
                 block.exception_cause = 0; // Instruction address misaligned.
                 break;
             }
+            std::uint16_t first_half = 0;
+            try {
+                first_half = fetch16(state, pc);
+            } catch (const std::exception&) {
+                block.fault = true;
+                block.fault_pc = pc;
+                block.fault_value = pc;
+                block.exception_cause = 1; // Instruction access fault.
+                break;
+            }
+            if ((first_half & 3U) != 3U) {
+                block.fault = true;
+                block.fault_pc = pc;
+                block.fault_value = first_half;
+                block.fault_instruction = first_half;
+                block.exception_cause = 2; // Compressed encoding while C is unavailable.
+                break;
+            }
             std::uint32_t instruction = 0;
             try {
                 instruction = fetch32(state, pc);
@@ -203,7 +231,7 @@ struct Rv64Dbt::Impl {
                 block.exception_cause = 1; // Instruction access fault.
                 break;
             }
-            if ((instruction & 3U) != 3U || !valid_encoding(instruction)) {
+            if (!valid_encoding(instruction)) {
                 block.fault = true;
                 block.fault_pc = pc;
                 block.fault_value = instruction;
