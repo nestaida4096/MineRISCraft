@@ -1,5 +1,6 @@
 #include "mineriscraft/rv64_dbt.hpp"
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
+#include <llvm/ExecutionEngine/Orc/ObjectTransformLayer.h>
 #include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
@@ -10,6 +11,7 @@
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Support/TargetSelect.h>
 #include <array>
@@ -122,11 +124,13 @@ struct Rv64Dbt::Impl {
   llvm::LoopAnalysisManager lam;llvm::FunctionAnalysisManager fam;llvm::CGSCCAnalysisManager cgam;llvm::ModuleAnalysisManager mam;
   llvm::PassBuilder pb;pb.registerModuleAnalyses(mam);pb.registerCGSCCAnalyses(cgam);pb.registerFunctionAnalyses(fam);pb.registerLoopAnalyses(lam);pb.crossRegisterProxies(lam,fam,cgam,mam);
   if(!dump_directory.empty()){
-   std::ofstream ir(dump_directory+"/"+name+".pre.ll");if(ir)m->print(ir,nullptr);
+   std::error_code ec;llvm::raw_fd_ostream ir(dump_directory+"/"+name+".pre.ll",ec);
+   if(!ec){m->print(ir,nullptr);ir.flush();}
   }
   auto pipeline=pb.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);pipeline.run(*m,mam);
   if(!dump_directory.empty()){
-   std::ofstream ir(dump_directory+"/"+name+".opt.ll");if(ir)m->print(ir,nullptr);
+   std::error_code ec;llvm::raw_fd_ostream ir(dump_directory+"/"+name+".opt.ll",ec);
+   if(!ec){m->print(ir,nullptr);ir.flush();}
   }
   llvm::orc::ThreadSafeContext tsc(std::move(owner));
   if(auto e=jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(m),std::move(tsc))))throw std::runtime_error("ORC add module failed: "+error_text(std::move(e)));
