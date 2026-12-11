@@ -89,7 +89,7 @@ every guest register remains in a physical host register at all times.
 
 ## Minecraft integration preparation
 
-See [INTEGRATION.md](INTEGRATION.md) for the planned JNI boundary, memory
+See [INTEGRATION.md](INTEGRATION.md) for the C ABI/JNI boundary, memory
 coherency contract, scheduler/interrupt handoff, native-library packaging, and
 the staged Sedna fallback strategy. No production Minecraft execution path is
 switched to this prototype yet.
