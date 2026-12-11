@@ -26,6 +26,7 @@
 namespace mineriscraft::dbt {
 namespace {
 using BlockFn=std::uint64_t(*)(CpuState*);
+using DispatcherFn=void(*)(CpuState*,std::uint64_t);
 std::string error_text(llvm::Error e){return llvm::toString(std::move(e));}
 std::int64_t sext(std::uint64_t v,unsigned bits){const unsigned n=64U-bits;return static_cast<std::int64_t>(v<<n)>>n;}
 std::uint32_t fetch32(const CpuState& s,std::uint64_t pc){
@@ -47,12 +48,14 @@ void store64(llvm::IRBuilder<>& b,llvm::Value* s,llvm::Type* i8,llvm::Type* i64,
 }
 }
 struct Rv64Dbt::Impl {
- struct Block{BlockFn fn{};std::uint64_t count{};};
+ struct Block{BlockFn fn{};std::uint64_t count{};std::string symbol;};
  std::unique_ptr<llvm::orc::LLJIT> jit;
  std::unordered_map<std::uint64_t,Block> cache;
  std::string triple;
  std::string dump_directory;
  std::uint64_t symbol_id{};
+ std::uint64_t dispatcher_id{};
+ DispatcherFn dispatcher{};
  Impl(){
   if(llvm::InitializeNativeTarget()||llvm::InitializeNativeTargetAsmPrinter()||llvm::InitializeNativeTargetAsmParser())throw std::runtime_error("LLVM host target init failed");
   auto j=llvm::orc::LLJITBuilder().create();if(!j)throw std::runtime_error("LLJIT creation failed: "+error_text(j.takeError()));
@@ -128,7 +131,49 @@ struct Rv64Dbt::Impl {
   llvm::orc::ThreadSafeContext tsc(std::move(owner));
   if(auto e=jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(m),std::move(tsc))))throw std::runtime_error("ORC add module failed: "+error_text(std::move(e)));
   auto sym=jit->lookup(name);if(!sym)throw std::runtime_error("ORC lookup failed: "+error_text(sym.takeError()));
-  return {sym->toPtr<BlockFn>(),static_cast<std::uint64_t>(insns.size())};
+  return {sym->toPtr<BlockFn>(),static_cast<std::uint64_t>(insns.size()),name};
+ }
+ void rebuild_dispatcher(){
+  auto owner=std::make_unique<llvm::LLVMContext>();auto& c=*owner;
+  auto m=std::make_unique<llvm::Module>("rv64_dispatch",c);m->setDataLayout(jit->getDataLayout());m->setTargetTriple(triple);
+  auto* i64=llvm::Type::getInt64Ty(c);auto* ptr=llvm::PointerType::getUnqual(c);
+  auto* dispatcher_type=llvm::FunctionType::get(llvm::Type::getVoidTy(c),{ptr,i64},false);
+  const auto name="rv64_dispatch_"+std::to_string(dispatcher_id++);
+  auto* fn=llvm::Function::Create(dispatcher_type,llvm::Function::ExternalLinkage,name,m.get());
+  auto arg=fn->arg_begin();llvm::Value* state=&*arg++;llvm::Value* target=&*arg;
+  auto* entry=llvm::BasicBlock::Create(c,"entry",fn);
+  auto* loop=llvm::BasicBlock::Create(c,"dispatch.loop",fn);
+  auto* select=llvm::BasicBlock::Create(c,"dispatch.select",fn);
+  auto* done=llvm::BasicBlock::Create(c,"dispatch.done",fn);
+  llvm::IRBuilder<> b(entry);b.CreateBr(loop);
+  b.SetInsertPoint(loop);
+  auto* retired=load64(b,state,llvm::Type::getInt8Ty(c),i64,offsetof(CpuState,retired));
+  b.CreateCondBr(b.CreateICmpUGE(retired,target),done,select);
+  b.SetInsertPoint(select);
+  auto* pc=load64(b,state,llvm::Type::getInt8Ty(c),i64,offsetof(CpuState,pc));
+  auto* sw=b.CreateSwitch(pc,done,static_cast<unsigned>(cache.size()));
+  auto* block_type=llvm::FunctionType::get(i64,{ptr},false);
+  for(const auto& item:cache){
+   const auto guest_pc=item.first;const auto& block=item.second;
+   auto* body=llvm::BasicBlock::Create(c,"block."+std::to_string(guest_pc),fn);
+   sw->addCase(llvm::ConstantInt::get(i64,guest_pc),body);
+   b.SetInsertPoint(body);
+   auto* current_retired=load64(b,state,llvm::Type::getInt8Ty(c),i64,offsetof(CpuState,retired));
+   auto* remaining=b.CreateSub(target,current_retired);
+   auto* enough=b.CreateICmpUGE(remaining,llvm::ConstantInt::get(i64,block.count));
+   auto* execute=llvm::BasicBlock::Create(c,"execute."+std::to_string(guest_pc),fn);
+   b.CreateCondBr(enough,execute,done);
+   b.SetInsertPoint(execute);
+   auto* callee=llvm::Function::Create(block_type,llvm::Function::ExternalLinkage,block.symbol,m.get());
+   b.CreateCall(callee,{state});
+   b.CreateBr(loop);
+  }
+  b.SetInsertPoint(done);b.CreateRetVoid();
+  llvm::orc::ThreadSafeContext tsc(std::move(owner));
+  if(auto e=jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(m),std::move(tsc))))
+   throw std::runtime_error("ORC dispatcher add module failed: "+error_text(std::move(e)));
+  auto sym=jit->lookup(name);if(!sym)throw std::runtime_error("ORC dispatcher lookup failed: "+error_text(sym.takeError()));
+  dispatcher=sym->toPtr<DispatcherFn>();
  }
 };
 Rv64Dbt::Rv64Dbt():impl_(std::make_unique<Impl>()){} Rv64Dbt::~Rv64Dbt()=default;
@@ -136,12 +181,21 @@ Rv64Dbt::Rv64Dbt(Rv64Dbt&&) noexcept=default;Rv64Dbt& Rv64Dbt::operator=(Rv64Dbt
 std::uint64_t Rv64Dbt::run(CpuState& s,std::uint64_t count){
  if(!count)return 0;if(!s.ram||!s.ram_size)throw std::invalid_argument("guest RAM is not configured");
  if(count>UINT64_MAX-s.retired)throw std::overflow_error("retired counter overflow");const auto target=s.retired+count;
- while(s.retired<target){auto it=impl_->cache.find(s.pc);if(it==impl_->cache.end())it=impl_->cache.emplace(s.pc,impl_->compile(s)).first;
-  const auto block=it->second;if(block.count>target-s.retired)throw std::invalid_argument("budget ends inside translation block");
-  if(block.fn(&s)!=block.count||s.x[0]!=0)throw std::runtime_error("translation block contract violated");}
+ while(s.retired<target){
+  auto it=impl_->cache.find(s.pc);
+  if(it==impl_->cache.end()){
+   auto block=impl_->compile(s);impl_->cache.emplace(s.pc,std::move(block));impl_->rebuild_dispatcher();
+   it=impl_->cache.find(s.pc);
+  }
+  if(it->second.count>target-s.retired)throw std::invalid_argument("budget ends inside translation block");
+  const auto before=s.retired;
+  impl_->dispatcher(&s,target);
+  if(s.x[0]!=0)throw std::runtime_error("translation block corrupted x0");
+  if(s.retired==before)throw std::runtime_error("native dispatcher made no progress");
+ }
  return count;
 }
-void Rv64Dbt::invalidate_all(){impl_->cache.clear();}
+void Rv64Dbt::invalidate_all(){impl_->cache.clear();impl_->dispatcher=nullptr;}
 std::size_t Rv64Dbt::cached_blocks()const noexcept{return impl_->cache.size();}
 const std::string& Rv64Dbt::host_triple()const noexcept{return impl_->triple;}
 } // namespace mineriscraft::dbt
