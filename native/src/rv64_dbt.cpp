@@ -1,6 +1,7 @@
 #include "mineriscraft/rv64_dbt.hpp"
 
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
+#include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ObjectTransformLayer.h>
 #include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
 #include <llvm/IR/BasicBlock.h>
@@ -11,6 +12,8 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/AtomicOrdering.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
@@ -173,7 +176,6 @@ struct Rv64Dbt::Impl {
         module->setDataLayout(jit->getDataLayout());
         module->setTargetTriple(triple);
 
-        auto* i1 = llvm::Type::getInt1Ty(context);
         auto* i8 = llvm::Type::getInt8Ty(context);
         auto* i32 = llvm::Type::getInt32Ty(context);
         auto* i64 = llvm::Type::getInt64Ty(context);
