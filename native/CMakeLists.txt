@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.20)
+project(mineriscraft_rv64_dbt LANGUAGES CXX)
+
+find_package(LLVM REQUIRED CONFIG)
+if(LLVM_PACKAGE_VERSION VERSION_LESS 18)
+    message(FATAL_ERROR "MineRISCraft native DBT requires LLVM 18 or newer.")
+endif()
+message(STATUS "Using LLVM ${LLVM_PACKAGE_VERSION} from ${LLVM_DIR}")
+
+include_directories(SYSTEM ${LLVM_INCLUDE_DIRS})
+add_definitions(${LLVM_DEFINITIONS})
+
+add_library(mineriscraft_rv64_dbt STATIC src/rv64_dbt.cpp)
+target_compile_features(mineriscraft_rv64_dbt PUBLIC cxx_std_20)
+target_include_directories(mineriscraft_rv64_dbt PUBLIC include)
+llvm_map_components_to_libnames(LLVM_LIBS Core OrcJIT ExecutionEngine RuntimeDyld native Passes Support)
+target_link_libraries(mineriscraft_rv64_dbt PRIVATE ${LLVM_LIBS})
+set_target_properties(mineriscraft_rv64_dbt PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_executable(rv64-dbt-benchmark tools/benchmark.cpp)
+target_compile_features(rv64-dbt-benchmark PRIVATE cxx_std_20)
+target_link_libraries(rv64-dbt-benchmark PRIVATE mineriscraft_rv64_dbt)
+
+enable_testing()
+add_executable(rv64-dbt-tests tests/rv64_dbt_tests.cpp)
+target_compile_features(rv64-dbt-tests PRIVATE cxx_std_20)
+target_link_libraries(rv64-dbt-tests PRIVATE mineriscraft_rv64_dbt)
+add_test(NAME rv64-dbt-tests COMMAND rv64-dbt-tests)
