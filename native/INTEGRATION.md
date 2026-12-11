@@ -58,9 +58,11 @@ exception causes are documented in rv64_dbt_c.h.
    exact retired count and PC/register state, then performs architectural
    interrupt/trap delivery in the platform CPU layer. A host stop request is
    only a precise exit; it does not implement RISC-V trap delegation.
-6. Add exception handoff for illegal instructions, instruction access faults,
-   misalignment and privilege/MMU faults. The native engine must return a
-   precise fault PC and instruction metadata without advancing past the fault.
+6. Complete exception handoff. The native engine now returns precise exits
+   for illegal instructions, instruction access faults and instruction-address
+   misalignment, including fault PC, instruction/value and RISC-V cause code.
+   The Java platform layer must convert these exits into architectural trap
+   state. Privilege, page-table and data-access faults remain future work.
 7. Enable native execution only for instruction subsets whose semantics,
    memory ordering, MMU mode and device behavior are implemented and tested.
    Unsupported instructions must fall back or exit to Sedna without state loss.
