@@ -66,6 +66,9 @@ public final class SednaVmBenchmark {
                             .withPeriod(Duration.ofMillis(1))
                             .withStackTrace();
                     recording.enable("jdk.ObjectAllocationSample").withStackTrace();
+                    // Distinguish a real MemoryAccessException from a source-line
+                    // attribution artifact in interpretTrace64's catch block.
+                    recording.enable("jdk.JavaExceptionThrow").withStackTrace();
                     recording.start();
                     started = System.nanoTime();
                     runInstructions(vm, measureInstructions, batchSize);
@@ -75,6 +78,7 @@ public final class SednaVmBenchmark {
                 }
                 System.out.println("jfrFile=" + profileFile);
                 System.out.println("jfrWindow=measured-instruction-loop-only");
+                System.out.println("jfrEvents=ExecutionSample,ObjectAllocationSample,JavaExceptionThrow");
             } else {
                 started = System.nanoTime();
                 runInstructions(vm, measureInstructions, batchSize);

@@ -51,3 +51,17 @@ tasks.register("benchmarkVmProfile", JavaExec) {
     }
     args "100000000", "1000000000", "250000", profileFile.absolutePath
 }
+
+tasks.register("benchmarkVmTraceProfile", JavaExec) {
+    group = "verification"
+    description = "Profiles Sedna's long-trace workload with the same instruction count as the integer-loop profile."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.SednaVmTraceBenchmark"
+
+    def profileFile = layout.buildDirectory.file("reports/benchmarks/sedna-trace-hotpath.jfr").get().asFile
+    doFirst {
+        profileFile.parentFile.mkdirs()
+    }
+    args "100000000", "1000000000", "250000", profileFile.absolutePath
+}
