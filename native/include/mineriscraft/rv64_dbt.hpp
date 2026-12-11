@@ -20,7 +20,7 @@ struct CpuState {
     std::uint64_t pc{};
     std::uint64_t retired{};
     bool halted{};
-    bool stop_requested{};
+    std::uint8_t stop_requested{};
     std::uint32_t exit_reason{};
 };
 
@@ -40,6 +40,8 @@ public:
 
     // Call after guest RAM writes. Range invalidation removes every translated
     // block whose instruction bytes overlap [address, address + size).
+    void request_stop(CpuState& state) noexcept;
+    void clear_stop(CpuState& state) noexcept;
     void invalidate_range(std::uint64_t address, std::uint64_t size);
     void invalidate_all();
 
