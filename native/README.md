@@ -34,7 +34,7 @@ RV64C, loads/stores, CSR, privileged instructions, MMU, interrupts, atomics, sel
 
 ## Execution model
 
-The decoder emits translation blocks ending at a control-flow instruction or the maximum block length. Guest integer registers remain LLVM SSA values within a block; LLVM O2 lowers the IR through ORC LLJIT to host machine code. Blocks are cached by guest PC. The initial dispatcher returns to C++ lookup after each block; direct block chaining is a later optimization.
+The decoder emits translation blocks ending at a control-flow instruction or the maximum block length. Guest integer registers remain LLVM SSA values within a block; LLVM O2 lowers the IR through ORC LLJIT to host machine code. Blocks are cached by guest PC. A generated LLVM dispatcher switches on guest PC and makes direct calls to already-compiled block functions. It runs across known successor blocks without returning to the C++ hash-map lookup for each block. If execution reaches an uncached PC, it returns to C++, compiles that block, and rebuilds the dispatcher. Each block still commits its architectural registers to CpuState; cross-block host-register retention is a separate optimization and is not yet implemented.
 
 Guest code writes require `invalidate_all()`. The prototype currently uses flat identity-mapped RAM and 32-bit instruction fetches.
 
