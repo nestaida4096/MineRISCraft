@@ -17,6 +17,16 @@ llvm_map_components_to_libnames(LLVM_LIBS Core OrcJIT ExecutionEngine RuntimeDyl
 target_link_libraries(mineriscraft_rv64_dbt PRIVATE ${LLVM_LIBS})
 set_target_properties(mineriscraft_rv64_dbt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+add_library(mineriscraft_rv64_dbt_c SHARED src/rv64_dbt_c.cpp)
+target_compile_features(mineriscraft_rv64_dbt_c PUBLIC cxx_std_20)
+target_include_directories(mineriscraft_rv64_dbt_c PUBLIC include)
+target_compile_definitions(mineriscraft_rv64_dbt_c PRIVATE MINERISCRAFT_DBT_C_EXPORTS)
+target_link_libraries(mineriscraft_rv64_dbt_c PRIVATE mineriscraft_rv64_dbt)
+set_target_properties(mineriscraft_rv64_dbt_c PROPERTIES
+    OUTPUT_NAME mineriscraft_rv64_dbt
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES)
+
 add_executable(rv64-dbt-benchmark tools/benchmark.cpp)
 target_compile_features(rv64-dbt-benchmark PRIVATE cxx_std_20)
 target_link_libraries(rv64-dbt-benchmark PRIVATE mineriscraft_rv64_dbt)
