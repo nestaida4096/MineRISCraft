@@ -65,8 +65,9 @@ Implemented translation subset: RV64I integer register/immediate ALU
 operations, LUI, AUIPC, JAL, JALR, and conditional branches (BEQ, BNE, BLT,
 BGE, BLTU, BGEU). RV64C, loads/stores, CSR, privileged instructions, MMU,
 architectural interrupt/trap entry, atomics, and device access are not yet
-implemented. Unsupported instructions currently fail translation rather than
-being executed incorrectly.
+implemented. Illegal encodings, instruction access faults and instruction
+address misalignment produce precise exception exits; privilege/MMU trap entry
+remains a platform responsibility.
 
 A host stop request provides a precise instruction-boundary exit so the VM
 scheduler can arbitrate an interrupt or stop. It is not itself architectural
