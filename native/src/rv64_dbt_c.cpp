@@ -13,7 +13,7 @@ struct mcrv64_dbt {
     mineriscraft::dbt::CpuState active_state{};
     std::atomic<mineriscraft::dbt::CpuState*> active{nullptr};
     std::atomic<bool> pending_stop{false};
-    std::mutex run_mutex;
+    mutable std::mutex run_mutex;
 };
 
 namespace {
@@ -30,7 +30,7 @@ void copy_in(mineriscraft::dbt::CpuState& destination, const mcrv64_cpu_state& s
     destination.exit_reason = source.exit_reason;
 }
 
-void copy_out(const mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& destination) {
+void copy_out(mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& destination) {
     for (unsigned i = 0; i < 32; ++i) destination.x[i] = source.x[i];
     destination.ram = source.ram;
     destination.ram_base = source.ram_base;
@@ -39,7 +39,7 @@ void copy_out(const mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& desti
     destination.retired = source.retired;
     destination.halted = source.halted ? 1 : 0;
     destination.stop_requested = std::atomic_ref<std::uint8_t>(
-            const_cast<std::uint8_t&>(source.stop_requested)).load(std::memory_order_acquire);
+            source.stop_requested).load(std::memory_order_acquire);
     destination.exit_reason = source.exit_reason;
 }
 
@@ -118,15 +118,21 @@ void mcrv64_dbt_clear_stop(mcrv64_dbt* dbt) {
 }
 
 void mcrv64_dbt_invalidate_range(mcrv64_dbt* dbt, uint64_t address, uint64_t size) {
-    if (dbt) dbt->engine.invalidate_range(address, size);
+    if (!dbt) return;
+    std::lock_guard<std::mutex> lock(dbt->run_mutex);
+    dbt->engine.invalidate_range(address, size);
 }
 
 void mcrv64_dbt_invalidate_all(mcrv64_dbt* dbt) {
-    if (dbt) dbt->engine.invalidate_all();
+    if (!dbt) return;
+    std::lock_guard<std::mutex> lock(dbt->run_mutex);
+    dbt->engine.invalidate_all();
 }
 
 size_t mcrv64_dbt_cached_blocks(const mcrv64_dbt* dbt) {
-    return dbt ? dbt->engine.cached_blocks() : 0;
+    if (!dbt) return 0;
+    std::lock_guard<std::mutex> lock(dbt->run_mutex);
+    return dbt->engine.cached_blocks();
 }
 
 } // extern "C"
