@@ -37,6 +37,8 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,3)==3&&s.retired==3,"conditional branch retired count");
     require(s.pc==base+16&&s.x[3]==0&&s.x[0]==0,"conditional branch target and skipped instruction");
+    // Replacing guest code requires invalidating translated blocks at the same PCs.
+    dbt.invalidate_all();
     // Compile both sides of a branch, then exercise the cached native dispatcher.
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00100093U);  // ADDI x1,x0,1
