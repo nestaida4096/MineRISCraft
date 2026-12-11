@@ -21,7 +21,7 @@ struct CpuState {
     std::uint64_t retired{};
     bool halted{};
     std::uint8_t stop_requested{};
-    std::uint32_t exit_reason{};
+    std::uint32_t exit_reason{};\n    std::uint64_t fault_pc{};\n    std::uint64_t fault_value{};\n    std::uint32_t exception_cause{};\n    std::uint32_t fault_instruction{};
 };
 
 class Rv64Dbt final {
