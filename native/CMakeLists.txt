@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(mineriscraft_rv64_dbt LANGUAGES CXX)
 
 find_package(LLVM REQUIRED CONFIG)
+find_package(Threads REQUIRED)
 if(LLVM_PACKAGE_VERSION VERSION_LESS 18)
     message(FATAL_ERROR "MineRISCraft native DBT requires LLVM 18 or newer.")
 endif()
@@ -21,7 +22,7 @@ add_library(mineriscraft_rv64_dbt_c SHARED src/rv64_dbt_c.cpp)
 target_compile_features(mineriscraft_rv64_dbt_c PUBLIC cxx_std_20)
 target_include_directories(mineriscraft_rv64_dbt_c PUBLIC include)
 target_compile_definitions(mineriscraft_rv64_dbt_c PRIVATE MINERISCRAFT_DBT_C_EXPORTS)
-target_link_libraries(mineriscraft_rv64_dbt_c PRIVATE mineriscraft_rv64_dbt)
+target_link_libraries(mineriscraft_rv64_dbt_c PRIVATE mineriscraft_rv64_dbt Threads::Threads)
 set_target_properties(mineriscraft_rv64_dbt_c PROPERTIES
     OUTPUT_NAME mineriscraft_rv64_dbt
     CXX_VISIBILITY_PRESET hidden
@@ -34,7 +35,7 @@ target_link_libraries(rv64-dbt-benchmark PRIVATE mineriscraft_rv64_dbt)
 enable_testing()
 add_executable(rv64-dbt-tests tests/rv64_dbt_tests.cpp)
 target_compile_features(rv64-dbt-tests PRIVATE cxx_std_20)
-target_link_libraries(rv64-dbt-tests PRIVATE mineriscraft_rv64_dbt)
+target_link_libraries(rv64-dbt-tests PRIVATE mineriscraft_rv64_dbt Threads::Threads)
 add_test(NAME rv64-dbt-tests COMMAND rv64-dbt-tests)
 
 add_executable(rv64-dbt-c-api-tests tests/rv64_dbt_c_api_tests.cpp)
