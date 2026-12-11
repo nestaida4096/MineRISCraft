@@ -14,6 +14,12 @@ cmake --build native/build --parallel
 ctest --test-dir native/build --output-on-failure
 ~~~
 
+The equivalent opt-in Gradle task is:
+
+~~~bash
+gradle :common:testNativeDbt -PllvmDir="$(llvm-config-18 --cmakedir)"
+~~~
+
 ## Benchmarks
 
 ~~~bash
