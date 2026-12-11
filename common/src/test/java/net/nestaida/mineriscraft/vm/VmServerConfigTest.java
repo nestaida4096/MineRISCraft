@@ -23,6 +23,7 @@ class VmServerConfigTest {
         assertTrue(loaded.requireOperator());
         assertEquals(1, loaded.limits().maxActiveVms());
         assertEquals(512, loaded.limits().maxGuestRamMiB());
+        assertEquals(50_000_000L, loaded.limits().maxInstructionsPerTick());
         assertEquals(2L * 1024 * 1024 * 1024, loaded.maxIsoBytes());
     }
 
