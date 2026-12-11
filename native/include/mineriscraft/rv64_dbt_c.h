@@ -18,6 +18,10 @@ extern "C" {
 
 typedef struct mcrv64_dbt mcrv64_dbt;
 
+/* exit_reason: 0 none, 1 budget, 2 host stop, 3 untranslated PC, 4 guest exception.
+ * exception_cause uses RISC-V synchronous exception codes when exit_reason == 4:
+ * 0 instruction-address-misaligned, 1 instruction-access-fault, 2 illegal-instruction. */
+
 typedef struct mcrv64_cpu_state {
     uint64_t x[32];
     uint8_t* ram;
