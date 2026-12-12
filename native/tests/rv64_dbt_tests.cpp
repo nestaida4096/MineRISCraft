@@ -630,7 +630,7 @@ int main() try {
         const auto encoded=static_cast<std::uint16_t>(
                 (((immediate>>4U)&3U)<<11U) | (((immediate>>6U)&15U)<<7U)
                 | (((immediate>>3U)&1U)<<5U) | (((immediate>>2U)&1U)<<6U)
-                | (8U<<2U)); // C.ADDI4SPN x8,sp,imm
+                | 0U); // C.ADDI4SPN x8,sp,imm (rd' field zero)
         dbt.invalidate_all();
         std::fill(ram.begin(),ram.end(),0);
         emit16(ram,0,encoded);
