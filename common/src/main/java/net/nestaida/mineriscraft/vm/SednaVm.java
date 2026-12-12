@@ -90,7 +90,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(GuestPointerDevice.class, new GuestPointerDeviceProvider());
         DeviceTreeRegistry.putProvider(GuestPcmAudioDevice.class, new GuestPcmAudioDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
-        board = new R5Board();
+        // Native DBT remains opt-in; the default VM continues to use Sedna's reference CPU.
+        board = Boolean.getBoolean("mineriscraft.nativeDbt")
+                ? new R5Board(NativeR5Cpu::new)
+                : new R5Board();
         ram = Memory.create((int) bytes);
         uart = new UART16550A();
 
@@ -646,6 +649,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
         closed = true;
         board.setRunning(false);
+        // The native DBT borrows the RAM allocation; destroy it before closing PhysicalMemory.
+        if (board.getCpu() instanceof NativeR5Cpu nativeCpu) {
+            nativeCpu.close();
+        }
         RuntimeException failure = null;
 
         if (virtioBlock != null) {
