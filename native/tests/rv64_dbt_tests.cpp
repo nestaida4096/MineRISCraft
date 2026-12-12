@@ -503,6 +503,34 @@ int main() try {
     require(dbt.run(s,2)==2&&s.retired==2,"mixed 16/32-bit instruction count");
     require(s.x[1]==5&&s.x[2]==8&&s.pc==base+6,"mixed-width decode and PC advancement");
 
+    // The reverse width order must also preserve the 32-bit and 16-bit lengths.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00700093U);     // ADDI x1,x0,7
+    emit16(ram,4,0x0085U);       // C.ADDI x1,1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.x[1]==8&&s.pc==base+6,
+            "mixed-width 32-bit then 16-bit execution");
+
+    // A compressed direct jump may target a 32-bit instruction at PC+2.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xa009U);       // C.J +2
+    emit(ram,2,0x00900193U);     // ADDI x3,x0,9 (halfword-aligned start)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.x[3]==9&&s.pc==base+6,
+            "C.J to 32-bit instruction at halfword boundary");
+
+    // A compressed conditional branch may likewise target a 32-bit instruction.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xc011U);       // C.BEQZ x8,+4
+    emit16(ram,2,0x0085U);       // C.ADDI x1,1 (not taken path)
+    emit(ram,4,0x00700113U);     // ADDI x2,x0,7 (taken target)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0;
+    require(dbt.run(s,2)==2&&s.x[1]==0&&s.x[2]==7&&s.pc==base+8,
+            "C.BEQZ to 32-bit instruction at halfword boundary");
+
     // C.NOP and C.ADDI preserve precise budget boundaries and 2-byte fallthrough.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
