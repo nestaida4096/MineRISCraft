@@ -48,6 +48,22 @@ int main() try {
     mcrv64_dbt_invalidate_range(dbt, base + 1, 1);
     require(mcrv64_dbt_cached_blocks(dbt) == 0, "C ABI range invalidation");
 
+    // External RAM writers must notify the DBT before executing changed code.
+    state.pc = base;
+    state.retired = 0;
+    state.x[1] = 0;
+    status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
+    require(status == 0 && executed == 1 && state.x[1] == 7,
+            "C ABI cache original instruction before host rewrite");
+    ram[0] = 0x93; ram[1] = 0x00; ram[2] = 0x90; ram[3] = 0x00; // ADDI x1,x0,9
+    mcrv64_dbt_invalidate_range(dbt, base, 4);
+    require(mcrv64_dbt_cached_blocks(dbt) == 0,
+            "C ABI external write clears overlapping translation");
+    state.pc = base;
+    status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
+    require(status == 0 && executed == 1 && state.x[1] == 9,
+            "C ABI external write executes retranslated bytes");
+
     ram[0]=0xff;ram[1]=0xff;ram[2]=0xff;ram[3]=0xff;
     state.pc=base;state.retired=0;
     mcrv64_dbt_invalidate_all(dbt);
