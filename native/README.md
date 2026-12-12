@@ -68,12 +68,14 @@ write, including DMA/device writes and page-table/code aliasing where relevant.
 ## Current ISA and platform boundaries
 
 Implemented translation subset: RV64I integer register/immediate ALU
-operations, LUI, AUIPC, JAL, JALR, conditional branches (BEQ, BNE, BLT, BGE,
-BLTU, BGEU), and integer loads/stores (LB, LH, LW, LD, LBU, LHU, LWU, SB, SH,
-SW, SD). Data accesses are little-endian and currently restricted to the
+operations (including SLT/SLTU and immediate variants), 32-bit word operations
+(ADDIW, SLLIW, SRLIW, SRAIW, ADDW, SUBW, SLLW, SRLW, SRAW), RV64M multiply/
+divide/remainder operations (MUL, MULH, MULHSU, MULHU, DIV/DIVU, REM/REMU
+and the W variants), LUI, AUIPC, JAL, JALR, conditional branches (BEQ, BNE,
+BLT, BGE, BLTU, BGEU), and integer loads/stores (LB, LH, LW, LD, LBU, LHU,
+LWU, SB, SH, SW, SD). Data accesses are little-endian and currently restricted to the
 configured contiguous RAM window; MMIO and page translation are not supported.
-Out-of-range loads/stores return precise load/store access-fault exits. RV64C,
-M-extension arithmetic, CSR, privileged instructions, MMU, architectural
+Out-of-range loads/stores return precise load/store access-fault exits. RV64C, CSR, privileged instructions, MMU, architectural
 interrupt/trap entry, atomics, and device access are not yet implemented.
 Illegal encodings, instruction access faults and instruction address
 misalignment also produce precise exception exits; privilege/MMU trap entry
