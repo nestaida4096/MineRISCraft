@@ -55,7 +55,13 @@ public final class NativeSednaCpuDifferential {
                         .append(" native=0x").append(Long.toHexString(accelerated[i]));
             }
         }
-        message.append("; reference PC=0x").append(Long.toHexString(referenceState.pc()))
+        message.append("; before patch: reference PC=0x").append(Long.toHexString(referenceState.beforePatch().pc()))
+                .append(" retired=").append(referenceState.beforePatch().retired())
+                .append(" x4=0x").append(Long.toHexString(referenceState.beforePatch().registers()[4]))
+                .append("; native PC=0x").append(Long.toHexString(acceleratedState.beforePatch().pc()))
+                .append(" retired=").append(acceleratedState.beforePatch().retired())
+                .append(" x4=0x").append(Long.toHexString(acceleratedState.beforePatch().registers()[4]));
+        message.append("; after patch: reference PC=0x").append(Long.toHexString(referenceState.pc()))
                 .append(" retired=").append(referenceState.retired())
                 .append("; native PC=0x").append(Long.toHexString(acceleratedState.pc()))
                 .append(" retired=").append(acceleratedState.retired());
@@ -87,6 +93,8 @@ public final class NativeSednaCpuDifferential {
                         "native engine initialized over mapped Sedna RAM");
             }
 
+            final Snapshot beforePatch = snapshot(board, ram);
+
             // Simulate a host-side code patch between scheduler slices. The native adapter
             // invalidates its code cache at the next cycle window before executing the patch.
             final ByteBuffer replacement = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
@@ -96,11 +104,9 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 16);
             board.step(1);
 
-            return new Snapshot(
-                    board.getCpu().getDebugInterface().getGeneralRegisters().clone(),
-                    board.getCpu().getDebugInterface().getProgramCounter(),
-                    board.getCpu().getInstructionsRetired(),
-                    ram.load(64, 3));
+            final Snapshot afterPatch = snapshot(board, ram);
+            return new Snapshot(afterPatch.registers(), afterPatch.pc(), afterPatch.retired(),
+                    afterPatch.dataWord(), beforePatch);
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
@@ -109,7 +115,13 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
-    private record Snapshot(long[] registers, long pc, long retired, long dataWord) {
+    private static Snapshot snapshot(final R5Board board, final PhysicalMemory ram) {
+        return new Snapshot(board.getCpu().getDebugInterface().getGeneralRegisters().clone(),
+                board.getCpu().getDebugInterface().getProgramCounter(),
+                board.getCpu().getInstructionsRetired(), ram.load(64, 3), null);
+    }
+
+    private record Snapshot(long[] registers, long pc, long retired, long dataWord, Snapshot beforePatch) {
     }
 
     private static void require(final boolean condition, final String message) {
