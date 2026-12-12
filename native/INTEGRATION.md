@@ -13,24 +13,25 @@ header is native/include/mineriscraft/rv64_dbt_c.h. It deliberately avoids
 exposing C++ classes, LLVM types, STL containers, or exceptions across the ABI.
 The C ABI reports host/API errors through a return code and caller-owned error buffer. Guest exceptions are successful precise exits, identified by exit_reason and the fault metadata fields.
 
-## Proposed JNI adapter
+## JNI adapter status
 
-The Java-facing wrapper should own one opaque mcrv64_dbt handle and expose:
+The Java-facing NativeRv64Dbt owner and JNI adapter now exist. The owner
+exposes create / close, bounded run, stop / clear-stop, code invalidation and
+cached-block diagnostics. The JNI implementation calls the C ABI only; Java 21
+does not depend on LLVM headers or C++ object layout.
 
-- create / close;
-- run(maximumInstructions), returning exact retired count and exit reason;
-- requestStop / clearStop;
-- invalidateCodeRange / invalidateAll;
-- cachedBlockCount for diagnostics.
+CPU state currently crosses JNI as a fixed 46-element long array and is copied
+field-by-field into the C ABI POD. Guest RAM is a caller-owned writable direct
+ByteBuffer. JNI validates its direct address and capacity; the Java owner keeps
+a sliced view strongly reachable until close. The buffer must remain stable and
+must not be modified concurrently with native execution. The wrapper does not
+retain the RAM pointer beyond a run call.
 
-The JNI implementation should call the C ABI only. Java 21 code must not
-depend on LLVM headers or C++ object layout.
-
-For state and guest RAM, prefer direct ByteBuffers with explicit capacity and
-lifetime checks. The mcrv64_cpu_state structure is a C ABI POD; the JNI layer
-must validate its direct-buffer capacity before passing its address. Guest RAM
-must remain pinned/stable for the entire native call. Never retain a pointer
-into a temporary Java array or a ByteBuffer after its owner is closed.
+A manual Java-to-JNI smoke test is available through
+`./gradlew :common:testNativeDbtJni`. It checks bounded execution, register /
+PC state transfer, external code write invalidation and translated-block
+caching. This smoke test does not establish Sedna memory compatibility or
+architectural trap delivery.
 
 The current C API copies architectural registers into an internal native
 CpuState for each call and copies them back at return. This is intentional:
