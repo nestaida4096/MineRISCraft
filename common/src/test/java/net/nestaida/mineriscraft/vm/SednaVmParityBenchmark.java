@@ -161,8 +161,10 @@ public final class SednaVmParityBenchmark {
         } else {
             loops = total / 5L;
             expected[1] = loops;
-            expected[31] = -(long) measure / 5L;
-            expected[2] = loops + 5L;
+            expected[31] = -(long) requested / 5L;
+            // The warmup's final iteration takes the fallthrough path (+3);
+            // all other iterations take the taken path (+5).
+            expected[2] = total - 2L;
             expectedPc = BASE;
         }
 
