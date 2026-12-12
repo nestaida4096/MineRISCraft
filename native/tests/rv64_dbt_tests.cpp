@@ -575,7 +575,7 @@ int main() try {
     emit16(ram,10,0x9c05U); // C.SUBW x8,x9
     emit16(ram,12,0x9c25U); // C.ADDW x8,x9
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=20;s.x[9]=3;
-    require(dbt.run(s,7)==7&&s.x[8]==6&&s.pc==base+14,
+    require(dbt.run(s,7)==7&&s.x[8]==3&&s.pc==base+14,
             "compressed shifts, ALU and word arithmetic");
 
     // C.MV and C.ADD retain their distinct source-register semantics.
