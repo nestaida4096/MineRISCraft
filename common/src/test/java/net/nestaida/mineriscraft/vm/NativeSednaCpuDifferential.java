@@ -116,7 +116,7 @@ public final class NativeSednaCpuDifferential {
 
             final Snapshot afterPatch = snapshot(board, ram);
             return new Snapshot(afterPatch.registers(), afterPatch.pc(), afterPatch.retired(),
-                    afterPatch.dataWord(), beforePatch);
+                    afterPatch.dataWord(), afterPatch.mcycle(), afterPatch.cycleDebt(), beforePatch);
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
