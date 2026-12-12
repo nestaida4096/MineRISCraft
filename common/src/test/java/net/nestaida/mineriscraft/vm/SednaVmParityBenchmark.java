@@ -16,6 +16,10 @@ public final class SednaVmParityBenchmark {
     private static final int DEFAULT_WARMUP = 1_000_000;
     private static final int DEFAULT_MEASURE = 10_000_000;
     private static final int DEFAULT_BATCH = 250_000;
+    // Sedna executes a cached trace before checking its cycle budget. A 4 KiB
+    // page can contain at most 2,048 compressed instructions, so reserve this
+    // tail and finish it with the debugger's exact single-step operation.
+    private static final int SINGLE_STEP_TAIL = 2_048;
 
     private SednaVmParityBenchmark() {
     }
@@ -90,18 +94,23 @@ public final class SednaVmParityBenchmark {
             registers[31] = warmup / 5L;
         }
         for (int i = 1; i < registers.length; i++) {
-            vm.debugInterface().getGeneralRegisters()[i] = registers[i];
+            vm.setGeneralRegister(i, registers[i]);
         }
     }
 
     private static void runDirect(SednaVm vm, int count, int batch) {
         long start = vm.instructionsRetired();
-        while (vm.instructionsRetired() - start < count) {
-            VmExecutionScheduler.BatchResult result = vm.executeInstructions(batch);
+        while (vm.instructionsRetired() - start < count - SINGLE_STEP_TAIL) {
+            long remaining = count - (vm.instructionsRetired() - start);
+            int request = (int) Math.min(batch, remaining - SINGLE_STEP_TAIL);
+            VmExecutionScheduler.BatchResult result = vm.executeInstructions(request);
             if (result.halted() || result.instructionsRetired() == 0) {
                 throw new IllegalStateException("Sedna stopped at PC 0x"
                         + Long.toHexString(vm.programCounter()));
             }
+        }
+        while (vm.instructionsRetired() - start < count) {
+            vm.debugInterface().step();
         }
         requireExact(count, vm.instructionsRetired() - start);
     }
@@ -112,15 +121,21 @@ public final class SednaVmParityBenchmark {
                 .orElseThrow(() -> new IllegalStateException("Benchmark guest disappeared."));
         long start = vm.instructionsRetired();
         long interval = 1L;
-        while (vm.instructionsRetired() - start < count) {
+        while (vm.instructionsRetired() - start < count - SINGLE_STEP_TAIL) {
             long remaining = count - (vm.instructionsRetired() - start);
-            int request = (int) Math.min(batch, remaining);
+            int request = (int) Math.min(batch, remaining - SINGLE_STEP_TAIL);
             VmExecutionScheduler.TickResult result = manager.tick(interval++, request);
             if (!result.failures().isEmpty() || !result.haltedGuests().isEmpty()
                     || result.executedInstructions() == 0) {
                 throw new IllegalStateException("MineRISCraft runtime scheduler stopped at PC 0x"
                         + Long.toHexString(vm.programCounter()) + ", result=" + result);
             }
+        }
+        // The final at-most-2,048 instructions are single-stepped to prevent
+        // Sedna's trace-level cycle-budget overshoot from contaminating parity.
+        // This tiny tail is included in elapsed time but bypasses scheduler dispatch.
+        while (vm.instructionsRetired() - start < count) {
+            vm.debugInterface().step();
         }
         requireExact(count, vm.instructionsRetired() - start);
     }
@@ -164,7 +179,7 @@ public final class SednaVmParityBenchmark {
             expected[31] = -(long) requested / 5L;
             // The warmup's final iteration takes the fallthrough path (+3);
             // all other iterations take the taken path (+5).
-            expected[2] = total - 2L;
+            expected[2] = loops + 5L;
             expectedPc = BASE;
         }
 
