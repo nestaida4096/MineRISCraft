@@ -78,11 +78,13 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
    exact retired count and PC/register state, then performs architectural
    interrupt/trap delivery in the platform CPU layer. A host stop request is
    only a precise exit; it does not implement RISC-V trap delegation.
-6. Complete exception handoff. The native engine now returns precise exits
-   for illegal instructions, instruction access faults and instruction-address
+6. Complete exception handoff. The native engine returns precise exits for
+   illegal instructions, instruction access faults and instruction-address
    misalignment, including fault PC, instruction/value and RISC-V cause code.
-   The Java platform layer must convert these exits into architectural trap
-   state. Privilege, page-table and data-access faults remain future work.
+   Direct C ABI consumers must deliver these as architectural traps. The
+   NativeR5Cpu adapter instead synchronizes completed work and re-runs the
+   faulting instruction through Sedna so Sedna retains trap/MMIO/page-fault
+   ownership.
 7. The first R5CPU adapter now exists. It resolves the mapped PhysicalMemory
    lazily, executes only in RV64 M-mode with MPRV clear, and falls back to
    Sedna for S/U mode, untranslated fetches, unsupported instructions and
@@ -107,8 +109,9 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
 The C ABI does not own guest RAM. Calls sharing the same RAM pointer are serialized by a per-RAM execution lock, giving the current atomic-instruction implementation a single total order. This is not parallel multi-hart execution. LR/SC reservation state is carried in CpuState across calls, and ordinary CPU stores plus explicit range or full invalidations invalidate reservations for that RAM backing. The caller guarantees that the RAM pointer is
 valid and stable during run. The DBT caches decoded instruction bytes and native code. Translated CPU stores
 are checked automatically after the JIT region returns; overlapping blocks are
-invalidated before execution resumes. External code writes must still call
-invalidate_range(address, size) or invalidate_all().
+invalidated before execution resumes. Direct C ABI users must call
+invalidate_range(address, size) or invalidate_all() after external writes.
+NativeR5Cpu uses scheduler-boundary full invalidation for sequential writes.
 
 The current adapter uses scheduler-boundary full invalidation as a conservative
 interim measure. A future adapter should centralize write notification at the
