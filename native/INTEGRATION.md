@@ -2,11 +2,18 @@
 
 ## Current boundary
 
-The native engine is still a standalone prototype. The existing Sedna path in
-common/src/main/java/net/nestaida/mineriscraft/vm/SednaVm.java remains unchanged
-and is the correctness fallback. Do not switch the VM scheduler to native
-execution until the native backend has passed the region, interruption,
-self-modifying-code, FENCE.I and memory-coherency tests described below.
+The existing Sedna interpreter remains the default and correctness fallback.
+An experimental NativeR5Cpu adapter is now available only when the JVM is
+started with -Dmineriscraft.nativeDbt=true. The adapter is installed through
+R5Board's CPU factory; ordinary launches continue to construct the default
+Sedna CPU. The MineRISCraft Gradle settings use the sibling ../sedna checkout
+(the feature/mineriscraft-cpu-factory-2.1.0 branch) as a composite build. Override
+the location with -PsednaDir=/path/to/sedna when needed.
+
+This adapter is deliberately restricted to RV64 M-mode with MPRV clear and a
+single contiguous PhysicalMemory region beginning at 0x80000000. S/U mode,
+including Sv39, remains entirely on Sedna. The native path is experimental and
+must not yet be selected for normal Linux boot workloads.
 
 A C ABI shared library is now built as mineriscraft_rv64_dbt. The exported
 header is native/include/mineriscraft/rv64_dbt_c.h. It deliberately avoids
@@ -76,16 +83,24 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
    misalignment, including fault PC, instruction/value and RISC-V cause code.
    The Java platform layer must convert these exits into architectural trap
    state. Privilege, page-table and data-access faults remain future work.
-7. Implement an R5CPU adapter and a memory-region bridge before attempting
-   to install the native engine into R5Board. The current DBT accepts one
-   contiguous RAM region only, while R5Board also uses firmware flash at
-   0x1000 and memory-mapped devices. A single PhysicalMemory pointer therefore
-   cannot currently represent the complete board address space.
-8. Enable native execution only for instruction subsets whose semantics,
-   memory ordering, MMU mode and device behavior are implemented and tested.
-   Unsupported instructions must fall back or exit to Sedna without state loss.
-9. Compare native and Sedna architectural state on deterministic instruction
-   traces before enabling native execution for firmware or Linux boot.
+7. The first R5CPU adapter now exists. It resolves the mapped PhysicalMemory
+   lazily, executes only in RV64 M-mode with MPRV clear, and falls back to
+   Sedna for S/U mode, untranslated fetches, unsupported instructions and
+   native guest exceptions. It is opt-in and is not a complete memory-region
+   bridge: the DBT still sees only the contiguous RAM at 0x80000000.
+8. External code invalidation is conservative. The adapter invalidates all
+   native translations at each new CPU scheduler cycle window and after a
+   Sedna fallback. This covers sequential board/device/host writes between
+   scheduler slices, but does not make concurrent raw-pointer DMA writes safe.
+   No external writer may mutate RAM concurrently with native execution.
+9. A differential harness now runs a deterministic RV64I workload through
+   default Sedna and NativeR5Cpu, comparing integer registers, PC, retired
+   count and RAM, including a host-side code rewrite between scheduler slices.
+   Run it with `./gradlew :common:testNativeSednaCpu`.
+10. Sv39 is not implemented in the native engine. The adapter explicitly
+    leaves S/U mode to Sedna; page-table translation, access permissions,
+    A/D-bit updates, page faults and SFENCE.VMA integration are still required
+    before native execution can be used for Linux S-mode workloads.
 
 ## Memory ownership and cache coherency
 
@@ -95,11 +110,12 @@ are checked automatically after the JIT region returns; overlapping blocks are
 invalidated before execution resumes. External code writes must still call
 invalidate_range(address, size) or invalidate_all().
 
-A future adapter must centralize write notification rather than adding ad-hoc
-invalidations to selected Java call sites. The ideal boundary is the guest
-physical-memory write path, with device DMA routed through the same observer.
-If the Sedna memory abstraction cannot expose all writes, the native engine
-must not execute code from memory regions with unobservable writers.
+The current adapter uses scheduler-boundary full invalidation as a conservative
+interim measure. A future adapter should centralize write notification at the
+guest physical-memory write path, with device DMA routed through the same
+observer. If the Sedna memory abstraction cannot expose all writes, the native
+engine must not execute code from memory regions with unobservable writers.
+Concurrent raw-pointer writes remain prohibited.
 
 Guest RAM must not be mutated concurrently with mcrv64_dbt_run. An asynchronous
 writer must request a stop, wait until the native run has returned, perform the
