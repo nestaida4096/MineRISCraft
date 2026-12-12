@@ -8,11 +8,12 @@ import java.util.Objects;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
- * Owns one native RV64 DBT instance over caller-owned direct guest RAM.
+ * Owns one native RV64 DBT instance over caller-owned direct guest RAM or Sedna physical memory.
  *
  * <p>The RAM buffer must remain alive and must not be modified concurrently with
  * {@link #run(long)}. External writes require an explicit invalidation call.
- * This class is an opt-in execution primitive; it does not replace Sedna or
+ * A Sedna PhysicalMemory allocation is retained until this DBT is closed; close the DBT before
+ * closing that memory. This class is an opt-in execution primitive; it does not replace Sedna or
  * perform architectural trap delivery.</p>
  */
 public final class NativeRv64Dbt implements AutoCloseable {
