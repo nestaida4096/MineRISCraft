@@ -260,7 +260,7 @@ int main(int argc, char** argv) try {
     const bool region = mode == "--region";
     const bool m_extension = mode == "--m";
     if (mode != "--integer" && !mixed && !compressed && !trace && !region && !m_extension)
-        throw std::invalid_argument("mode must be --integer, --mixed, --trace, --region, or --m");
+        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, or --m");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
     const auto block_size = m_extension ? 15ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL)));
     const auto batch = requested_batch - requested_batch % block_size;
