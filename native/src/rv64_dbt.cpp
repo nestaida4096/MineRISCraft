@@ -379,7 +379,7 @@ struct Rv64Dbt::Impl {
         };
         auto emit_memory_fault = [&](llvm::IRBuilder<>& b, llvm::Value* address,
                 std::uint64_t guest_pc, std::uint32_t instruction, std::uint32_t cause) {
-            store_integer(b, state, i8, i64, offsetof(CpuState, fault_pc), ci(guest_pc));
+            store_integer(b, state, i8, i64, offsetof(CpuState, fault_pc), constant(b, guest_pc));
             store_integer(b, state, i8, i64, offsetof(CpuState, fault_value), address);
             store_integer(b, state, i8, i32, offsetof(CpuState, exception_cause),
                     llvm::ConstantInt::get(i32, cause));
@@ -480,7 +480,7 @@ struct Rv64Dbt::Impl {
 
                     llvm::Value* value = nullptr;
                     if (is_load) {
-                        auto* assembled = ci(0);
+                        llvm::Value* assembled = ci(0);
                         for (unsigned byte = 0; byte < width; ++byte) {
                             auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
                                     builder.CreateAdd(offset, ci(byte)));
