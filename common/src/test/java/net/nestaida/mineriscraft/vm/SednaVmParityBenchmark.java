@@ -68,10 +68,10 @@ public final class SednaVmParityBenchmark {
             SednaVm vm = manager.getVm(guestId)
                     .orElseThrow(() -> new IllegalStateException("Benchmark guest disappeared."));
             prepare(vm, workload, warmup, measure);
-            runThroughRuntimeManager(manager, guestId, warmup, batch);
+            long nextInterval = runThroughRuntimeManager(manager, guestId, warmup, batch, 1L);
             long before = vm.instructionsRetired();
             long started = System.nanoTime();
-            runThroughRuntimeManager(manager, guestId, measure, batch);
+            runThroughRuntimeManager(manager, guestId, measure, batch, nextInterval);
             long elapsed = System.nanoTime() - started;
             report("mineriscraft-runtime-manager", workload, warmup, measure,
                     vm.instructionsRetired() - before, elapsed, vm);
@@ -115,12 +115,14 @@ public final class SednaVmParityBenchmark {
         requireExact(count, vm.instructionsRetired() - start);
     }
 
-    private static void runThroughRuntimeManager(
-            VmRuntimeManager manager, UUID guestId, int count, int batch) {
+    private static long runThroughRuntimeManager(
+            VmRuntimeManager manager, UUID guestId, int count, int batch, long firstInterval) {
         SednaVm vm = manager.getVm(guestId)
                 .orElseThrow(() -> new IllegalStateException("Benchmark guest disappeared."));
         long start = vm.instructionsRetired();
-        long interval = 1L;
+        // VmTickBudget keeps its accounting interval across calls. Continue the
+        // sequence after warmup instead of resetting it to 1 for measurement.
+        long interval = firstInterval;
         while (vm.instructionsRetired() - start < count - SINGLE_STEP_TAIL) {
             long remaining = count - (vm.instructionsRetired() - start);
             int request = (int) Math.min(batch, remaining - SINGLE_STEP_TAIL);
@@ -138,6 +140,7 @@ public final class SednaVmParityBenchmark {
             vm.debugInterface().step();
         }
         requireExact(count, vm.instructionsRetired() - start);
+        return interval;
     }
 
     private static void report(String path, String workload, int warmup, int requested,
