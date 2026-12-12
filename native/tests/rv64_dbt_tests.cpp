@@ -685,7 +685,7 @@ int main() try {
     std::fill(ram.begin(),ram.end(),0);
     emit16(ram,0,0xbffdU); // C.J -2
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    require(dbt.run(s,1)==1&&s.pc==base&&s.retired==1,
+    require(dbt.run(s,1)==1&&s.pc==base-2&&s.retired==1,
             "C.J negative immediate sign extension");
 
     // C.EBREAK preserves the original 16-bit instruction in exception metadata.
