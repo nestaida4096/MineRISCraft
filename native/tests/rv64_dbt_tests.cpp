@@ -494,6 +494,140 @@ int main() try {
     require(s.pc==base+8&&s.fault_pc==base+8&&s.exception_cause==1,
             "instruction access fault precise state");
 
+    // RV64I immediate arithmetic boundaries and sign extension.
+    for (const int immediate : {0, 1, 2047, -2048, -1}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,enc_i(immediate,1,0,2,0x13)); // ADDI x2,x1,imm
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[1]=0x100000000ULL;
+        const auto expected=static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(0x100000000ULL)+immediate);
+        require(dbt.run(s,1)==1&&s.x[2]==expected,
+                "RV64I ADDI signed immediate boundary");
+    }
+
+    // Exhaust all legal RV64 six-bit and RV64W five-bit immediate shift amounts.
+    auto arithmetic_shift64 = [](std::uint64_t value, unsigned amount) {
+        if (!amount) return value;
+        return (value >> amount) | ((value >> 63U)
+                ? (~std::uint64_t{0} << (64U-amount)) : 0ULL);
+    };
+    auto arithmetic_shift32 = [](std::uint32_t value, unsigned amount) {
+        if (!amount) return value;
+        return (value >> amount) | ((value >> 31U)
+                ? (~std::uint32_t{0} << (32U-amount)) : 0U);
+    };
+    auto sign_extend_word = [](std::uint32_t value) {
+        return (value & 0x80000000U)
+                ? (0xffffffff00000000ULL | value) : std::uint64_t(value);
+    };
+    constexpr std::uint64_t shift_source64=0x8123456789abcdefULL;
+    constexpr std::uint32_t shift_source32=0x81234567U;
+    for (unsigned amount=0;amount<64;++amount) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,enc_i(amount,1,1,2,0x13));       // SLLI
+        emit(ram,4,enc_i(amount,1,5,3,0x13));       // SRLI
+        emit(ram,8,enc_i(0x400|amount,1,5,4,0x13)); // SRAI
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[1]=shift_source64;
+        require(dbt.run(s,3)==3
+                &&s.x[2]==(shift_source64<<amount)
+                &&s.x[3]==(shift_source64>>amount)
+                &&s.x[4]==arithmetic_shift64(shift_source64,amount),
+                "RV64 SLLI/SRLI/SRAI exhaustive shift amount");
+    }
+    for (unsigned amount=0;amount<32;++amount) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,enc_i(amount,1,1,2,0x1b));       // SLLIW
+        emit(ram,4,enc_i(amount,1,5,3,0x1b));       // SRLIW
+        emit(ram,8,enc_i(0x400|amount,1,5,4,0x1b)); // SRAIW
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[1]=shift_source32;
+        require(dbt.run(s,3)==3
+                &&s.x[2]==sign_extend_word(shift_source32<<amount)
+                &&s.x[3]==sign_extend_word(shift_source32>>amount)
+                &&s.x[4]==sign_extend_word(arithmetic_shift32(shift_source32,amount)),
+                "RV64W SLLIW/SRLIW/SRAIW exhaustive shift amount");
+    }
+
+    // W-immediate shifts with shamt[5]=1 are reserved, not legal 32-bit shifts.
+    for (const unsigned funct3 : {1U,5U}) {
+        for (const unsigned upper : {0U,0x400U}) {
+            dbt.invalidate_all();
+            std::fill(ram.begin(),ram.end(),0);
+            emit(ram,0,enc_i(static_cast<int>(upper|0x20U),1,funct3,2,0x1b));
+            s={};s.ram=ram.data();s.ram_base=base;s.ram_size=4;s.pc=base;
+            require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==2
+                    &&s.fault_pc==base,
+                    "reserved RV64W shift immediate must not execute");
+        }
+    }
+
+    // Store-immediate split fields: exercise both signed endpoints and zero.
+    for (const int immediate : {-2048,-1,0,1,2047}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,enc_s(immediate,1,2,0)); // SB x2,imm(x1)
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[1]=base+2048;s.x[2]=0xa5;
+        const auto target=static_cast<std::size_t>(2048+immediate);
+        require(dbt.run(s,1)==1&&ram[target]==0xa5,
+                "RV64I S-type signed immediate boundary");
+    }
+
+    // B-type immediate bit placement and signed range endpoints.
+    auto encode_b_test = [](unsigned funct3, unsigned rs1, unsigned rs2, int offset) {
+        const auto value=static_cast<std::uint32_t>(offset)&0x1fffU;
+        return (((value>>12U)&1U)<<31U) | (((value>>5U)&0x3fU)<<25U)
+                | (rs2<<20U) | (rs1<<15U) | (funct3<<12U)
+                | (((value>>1U)&0xfU)<<8U) | (((value>>11U)&1U)<<7U) | 0x63U;
+    };
+    for (unsigned bit=1;bit<=12;++bit) {
+        const int offset=bit==12 ? -(1<<12) : (1<<bit);
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,encode_b_test(0,0,0,offset)); // BEQ x0,x0,offset
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==1&&s.pc==base+offset,
+                "RV64I B-type immediate individual bit");
+    }
+    for (const int offset : {-4096,-2,2,4094}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,encode_b_test(0,0,0,offset));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==1&&s.pc==base+offset,
+                "RV64I B-type signed immediate endpoint");
+    }
+
+    // J-type immediate bit placement and signed range endpoints.
+    auto encode_j_test = [](unsigned rd, int offset) {
+        const auto value=static_cast<std::uint32_t>(offset)&0x1fffffU;
+        return (((value>>20U)&1U)<<31U) | (((value>>1U)&0x3ffU)<<21U)
+                | (((value>>11U)&1U)<<20U) | (((value>>12U)&0xffU)<<12U)
+                | (rd<<7U) | 0x6fU;
+    };
+    for (unsigned bit=1;bit<=20;++bit) {
+        const int offset=bit==20 ? -(1<<20) : (1<<bit);
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,encode_j_test(1,offset)); // JAL x1,offset
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==1&&s.pc==base+offset&&s.x[1]==base+4,
+                "RV64I J-type immediate individual bit and link");
+    }
+    for (const int offset : {-1048576,-2,2,1048574}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,encode_j_test(0,offset));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==1&&s.pc==base+offset,
+                "RV64I J-type signed immediate endpoint");
+    }
+
     // RV64C mixes 16-bit and 32-bit instructions at any halfword boundary.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
