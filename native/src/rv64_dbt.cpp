@@ -98,6 +98,10 @@ bool valid_encoding(std::uint32_t instruction) {
     const unsigned funct3 = (instruction >> 12) & 7U;
     const unsigned funct7 = instruction >> 25;
     switch (opcode) {
+        case 0x03U:
+            return funct3 <= 6U;
+        case 0x23U:
+            return funct3 <= 3U;
         case 0x13U:
             switch (funct3) {
                 case 0: case 4: case 6: case 7: return true;
@@ -373,6 +377,18 @@ struct Rv64Dbt::Impl {
             auto* current = b.CreateLoad(i64, executed_slot);
             b.CreateStore(b.CreateAdd(current, llvm::ConstantInt::get(i64, 1)), executed_slot);
         };
+        auto emit_memory_fault = [&](llvm::IRBuilder<>& b, llvm::Value* address,
+                std::uint64_t guest_pc, std::uint32_t instruction, std::uint32_t cause) {
+            store_integer(b, state, i8, i64, offsetof(CpuState, fault_pc), ci(guest_pc));
+            store_integer(b, state, i8, i64, offsetof(CpuState, fault_value), address);
+            store_integer(b, state, i8, i32, offsetof(CpuState, exception_cause),
+                    llvm::ConstantInt::get(i32, cause));
+            store_integer(b, state, i8, i32, offsetof(CpuState, fault_instruction),
+                    llvm::ConstantInt::get(i32, instruction));
+            b.CreateStore(llvm::ConstantInt::get(i32,
+                    static_cast<std::uint32_t>(ExitReason::GuestException)), exit_reason_slot);
+            b.CreateBr(exit);
+        };
 
         for (const auto guest_start : selected_blocks) {
             const auto& block = cache.at(guest_start);
@@ -412,7 +428,88 @@ struct Rv64Dbt::Impl {
                     return constant(builder, value);
                 };
 
-                if (opcode == 0x13U) {
+                if (opcode == 0x03U || opcode == 0x23U) {
+                    const bool is_load = opcode == 0x03U;
+                    unsigned width = 0;
+                    bool sign_extend = false;
+                    if (is_load) {
+                        switch (funct3) {
+                            case 0: width = 1; sign_extend = true; break;  // LB
+                            case 1: width = 2; sign_extend = true; break;  // LH
+                            case 2: width = 4; sign_extend = true; break;  // LW
+                            case 3: width = 8; break;                      // LD
+                            case 4: width = 1; break;                      // LBU
+                            case 5: width = 2; break;                      // LHU
+                            case 6: width = 4; break;                      // LWU
+                            default: throw std::runtime_error("invalid LOAD funct3");
+                        }
+                    } else {
+                        switch (funct3) {
+                            case 0: width = 1; break; // SB
+                            case 1: width = 2; break; // SH
+                            case 2: width = 4; break; // SW
+                            case 3: width = 8; break; // SD
+                            default: throw std::runtime_error("invalid STORE funct3");
+                        }
+                    }
+                    const auto immediate = is_load ? imm_i(instruction)
+                            : sext((((instruction >> 25) & 0x7fU) << 5)
+                                    | ((instruction >> 7) & 0x1fU), 12);
+                    auto* address = builder.CreateAdd(lhs, ci(static_cast<std::uint64_t>(immediate)));
+                    auto* ram_base = load_integer(builder, state, i8, i64, offsetof(CpuState, ram_base));
+                    auto* ram_size = load_integer(builder, state, i8, i64, offsetof(CpuState, ram_size));
+                    auto* ram_pointer = load_integer(builder, state, i8, pointer, offsetof(CpuState, ram));
+                    auto* at_or_above_base = builder.CreateICmpUGE(address, ram_base);
+                    auto* offset = builder.CreateSub(address, ram_base);
+                    auto* enough_ram = builder.CreateICmpUGE(ram_size, ci(width));
+                    auto* last_valid_offset = builder.CreateSub(ram_size, ci(width));
+                    auto* within_ram = builder.CreateICmpULE(offset, last_valid_offset);
+                    auto* pointer_valid = builder.CreateICmpNE(
+                            ram_pointer, llvm::ConstantPointerNull::get(pointer));
+                    auto* valid_address = builder.CreateAnd(at_or_above_base,
+                            builder.CreateAnd(enough_ram,
+                                builder.CreateAnd(within_ram, pointer_valid)));
+                    auto* access = llvm::BasicBlock::Create(context,
+                            "memory.access." + std::to_string(guest_pc), function);
+                    auto* fault = llvm::BasicBlock::Create(context,
+                            "memory.fault." + std::to_string(guest_pc), function);
+                    builder.CreateCondBr(valid_address, access, fault);
+                    builder.SetInsertPoint(fault);
+                    emit_memory_fault(builder, address, guest_pc, instruction, is_load ? 5U : 7U);
+                    builder.SetInsertPoint(access);
+
+                    llvm::Value* value = nullptr;
+                    if (is_load) {
+                        auto* assembled = ci(0);
+                        for (unsigned byte = 0; byte < width; ++byte) {
+                            auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
+                                    builder.CreateAdd(offset, ci(byte)));
+                            auto* loaded = builder.CreateLoad(i8, byte_address);
+                            loaded->setAlignment(llvm::Align(1));
+                            auto* extended = builder.CreateZExt(loaded, i64);
+                            if (byte != 0) extended = builder.CreateShl(extended, ci(byte * 8U));
+                            assembled = builder.CreateOr(assembled, extended);
+                        }
+                        const unsigned bits = width * 8U;
+                        if (sign_extend && bits < 64U) {
+                            auto* narrow = builder.CreateTrunc(assembled,
+                                    llvm::IntegerType::get(context, bits));
+                            value = builder.CreateSExt(narrow, i64);
+                        } else {
+                            value = assembled;
+                        }
+                        store_register(builder, rd, value);
+                    } else {
+                        for (unsigned byte = 0; byte < width; ++byte) {
+                            auto* shifted = byte == 0 ? rhs : builder.CreateLShr(rhs, ci(byte * 8U));
+                            auto* stored = builder.CreateTrunc(shifted, i8);
+                            auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
+                                    builder.CreateAdd(offset, ci(byte)));
+                            auto* destination = builder.CreateStore(stored, byte_address);
+                            destination->setAlignment(llvm::Align(1));
+                        }
+                    }
+                } else if (opcode == 0x13U) {
                     const auto immediate = static_cast<std::uint64_t>(imm_i(instruction));
                     llvm::Value* value = nullptr;
                     switch (funct3) {
