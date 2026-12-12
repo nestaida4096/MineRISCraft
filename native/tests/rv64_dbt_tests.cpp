@@ -14,6 +14,9 @@ constexpr std::uint64_t base=0x80000000ULL;
 void emit(std::vector<std::uint8_t>& ram,std::size_t off,std::uint32_t v) {
     for(unsigned i=0;i<4;++i) ram[off+i]=static_cast<std::uint8_t>(v>>(8U*i));
 }
+void emit16(std::vector<std::uint8_t>& ram,std::size_t off,std::uint16_t v) {
+    ram[off]=static_cast<std::uint8_t>(v); ram[off+1]=static_cast<std::uint8_t>(v>>8);
+}
 void require(bool v,const char* what){if(!v)throw std::runtime_error(what);}
 }
 int main() try {
@@ -476,23 +479,122 @@ int main() try {
     require(s.pc==base+8&&s.fault_pc==base+8&&s.exception_cause==1,
             "instruction access fault precise state");
 
-    // IALIGN=32 without C: a two-byte-aligned target is an address-misaligned fault.
+    // RV64C mixes 16-bit and 32-bit instructions at any halfword boundary.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0095U);       // C.ADDI x1,5
+    emit(ram,2,0x00308113U);     // ADDI x2,x1,3 (starts at PC+2)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.retired==2,"mixed 16/32-bit instruction count");
+    require(s.x[1]==5&&s.x[2]==8&&s.pc==base+6,"mixed-width decode and PC advancement");
+
+    // C.NOP and C.ADDI preserve precise budget boundaries and 2-byte fallthrough.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0001U); // C.NOP
+    emit16(ram,2,0x0085U); // C.ADDI x1,1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&s.pc==base+2&&s.x[1]==0,"compressed partial budget");
+    require(dbt.run(s,1)==1&&s.pc==base+4&&s.x[1]==1,"compressed resume and retirement");
+
+    // C.ADDI4SPN, C.ADDIW and RV64C integer arithmetic decode.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0040U); // C.ADDI4SPN x8,sp,4
+    emit16(ram,2,0x2405U); // C.ADDIW x8,1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=base+128;
+    require(dbt.run(s,2)==2&&s.x[8]==static_cast<std::uint64_t>(base+133)
+            &&s.pc==base+4,"C.ADDI4SPN and C.ADDIW");
+
+    // C.SW/C.LW and C.SD/C.LD use compact-register and scaled-offset layouts.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xc404U); // C.SW x9,0(x8)
+    emit16(ram,2,0x440aU); // C.LW x10,0(x8)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[8]=base+128;s.x[9]=0x87654321U;
+    require(dbt.run(s,2)==2&&s.x[10]==0xffffffff87654321ULL
+            &&ram[128]==0x21&&ram[131]==0x87,"C.SW/C.LW semantics");
+
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xe404U); // C.SD x9,8(x8)
+    emit16(ram,2,0x640aU); // C.LD x10,8(x8)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[8]=base+128;s.x[9]=0x123456789abcdef0ULL;
+    require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
+            &&ram[136]==0xf0&&ram[143]==0x12,"C.SD/C.LD semantics");
+
+    // Compressed jump targets and link values use the original 2-byte length.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x9282U); // C.JALR x5
+    emit16(ram,8,0x0109U); // C.ADDI x2,2
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[5]=base+9;
+    require(dbt.run(s,1)==1&&s.pc==base+8&&s.x[1]==base+2,
+            "C.JALR target alignment and link address");
+    require(dbt.run(s,1)==1&&s.x[2]==2&&s.pc==base+10,
+            "compressed jump target execution");
+
+    // C.J to a halfword-aligned target is legal with IALIGN=16.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xa009U); // C.J +2
+    emit16(ram,2,0x0001U); // C.NOP
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.pc==base+4,"C.J halfword target and fallthrough");
+
+    // C.EBREAK preserves the original 16-bit instruction in exception metadata.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x9002U);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==3
+            &&s.fault_pc==base&&s.fault_instruction==0x9002U,
+            "C.EBREAK precise breakpoint exception");
+
+    // Reserved compressed encodings remain illegal and report their raw bits.
+    for(const std::uint16_t compressed : {std::uint16_t(0x0000U),std::uint16_t(0x6005U),
+            std::uint16_t(0x2001U),std::uint16_t(0x8002U)}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,compressed);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==2
+                &&s.fault_pc==base&&s.fault_instruction==compressed
+                &&s.fault_value==compressed,"reserved compressed instruction fault");
+    }
+
+    // Translation invalidation covers the actual two-byte code span.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0001U);
+    emit16(ram,2,0x0001U);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&dbt.cached_blocks()==1,"cache compressed block");
+    dbt.invalidate_range(base+1,1);
+    require(dbt.cached_blocks()==0,"compressed instruction range invalidation");
+
+    // A 32-bit instruction may begin at PC+2 and fault precisely at RAM end.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0001U);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=2;s.pc=base;
+    require(dbt.run(s,4)==1&&s.retired==1&&s.pc==base+2
+            &&s.exception_cause==1&&s.fault_pc==base+2,
+            "instruction access fault after compressed instruction");
+
+    // IALIGN=16 permits a JAL target at PC+2; an odd PC remains misaligned.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x0020006fU); // JAL x0,+2
+    emit16(ram,2,0x0001U);   // C.NOP
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=64;s.pc=base;
-    require(dbt.run(s,4)==1&&s.retired==1,"misaligned target retired count");
-    require(s.pc==base+2&&s.fault_pc==base+2&&s.exception_cause==0,
-            "instruction address misaligned precise state");
-
-    // A 16-bit encoding is identified from its first halfword even at RAM end.
+    require(dbt.run(s,2)==2&&s.pc==base+4,"IALIGN=16 JAL target");
     dbt.invalidate_all();
-    std::fill(ram.begin(),ram.end(),0);
-    ram[0]=0x01;ram[1]=0x00; // C.NOP encoding; C extension is unavailable.
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=2;s.pc=base;
-    require(dbt.run(s,1)==0&&s.retired==0,"compressed instruction not retired");
-    require(s.exception_cause==2&&s.fault_instruction==1&&s.fault_pc==base,
-            "compressed instruction illegal exception");
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=64;s.pc=base+1;
+    require(dbt.run(s,1)==0&&s.exception_cause==0&&s.fault_pc==base+1,
+            "odd instruction PC misalignment");
 
     // A stop requested concurrently is observed at an instruction boundary.
     dbt.invalidate_all();
