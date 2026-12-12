@@ -613,9 +613,11 @@ int main() try {
             &&s.x[8]==0xfedcba9876543210ULL,
             "RV64C HINT encodings preserve architectural state");
 
-    // Exhaustively execute every standard RV64C HINT code point from the
-    // ratified C extension table. HINTs may use different canonical expansions,
-    // but must not modify any integer register.
+    // Exercise the RV64C HINT-related encoding classes listed by the
+    // ratified C specification: 295 standard HINT code points, four C.ADD
+    // encodings assigned to Zihintntl, and 95 C.SLLI custom-use code points.
+    // This implementation treats all of these unsupported hint classes as
+    // no-ops; the custom-use subset is not being claimed as standard HINT space.
     std::vector<std::uint16_t> all_rv64c_hints;
     auto ci_imm = [](int imm) {
         const auto value = static_cast<unsigned>(imm) & 0x3fU;
@@ -821,6 +823,50 @@ int main() try {
         require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==2
                 &&s.fault_pc==base&&s.fault_instruction==compressed
                 &&s.fault_value==compressed,"reserved compressed instruction fault");
+    }
+
+    // Sweep reserved RV64C operand combinations, rather than relying only
+    // on a few representative encodings. These must trap as illegal instructions.
+    std::vector<std::uint16_t> reserved_compressed;
+    auto compressed_ci_imm = [](unsigned imm) {
+        return static_cast<std::uint16_t>(((imm & 0x20U)<<7U)|((imm & 0x1fU)<<2U));
+    };
+    // C.ADDIW rd=x0 is reserved for every immediate.
+    for (unsigned imm=0;imm<64;++imm)
+        reserved_compressed.push_back(static_cast<std::uint16_t>(
+                0x2001U | compressed_ci_imm(imm)));
+    // C.LUI/ C.ADDI16SP with a zero immediate is reserved for every rd field.
+    for (unsigned rd=0;rd<32;++rd)
+        reserved_compressed.push_back(static_cast<std::uint16_t>(0x6001U | (rd<<7U)));
+    // C.ADDI4SPN with a zero immediate is reserved for all compact rd values.
+    for (unsigned rd=0;rd<8;++rd)
+        reserved_compressed.push_back(static_cast<std::uint16_t>(rd<<2U));
+    // C.LWSP and C.LDSP with rd=x0 are reserved for every encoded offset.
+    for (unsigned imm=0;imm<64;++imm) {
+        const auto lwsp = static_cast<std::uint16_t>(0x4002U
+                | ((imm&0x20U)<<7U) | ((imm&0x1cU)<<2U) | ((imm&3U)<<2U));
+        const auto ldsp = static_cast<std::uint16_t>(0x6002U
+                | ((imm&0x20U)<<7U) | ((imm&0x18U)<<2U) | ((imm&7U)<<2U));
+        reserved_compressed.push_back(lwsp);
+        reserved_compressed.push_back(ldsp);
+    }
+    // In RV64C MISC-ALU, SUBW/ADDW funct2 values 2 and 3 are reserved.
+    for (unsigned rd=0;rd<8;++rd)
+        for (unsigned rs2=0;rs2<8;++rs2)
+            for (unsigned op=2;op<4;++op)
+                reserved_compressed.push_back(static_cast<std::uint16_t>(
+                        0x9c01U | (rd<<7U) | (op<<5U) | (rs2<<2U)));
+    require(reserved_compressed.size()==360,
+            "RV64C reserved encoding sweep size");
+    for (const auto compressed : reserved_compressed) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,compressed);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==2
+                &&s.fault_pc==base&&s.fault_instruction==compressed
+                &&s.fault_value==compressed,
+                "reserved RV64C operand encoding must trap precisely");
     }
 
     // Translation invalidation covers the actual two-byte code span.
