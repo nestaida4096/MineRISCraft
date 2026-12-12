@@ -39,24 +39,7 @@ int main() try {
     mcrv64_dbt_clear_stop(dbt);
     status = mcrv64_dbt_run(dbt, &state, 2, &executed, error, sizeof(error));
     if (status != 0) {
-        // LR/SC reservation state survives the C ABI copy-in/copy-out boundary.
-    const std::uint32_t lr_word = 0x1000a12fU; // LR.W x2,(x1)
-    const std::uint32_t sc_word = 0x1840a1afU; // SC.W x3,x4,(x1)
-    for (unsigned i=0;i<4;++i) {
-        ram[i] = static_cast<std::uint8_t>(lr_word >> (i*8));
-        ram[4+i] = static_cast<std::uint8_t>(sc_word >> (i*8));
-    }
-    ram[32]=11;ram[33]=0;ram[34]=0;ram[35]=0;
-    state.pc=base;state.retired=0;state.x[1]=base+32;state.x[4]=19;
-    state.reservation_valid=0;state.reservation_ram=nullptr;
-    mcrv64_dbt_invalidate_all(dbt);
-    status=mcrv64_dbt_run(dbt,&state,1,&executed,error,sizeof(error));
-    require(status==0&&executed==1&&state.reservation_valid==1,
-            "C ABI LR.W reservation persists");
-    status=mcrv64_dbt_run(dbt,&state,1,&executed,error,sizeof(error));
-    require(status==0&&executed==1&&state.x[2]==11&&state.x[3]==0
-            &&ram[32]==19,"C ABI SC.W succeeds across calls");
-    mcrv64_dbt_destroy(dbt);
+        mcrv64_dbt_destroy(dbt);
         throw std::runtime_error(error);
     }
     require(executed == 2 && state.retired == 2, "C ABI exact retired count");
@@ -89,6 +72,23 @@ int main() try {
             &&state.exception_cause==2&&state.fault_pc==base
             &&state.fault_instruction==0xffffffffU,
             "C ABI precise guest exception metadata");
+    // LR/SC reservation state survives the C ABI copy-in/copy-out boundary.
+    const std::uint32_t lr_word = 0x1000a12fU; // LR.W x2,(x1)
+    const std::uint32_t sc_word = 0x1840a1afU; // SC.W x3,x4,(x1)
+    for (unsigned i=0;i<4;++i) {
+        ram[i] = static_cast<std::uint8_t>(lr_word >> (i*8));
+        ram[4+i] = static_cast<std::uint8_t>(sc_word >> (i*8));
+    }
+    ram[32]=11;ram[33]=0;ram[34]=0;ram[35]=0;
+    state.pc=base;state.retired=0;state.x[1]=base+32;state.x[4]=19;
+    state.reservation_valid=0;state.reservation_ram=nullptr;
+    mcrv64_dbt_invalidate_all(dbt);
+    status=mcrv64_dbt_run(dbt,&state,1,&executed,error,sizeof(error));
+    require(status==0&&executed==1&&state.reservation_valid==1,
+            "C ABI LR.W reservation persists");
+    status=mcrv64_dbt_run(dbt,&state,1,&executed,error,sizeof(error));
+    require(status==0&&executed==1&&state.x[2]==11&&state.x[3]==0
+            &&ram[32]==19,"C ABI SC.W succeeds across calls");
     mcrv64_dbt_destroy(dbt);
     std::cout << "rv64-dbt-c-api-tests: PASS\n";
     return 0;
