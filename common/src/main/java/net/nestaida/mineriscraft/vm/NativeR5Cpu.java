@@ -22,7 +22,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private final MemoryMap physicalMemory;
     private final long[] nativeRegisters = new long[32];
 
-    private NativeRv64Dbt dbt;
+    private volatile NativeRv64Dbt dbt;
     private boolean nativeUnavailable;
     private boolean invalidateBeforeNextRun;
     private long lastCycleLimit = Long.MIN_VALUE;
@@ -33,7 +33,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     @Override
-    protected boolean tryStepNative() {
+    protected synchronized boolean tryStepNative() {
         if (!isNativePhysicalExecutionAllowed() || hasNativeExecutionBreakpoints()) {
             invalidateBeforeNextRun = true;
             return false;
@@ -124,7 +124,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     @Override
-    public void invalidateCaches() {
+    public synchronized void invalidateCaches() {
         super.invalidateCaches();
         if (dbt != null) {
             dbt.invalidateAllCode();
@@ -145,7 +145,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         final NativeRv64Dbt engine = dbt;
         dbt = null;
         if (engine != null) {
