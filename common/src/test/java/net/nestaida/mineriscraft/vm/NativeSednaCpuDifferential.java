@@ -5,10 +5,12 @@ import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5Board;
+import li.cil.sedna.riscv.R5CPUBase;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.lang.reflect.Field;
 
 /**
  * Manual differential test for the opt-in NativeR5Cpu adapter.
@@ -55,15 +57,23 @@ public final class NativeSednaCpuDifferential {
                         .append(" native=0x").append(Long.toHexString(accelerated[i]));
             }
         }
-        message.append("; before patch: reference PC=0x").append(Long.toHexString(referenceState.beforePatch().pc()))
+        message.append("; before patch: reference mcycle=").append(referenceState.beforePatch().mcycle())
+                .append(" debt=").append(referenceState.beforePatch().cycleDebt())
+                .append(" PC=0x").append(Long.toHexString(referenceState.beforePatch().pc()))
                 .append(" retired=").append(referenceState.beforePatch().retired())
                 .append(" x4=0x").append(Long.toHexString(referenceState.beforePatch().registers()[4]))
-                .append("; native PC=0x").append(Long.toHexString(acceleratedState.beforePatch().pc()))
+                .append("; native mcycle=").append(acceleratedState.beforePatch().mcycle())
+                .append(" debt=").append(acceleratedState.beforePatch().cycleDebt())
+                .append(" PC=0x").append(Long.toHexString(acceleratedState.beforePatch().pc()))
                 .append(" retired=").append(acceleratedState.beforePatch().retired())
                 .append(" x4=0x").append(Long.toHexString(acceleratedState.beforePatch().registers()[4]));
-        message.append("; after patch: reference PC=0x").append(Long.toHexString(referenceState.pc()))
+        message.append("; after patch: reference mcycle=").append(referenceState.mcycle())
+                .append(" debt=").append(referenceState.cycleDebt())
+                .append(" PC=0x").append(Long.toHexString(referenceState.pc()))
                 .append(" retired=").append(referenceState.retired())
-                .append("; native PC=0x").append(Long.toHexString(acceleratedState.pc()))
+                .append("; native mcycle=").append(acceleratedState.mcycle())
+                .append(" debt=").append(acceleratedState.cycleDebt())
+                .append(" PC=0x").append(Long.toHexString(acceleratedState.pc()))
                 .append(" retired=").append(acceleratedState.retired());
         throw new AssertionError(message.toString());
     }
@@ -118,10 +128,32 @@ public final class NativeSednaCpuDifferential {
     private static Snapshot snapshot(final R5Board board, final PhysicalMemory ram) throws Exception {
         return new Snapshot(board.getCpu().getDebugInterface().getGeneralRegisters().clone(),
                 board.getCpu().getDebugInterface().getProgramCounter(),
-                board.getCpu().getInstructionsRetired(), ram.load(64, 3), null);
+                board.getCpu().getInstructionsRetired(), ram.load(64, 3),
+                readLongField("mcycle", board.getCpu()), readIntField("cycleDebt", board.getCpu()), null);
     }
 
-    private record Snapshot(long[] registers, long pc, long retired, long dataWord, Snapshot beforePatch) {
+    private static long readLongField(final String name, final Object target) {
+        try {
+            final Field field = R5CPUBase.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.getLong(target);
+        } catch (final ReflectiveOperationException error) {
+            throw new AssertionError("Unable to inspect Sedna " + name, error);
+        }
+    }
+
+    private static int readIntField(final String name, final Object target) {
+        try {
+            final Field field = R5CPUBase.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.getInt(target);
+        } catch (final ReflectiveOperationException error) {
+            throw new AssertionError("Unable to inspect Sedna " + name, error);
+        }
+    }
+
+    private record Snapshot(long[] registers, long pc, long retired, long dataWord,
+                            long mcycle, int cycleDebt, Snapshot beforePatch) {
     }
 
     private static void require(final boolean condition, final String message) {
