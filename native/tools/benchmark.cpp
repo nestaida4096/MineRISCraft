@@ -153,6 +153,23 @@ void build_m_divrem(std::vector<std::uint8_t>& ram) {
 }
 
 
+void build_m_divrem_paired(std::vector<std::uint8_t>& ram) {
+    const std::uint32_t code[] = {
+        enc_r(1, 10, 9, 4, 23), // DIV x23,x9,x10
+        enc_r(1, 10, 9, 6, 24), // REM x24,x9,x10
+        enc_r(1, 12, 11, 5, 25),// DIVU x25,x11,x12
+        enc_r(1, 12, 11, 7, 26),// REMU x26,x11,x12
+        enc_r(1, 4, 3, 4, 28) | 0x08U, // DIVW x28,x3,x4
+        enc_r(1, 4, 3, 6, 30) | 0x08U, // REMW x30,x3,x4
+        enc_r(1, 6, 5, 5, 29) | 0x08U, // DIVUW x29,x5,x6
+        enc_r(1, 6, 5, 7, 31) | 0x08U, // REMUW x31,x5,x6
+        enc_i(0xfff, 18, 0, 18),
+        enc_b(-36, 0, 18, 1)
+    };
+    for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+        put32(ram, i * 4, code[i]);
+}
+
 void build_m_div(std::vector<std::uint8_t>& ram) {
     const std::uint32_t code[] = {
         enc_r(1, 10, 9, 4, 23), // DIV
@@ -292,6 +309,30 @@ void reference_m_divrem(CpuState& s, std::uint64_t iterations) {
 }
 
 
+void reference_m_divrem_paired(CpuState& s, std::uint64_t iterations) {
+    const auto divw = static_cast<std::int32_t>(s.x[3])
+            / static_cast<std::int32_t>(s.x[4]);
+    const auto remw = static_cast<std::int32_t>(s.x[3])
+            % static_cast<std::int32_t>(s.x[4]);
+    const auto divuw = static_cast<std::uint32_t>(s.x[5])
+            / static_cast<std::uint32_t>(s.x[6]);
+    const auto remuw = static_cast<std::uint32_t>(s.x[5])
+            % static_cast<std::uint32_t>(s.x[6]);
+    for (std::uint64_t i = 0; i < iterations; ++i) {
+        s.x[23] = static_cast<std::uint64_t>(static_cast<std::int64_t>(s.x[9]) / static_cast<std::int64_t>(s.x[10]));
+        s.x[24] = static_cast<std::uint64_t>(static_cast<std::int64_t>(s.x[9]) % static_cast<std::int64_t>(s.x[10]));
+        s.x[25] = s.x[11] / s.x[12];
+        s.x[26] = s.x[11] % s.x[12];
+        s.x[28] = sign_extend_word(static_cast<std::uint32_t>(divw));
+        s.x[30] = sign_extend_word(static_cast<std::uint32_t>(remw));
+        s.x[29] = sign_extend_word(divuw);
+        s.x[31] = sign_extend_word(remuw);
+    }
+    s.x[18] -= iterations;
+    s.pc = base + 40;
+    s.x[0] = 0;
+}
+
 void reference_m_div(CpuState& s, std::uint64_t iterations) {
     const auto divw = static_cast<std::int32_t>(s.x[3])
             / static_cast<std::int32_t>(s.x[4]);
@@ -379,13 +420,14 @@ int main(int argc, char** argv) try {
     const bool m_extension = mode == "--m";
     const bool m_multiply = mode == "--m-mul";
     const bool m_divrem = mode == "--m-divrem";
+    const bool m_divrem_paired = mode == "--m-divrem-paired";
     const bool m_div = mode == "--m-div";
     const bool m_rem = mode == "--m-rem";
-    const bool any_m = m_extension || m_multiply || m_divrem || m_div || m_rem;
+    const bool any_m = m_extension || m_multiply || m_divrem || m_divrem_paired || m_div || m_rem;
     if (mode != "--integer" && !mixed && !compressed && !trace && !region && !any_m)
-        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-divrem, --m-div, or --m-rem");
+        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
-    const auto block_size = m_extension ? 15ULL : (m_multiply ? 7ULL : ((m_div || m_rem) ? 6ULL : (m_divrem ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL))))));
+    const auto block_size = m_extension ? 15ULL : (m_multiply ? 7ULL : ((m_div || m_rem) ? 6ULL : ((m_divrem || m_divrem_paired) ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL))))));
     const auto batch = requested_batch - requested_batch % block_size;
     if (!batch) throw std::invalid_argument("batch is smaller than one translation block");
     if (warm % block_size || measure % block_size || batch % block_size)
@@ -396,6 +438,8 @@ int main(int argc, char** argv) try {
         build_m(ram);
     } else if (m_multiply) {
         build_m_multiply(ram);
+    } else if (m_divrem_paired) {
+        build_m_divrem_paired(ram);
     } else if (m_divrem) {
         build_m_divrem(ram);
     } else if (m_div) {
@@ -450,6 +494,10 @@ int main(int argc, char** argv) try {
         initialize_m_inputs(expected);
         expected.x[18] = total / block_size;
         reference_m_multiply(expected, total / block_size);
+    } else if (m_divrem_paired) {
+        initialize_m_inputs(expected);
+        expected.x[18] = total / block_size;
+        reference_m_divrem_paired(expected, total / block_size);
     } else if (m_divrem) {
         initialize_m_inputs(expected);
         expected.x[18] = total / block_size;
@@ -483,7 +531,7 @@ int main(int argc, char** argv) try {
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
-              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply ? "rv64m-multiply" : (m_divrem ? "rv64m-divide-remainder" : (m_div ? "rv64m-division" : (m_rem ? "rv64m-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop")))))))))
+              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply ? "rv64m-multiply" : (m_divrem_paired ? "rv64m-paired-divide-remainder" : (m_divrem ? "rv64m-divide-remainder" : (m_div ? "rv64m-division" : (m_rem ? "rv64m-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop"))))))))))
               << "\nwarmupInstructions=" << warm << "\nmeasuredInstructions=" << retired
               << "\nbatchInstructions=" << batch << "\nblockInstructions=" << block_size
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
