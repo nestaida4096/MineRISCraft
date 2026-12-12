@@ -291,11 +291,11 @@ struct Rv64Dbt::Impl {
             std::vector<std::uint64_t> ordered(selected_blocks.begin(), selected_blocks.end());
             std::sort(ordered.begin(), ordered.end());
             std::fprintf(stderr,
-                    "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu\\n",
+                    "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu\n",
                     static_cast<unsigned long long>(region_id),
                     static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size());
             for (const auto guest_pc : ordered) {
-                std::fprintf(stderr, "[rv64-dbt]   block=0x%016llx\\n",
+                std::fprintf(stderr, "[rv64-dbt]   block=0x%016llx\n",
                         static_cast<unsigned long long>(guest_pc));
             }
         }
@@ -690,7 +690,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
-                    "executed=%llu blocks=%zu reason=%s\\n",
+                    "executed=%llu blocks=%zu reason=%s\n",
                     static_cast<unsigned long long>(impl_->active_region_id),
                     static_cast<unsigned long long>(input_pc),
                     static_cast<unsigned long long>(state.pc),
