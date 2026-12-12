@@ -33,16 +33,18 @@ PC state transfer, external code write invalidation and translated-block
 caching. This smoke test does not establish Sedna memory compatibility or
 architectural trap delivery.
 
-The current C API copies architectural registers into an internal native
-CpuState for each call and copies them back at return. This is intentional:
-the API remains independent of the Java object layout. The guest RAM pointer
-is borrowed only for the duration of execution and is not owned by the DBT.
+The JNI adapter currently transfers the architectural state through a fixed
+46-element Java long array, converting it field-by-field to the C ABI POD.
+The C API copies architectural registers into an internal native CpuState for
+each call and copies them back at return. The guest RAM pointer is borrowed
+only for the duration of execution and is not owned by the DBT.
 
 The C ABI state structure is copied field-by-field; it is not reinterpreted as
 the C++ CpuState type. Its stop_requested byte is output-only. Requests must
 use mcrv64_dbt_request_stop / mcrv64_dbt_clear_stop so the active native run
-uses atomic safe-point polling. exit_reason values and supported synchronous
-exception causes are documented in rv64_dbt_c.h.
+uses atomic safe-point polling. An active-run stop request is consumed by that
+run and must not remain latched into the next run. exit_reason values and
+supported synchronous exception causes are documented in rv64_dbt_c.h.
 
 ## Sedna integration sequence
 
@@ -99,7 +101,9 @@ external raw-pointer write that bypasses the adapter.
 - x0 is always zero.
 - A stop request is polled atomically at each guest instruction boundary.\n- Illegal instruction, instruction access fault and instruction-address\n  misalignment return a precise guest exception exit without retiring the faulting instruction.
 - The scheduler owns interrupt arbitration and trap entry.
-- The DBT must not hold Java locks while executing guest code.
+- The DBT must not hold Java locks while executing guest code. The current
+  wrapper serializes run/state mutation and uses a separate lifecycle lock so
+  requestStop can run concurrently with execution and close cannot race it.
 - Native handles are closed before their RAM owner or classloader is released.
 
 ## Native packaging
