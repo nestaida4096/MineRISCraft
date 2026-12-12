@@ -657,12 +657,18 @@ int main() try {
         require(dbt.run(s,1)==1&&s.x[8]==(0x8000000000000001ULL>>shamt),
                 "C.SRLI six-bit shift sweep");
         dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
-        emit16(ram,0,static_cast<std::uint16_t>(0x8801U | (shamt&0x20U ? 0x1000U:0U)
+        emit16(ram,0,static_cast<std::uint16_t>(0x8401U | (shamt&0x20U ? 0x1000U:0U)
                 | (shamt&0x1fU)<<2U));
         s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0x8000000000000001ULL;
         const auto signed_value=static_cast<std::int64_t>(s.x[8]);
-        require(dbt.run(s,1)==1&&s.x[8]==static_cast<std::uint64_t>(signed_value>>shamt),
-                "C.SRAI six-bit shift sweep");
+        const auto srai_steps=dbt.run(s,1);
+        const auto srai_expected=static_cast<std::uint64_t>(signed_value>>shamt);
+        if(srai_steps!=1||s.x[8]!=srai_expected) {
+            throw std::runtime_error("C.SRAI six-bit shift sweep: shamt="
+                    +std::to_string(shamt)+" steps="+std::to_string(srai_steps)
+                    +" actual="+std::to_string(s.x[8])
+                    +" expected="+std::to_string(srai_expected));
+        }
     }
 
     // C.ADDI16SP and C.LUI expand to their RV64I operations.
