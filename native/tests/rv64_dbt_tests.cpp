@@ -108,7 +108,7 @@ int main() try {
     require(dbt.cached_blocks()==3,"rewritten block retranslated");
 
     // RV64I integer loads/stores: signed and unsigned widths, little-endian
-    // assembly, unaligned accesses, and byte-accurate store effects.
+    // assembly, and byte-accurate store effects.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     auto enc_i = [](int immediate, unsigned rs1, unsigned funct3, unsigned rd,
@@ -165,6 +165,17 @@ int main() try {
             &&s.fault_value==base+4092&&s.exception_cause==5
             &&s.fault_instruction==0x0000b103U,
             "load access fault precise metadata");
+
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0xffc00093U); // ADDI x1,x0,4092
+    emit(ram,4,0x00100113U); // ADDI x2,x0,1
+    emit(ram,8,0x0020b023U); // SD x2,0(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,5)==2&&s.retired==2,"store access fault retired count");
+    require(s.pc==base+8&&s.fault_pc==base+8&&s.fault_value==base+4092
+            &&s.exception_cause==7&&s.fault_instruction==0x0020b023U,
+            "store access fault precise metadata");
 
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
