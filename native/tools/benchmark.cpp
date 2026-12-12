@@ -121,6 +121,37 @@ void build_m(std::vector<std::uint8_t>& ram) {
         put32(ram, i * 4, code[i]);
 }
 
+void build_m_multiply(std::vector<std::uint8_t>& ram) {
+    const std::uint32_t code[] = {
+        enc_r(1, 2, 1, 0, 19),  // MUL
+        enc_r(1, 4, 3, 1, 20),  // MULH
+        enc_r(1, 6, 5, 2, 21),  // MULHSU
+        enc_r(1, 8, 7, 3, 22),  // MULHU
+        enc_r(1, 2, 1, 0, 27) | 0x08U, // MULW
+        enc_i(0xfff, 18, 0, 18),
+        enc_b(-28, 0, 18, 1)
+    };
+    for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+        put32(ram, i * 4, code[i]);
+}
+
+void build_m_divrem(std::vector<std::uint8_t>& ram) {
+    const std::uint32_t code[] = {
+        enc_r(1, 10, 9, 4, 23), // DIV
+        enc_r(1, 12, 11, 5, 24),// DIVU
+        enc_r(1, 14, 13, 6, 25),// REM
+        enc_r(1, 16, 15, 7, 26),// REMU
+        enc_r(1, 4, 3, 4, 28) | 0x08U, // DIVW
+        enc_r(1, 6, 5, 5, 29) | 0x08U, // DIVUW
+        enc_r(1, 8, 7, 6, 30) | 0x08U, // REMW
+        enc_r(1, 10, 9, 7, 31) | 0x08U,// REMUW
+        enc_i(0xfff, 18, 0, 18),
+        enc_b(-40, 0, 18, 1)
+    };
+    for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+        put32(ram, i * 4, code[i]);
+}
+
 void initialize_m_inputs(CpuState& s) {
     s.x[1] = 0x0123456789abcdefULL;
     s.x[2] = 0x0fedcba987654321ULL;
@@ -185,6 +216,54 @@ void reference_m(CpuState& s, std::uint64_t iterations) {
     s.x[0] = 0;
 }
 
+void reference_m_multiply(CpuState& s, std::uint64_t iterations) {
+    const auto mulh = static_cast<unsigned __int128>(
+            static_cast<__int128>(static_cast<std::int64_t>(s.x[3]))
+            * static_cast<__int128>(static_cast<std::int64_t>(s.x[4]))) >> 64U;
+    const auto mulhsu = static_cast<unsigned __int128>(
+            static_cast<__int128>(static_cast<std::int64_t>(s.x[5]))
+            * static_cast<__int128>(s.x[6])) >> 64U;
+    const auto mulhu = (static_cast<unsigned __int128>(s.x[7])
+            * static_cast<unsigned __int128>(s.x[8])) >> 64U;
+    for (std::uint64_t i = 0; i < iterations; ++i) {
+        s.x[19] = s.x[1] * s.x[2];
+        s.x[20] = static_cast<std::uint64_t>(mulh);
+        s.x[21] = static_cast<std::uint64_t>(mulhsu);
+        s.x[22] = static_cast<std::uint64_t>(mulhu);
+        s.x[27] = sign_extend_word(static_cast<std::uint32_t>(s.x[1])
+                * static_cast<std::uint32_t>(s.x[2]));
+    }
+    s.x[18] -= iterations;
+    s.pc = base + 28;
+    s.x[0] = 0;
+}
+
+void reference_m_divrem(CpuState& s, std::uint64_t iterations) {
+    const auto divw = static_cast<std::int32_t>(s.x[3])
+            / static_cast<std::int32_t>(s.x[4]);
+    const auto divuw = static_cast<std::uint32_t>(s.x[5])
+            / static_cast<std::uint32_t>(s.x[6]);
+    const auto remw = static_cast<std::int32_t>(s.x[7])
+            % static_cast<std::int32_t>(s.x[8]);
+    const auto remuw = static_cast<std::uint32_t>(s.x[9])
+            % static_cast<std::uint32_t>(s.x[10]);
+    for (std::uint64_t i = 0; i < iterations; ++i) {
+        s.x[23] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(s.x[9]) / static_cast<std::int64_t>(s.x[10]));
+        s.x[24] = s.x[11] / s.x[12];
+        s.x[25] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(s.x[13]) % static_cast<std::int64_t>(s.x[14]));
+        s.x[26] = s.x[15] % s.x[16];
+        s.x[28] = sign_extend_word(static_cast<std::uint32_t>(divw));
+        s.x[29] = sign_extend_word(divuw);
+        s.x[30] = sign_extend_word(static_cast<std::uint32_t>(remw));
+        s.x[31] = sign_extend_word(remuw);
+    }
+    s.x[18] -= iterations;
+    s.pc = base + 40;
+    s.x[0] = 0;
+}
+
 void reference_compressed(CpuState& s, std::uint64_t iterations) {
     s.x[1] = iterations;
     s.x[2] = iterations;
@@ -236,10 +315,13 @@ int main(int argc, char** argv) try {
     const bool trace = mode == "--trace";
     const bool region = mode == "--region";
     const bool m_extension = mode == "--m";
-    if (mode != "--integer" && !mixed && !compressed && !trace && !region && !m_extension)
-        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, or --m");
+    const bool m_multiply = mode == "--m-mul";
+    const bool m_divrem = mode == "--m-divrem";
+    const bool any_m = m_extension || m_multiply || m_divrem;
+    if (mode != "--integer" && !mixed && !compressed && !trace && !region && !any_m)
+        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, or --m-divrem");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
-    const auto block_size = m_extension ? 15ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL)));
+    const auto block_size = m_extension ? 15ULL : (m_multiply ? 7ULL : (m_divrem ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL)))));
     const auto batch = requested_batch - requested_batch % block_size;
     if (!batch) throw std::invalid_argument("batch is smaller than one translation block");
     if (warm % block_size || measure % block_size || batch % block_size)
@@ -248,6 +330,10 @@ int main(int argc, char** argv) try {
     std::vector<std::uint8_t> ram(4096);
     if (m_extension) {
         build_m(ram);
+    } else if (m_multiply) {
+        build_m_multiply(ram);
+    } else if (m_divrem) {
+        build_m_divrem(ram);
     } else if (compressed) {
         build_compressed(ram);
     } else if (mixed) {
@@ -269,7 +355,7 @@ int main(int argc, char** argv) try {
     state.ram_base = base;
     state.ram_size = ram.size();
     state.pc = base;
-    if (m_extension) {
+    if (any_m) {
         initialize_m_inputs(state);
         state.x[18] = (warm + measure) / block_size;
     } else if (mixed) state.x[31] = (warm + measure) / block_size;
@@ -292,6 +378,14 @@ int main(int argc, char** argv) try {
         initialize_m_inputs(expected);
         expected.x[18] = total / block_size;
         reference_m(expected, total / block_size);
+    } else if (m_multiply) {
+        initialize_m_inputs(expected);
+        expected.x[18] = total / block_size;
+        reference_m_multiply(expected, total / block_size);
+    } else if (m_divrem) {
+        initialize_m_inputs(expected);
+        expected.x[18] = total / block_size;
+        reference_m_divrem(expected, total / block_size);
     } else if (compressed) {
         reference_compressed(expected, total / block_size);
     } else if (mixed) {
@@ -313,7 +407,7 @@ int main(int argc, char** argv) try {
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
-              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop")))))
+              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply ? "rv64m-multiply" : (m_divrem ? "rv64m-divide-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop")))))))
               << "\nwarmupInstructions=" << warm << "\nmeasuredInstructions=" << retired
               << "\nbatchInstructions=" << batch << "\nblockInstructions=" << block_size
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
