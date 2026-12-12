@@ -656,11 +656,12 @@ int main() try {
             "C.BEQZ not-taken path");
 
     // Negative compressed branch offsets are sign-extended from bit 8.
+    // The target is PC-2, not PC; the branch is relative to its own address.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit16(ram,0,0xdc7dU); // C.BEQZ x8,-2
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0;
-    require(dbt.run(s,1)==1&&s.pc==base&&s.retired==1,
+    require(dbt.run(s,1)==1&&s.pc==base-2&&s.retired==1,
             "C.BEQZ negative immediate sign extension");
 
     // C.JR transfers without writing a link register.
