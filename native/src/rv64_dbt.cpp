@@ -826,11 +826,19 @@ struct Rv64Dbt::Impl {
                 stop_load_at_exit, llvm::ConstantInt::get(i8, 0));
         auto* budget_at_exit = builder.CreateICmpUGE(executed_total, budget);
         auto* default_reason = builder.CreateLoad(i32, exit_reason_slot);
+        // Preserve explicit safe-point and exception reasons even when the
+        // instruction budget is exhausted on the same guest instruction.
+        auto* ordinary_exit = builder.CreateICmpEQ(default_reason,
+                llvm::ConstantInt::get(i32,
+                        static_cast<std::uint32_t>(ExitReason::UntranslatedTarget)));
+        auto* budget_reason = builder.CreateSelect(budget_at_exit,
+                llvm::ConstantInt::get(i32,
+                        static_cast<std::uint32_t>(ExitReason::BudgetExhausted)),
+                default_reason);
         auto* reason = builder.CreateSelect(stop_at_exit,
-                llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(ExitReason::StopRequested)),
-                builder.CreateSelect(budget_at_exit,
-                    llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(ExitReason::BudgetExhausted)),
-                    default_reason));
+                llvm::ConstantInt::get(i32,
+                        static_cast<std::uint32_t>(ExitReason::StopRequested)),
+                builder.CreateSelect(ordinary_exit, budget_reason, default_reason));
         store_integer(builder, state, i8, i32, offsetof(CpuState, exit_reason), reason);
         builder.CreateRet(executed_total);
 
