@@ -1,5 +1,6 @@
 package net.nestaida.mineriscraft.vm;
 
+import li.cil.sedna.Sedna;
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.riscv.R5;
@@ -20,6 +21,7 @@ public final class NativeSednaCpuDifferential {
     }
 
     public static void main(String[] args) throws Exception {
+        Sedna.initialize();
         final Snapshot reference = execute(false);
         final Snapshot accelerated = execute(true);
 
