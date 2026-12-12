@@ -538,11 +538,27 @@ int main() try {
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit16(ram,0,0xe426U); // C.SDSP x9,8(sp)
-    emit16(ram,2,0x6512U); // C.LDSP x10,8(sp)
+    emit16(ram,2,0x6522U); // C.LDSP x10,8(sp)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     s.x[2]=base+128;s.x[9]=0xfedcba9876543210ULL;
     require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
             &&ram[136]==0x10&&ram[143]==0xfe,"C.SDSP/C.LDSP semantics");
+
+    // Every scattered C.LDSP immediate bit selects the specified byte offset.
+    for (const std::uint64_t offset : {8ULL,16ULL,32ULL,64ULL,128ULL,256ULL}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        const auto compressed_ld = static_cast<std::uint16_t>(0x6002U | (10U<<7U)
+                | (((offset>>5U)&1U)<<12U) | (((offset>>3U)&3U)<<5U)
+                | (((offset>>6U)&7U)<<2U));
+        emit16(ram,0,compressed_ld);
+        const std::uint64_t value = 0x8f7e6d5c4b3a2910ULL ^ offset;
+        for (unsigned byte=0;byte<8;++byte)
+            ram[128+offset+byte]=static_cast<std::uint8_t>(value>>(byte*8U));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=base+128;
+        require(dbt.run(s,1)==1&&s.x[10]==value,
+                "C.LDSP immediate bit mapping");
+    }
 
     // C.ADDI16SP and C.LUI expand to their RV64I operations.
     dbt.invalidate_all();
