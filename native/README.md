@@ -68,11 +68,15 @@ write, including DMA/device writes and page-table/code aliasing where relevant.
 ## Current ISA and platform boundaries
 
 Implemented translation subset: RV64I integer register/immediate ALU
-operations, LUI, AUIPC, JAL, JALR, and conditional branches (BEQ, BNE, BLT,
-BGE, BLTU, BGEU). RV64C, loads/stores, CSR, privileged instructions, MMU,
-architectural interrupt/trap entry, atomics, and device access are not yet
-implemented. Illegal encodings, instruction access faults and instruction
-address misalignment produce precise exception exits; privilege/MMU trap entry
+operations, LUI, AUIPC, JAL, JALR, conditional branches (BEQ, BNE, BLT, BGE,
+BLTU, BGEU), and integer loads/stores (LB, LH, LW, LD, LBU, LHU, LWU, SB, SH,
+SW, SD). Data accesses are little-endian and currently restricted to the
+configured contiguous RAM window; MMIO and page translation are not supported.
+Out-of-range loads/stores return precise load/store access-fault exits. RV64C,
+M-extension arithmetic, CSR, privileged instructions, MMU, architectural
+interrupt/trap entry, atomics, and device access are not yet implemented.
+Illegal encodings, instruction access faults and instruction address
+misalignment also produce precise exception exits; privilege/MMU trap entry
 remains a platform responsibility.
 
 A host stop request provides a precise instruction-boundary exit so the VM
