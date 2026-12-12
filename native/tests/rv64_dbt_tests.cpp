@@ -17,6 +17,21 @@ void emit(std::vector<std::uint8_t>& ram,std::size_t off,std::uint32_t v) {
 void emit16(std::vector<std::uint8_t>& ram,std::size_t off,std::uint16_t v) {
     ram[off]=static_cast<std::uint8_t>(v); ram[off+1]=static_cast<std::uint8_t>(v>>8);
 }
+std::uint16_t encode_cj(std::int32_t offset) {
+    const auto v=static_cast<std::uint32_t>(offset)&0xfffU;
+    return static_cast<std::uint16_t>(0xa001U
+            | (((v>>11)&1U)<<12) | (((v>>4)&1U)<<11)
+            | (((v>>8)&3U)<<9) | (((v>>10)&1U)<<8)
+            | (((v>>6)&1U)<<7) | (((v>>7)&1U)<<6)
+            | (((v>>1)&7U)<<3) | (((v>>5)&1U)<<2));
+}
+std::uint16_t encode_cb(bool nonzero, std::int32_t offset) {
+    const auto v=static_cast<std::uint32_t>(offset)&0x1ffU;
+    return static_cast<std::uint16_t>((nonzero?0xe001U:0xc001U)
+            | (((v>>8)&1U)<<12) | (((v>>3)&3U)<<10)
+            | (((v>>6)&3U)<<5) | (((v>>1)&3U)<<3)
+            | (((v>>5)&1U)<<2));
+}
 void require(bool v,const char* what){if(!v)throw std::runtime_error(what);}
 }
 int main() try {
@@ -687,6 +702,50 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,1)==1&&s.pc==base-2&&s.retired==1,
             "C.J negative immediate sign extension");
+
+    // Audit every scattered C.J immediate bit and both signed range endpoints.
+    for (unsigned bit=1;bit<=11;++bit) {
+        const std::int32_t offset=bit==11 ? -(1<<11) : (1<<bit);
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,encode_cj(offset));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==1&&s.pc==base+offset,
+                "C.J immediate individual bit mapping");
+    }
+    for (const std::int32_t offset : {-2048, -2, 2, 2046}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,encode_cj(offset));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        require(dbt.run(s,1)==1&&s.pc==base+offset,
+                "C.J signed immediate range");
+    }
+
+    // Audit every scattered C.BEQZ/C.BNEZ immediate bit, including sign bit 8.
+    for (unsigned bit=1;bit<=8;++bit) {
+        const std::int32_t offset=bit==8 ? -(1<<8) : (1<<bit);
+        for (const bool nonzero : {false,true}) {
+            dbt.invalidate_all();
+            std::fill(ram.begin(),ram.end(),0);
+            emit16(ram,0,encode_cb(nonzero,offset));
+            s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+            s.x[8]=nonzero?1:0;
+            require(dbt.run(s,1)==1&&s.pc==base+offset,
+                    "C.BEQZ/C.BNEZ immediate individual bit mapping");
+        }
+    }
+    for (const std::int32_t offset : {-256, -2, 2, 254}) {
+        for (const bool nonzero : {false,true}) {
+            dbt.invalidate_all();
+            std::fill(ram.begin(),ram.end(),0);
+            emit16(ram,0,encode_cb(nonzero,offset));
+            s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+            s.x[8]=nonzero?1:0;
+            require(dbt.run(s,1)==1&&s.pc==base+offset,
+                    "C.BEQZ/C.BNEZ signed immediate range");
+        }
+    }
 
     // C.EBREAK preserves the original 16-bit instruction in exception metadata.
     dbt.invalidate_all();
