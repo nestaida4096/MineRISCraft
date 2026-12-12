@@ -19,7 +19,9 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Support/TargetSelect.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdio>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -158,10 +160,16 @@ struct Rv64Dbt::Impl {
     std::string triple;
     std::string dump_directory;
     std::uint64_t region_id{};
+    std::uint64_t active_region_id{};
+    bool trace_regions{};
     RegionFn region{};
     llvm::orc::ResourceTrackerSP region_tracker;
 
     Impl() {
+        if (const auto* trace = std::getenv("MINE_RV64_DBT_TRACE_REGIONS");
+                trace && *trace && std::string(trace) != "0") {
+            trace_regions = true;
+        }
         if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter()
                 || llvm::InitializeNativeTargetAsmParser()) {
             throw std::runtime_error("LLVM host target init failed");
@@ -279,6 +287,18 @@ struct Rv64Dbt::Impl {
                 pending.push_back(guest_pc + decoded.byte_size);
             }
         }
+        if (trace_regions) {
+            std::vector<std::uint64_t> ordered(selected_blocks.begin(), selected_blocks.end());
+            std::sort(ordered.begin(), ordered.end());
+            std::fprintf(stderr,
+                    "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu\\n",
+                    static_cast<unsigned long long>(region_id),
+                    static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size());
+            for (const auto guest_pc : ordered) {
+                std::fprintf(stderr, "[rv64-dbt]   block=0x%016llx\\n",
+                        static_cast<unsigned long long>(guest_pc));
+            }
+        }
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -290,7 +310,8 @@ struct Rv64Dbt::Impl {
         auto* i64 = llvm::Type::getInt64Ty(context);
         auto* pointer = llvm::PointerType::getUnqual(context);
         auto* function_type = llvm::FunctionType::get(i64, {pointer, i64}, false);
-        const auto function_name = "rv64_region_" + std::to_string(region_id++);
+        active_region_id = region_id++;
+        const auto function_name = "rv64_region_" + std::to_string(active_region_id);
         auto* function = llvm::Function::Create(
                 function_type, llvm::Function::ExternalLinkage, function_name, module.get());
         auto argument = function->arg_begin();
@@ -655,7 +676,27 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
         }
         if (!impl_->region) throw std::runtime_error("native region is not available");
 
+        const auto input_pc = state.pc;
         const auto executed = impl_->region(&state, instruction_count - total);
+        if (impl_->trace_regions) {
+            const auto reason = static_cast<ExitReason>(state.exit_reason);
+            const char* reason_name = "unknown";
+            switch (reason) {
+                case ExitReason::None: reason_name = "none"; break;
+                case ExitReason::BudgetExhausted: reason_name = "budget"; break;
+                case ExitReason::StopRequested: reason_name = "stop"; break;
+                case ExitReason::UntranslatedTarget: reason_name = "untranslated"; break;
+                case ExitReason::GuestException: reason_name = "guest-exception"; break;
+            }
+            std::fprintf(stderr,
+                    "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
+                    "executed=%llu blocks=%zu reason=%s\\n",
+                    static_cast<unsigned long long>(impl_->active_region_id),
+                    static_cast<unsigned long long>(input_pc),
+                    static_cast<unsigned long long>(state.pc),
+                    static_cast<unsigned long long>(executed),
+                    impl_->region_blocks.size(), reason_name);
+        }
         if (state.x[0] != 0) throw std::runtime_error("translation region corrupted x0");
         if (executed > instruction_count - total) {
             throw std::runtime_error("translation region exceeded instruction budget");
