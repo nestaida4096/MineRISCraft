@@ -97,7 +97,7 @@ bool decompress_rv64c(std::uint16_t c,std::uint32_t& out) {
   case 2:return I(0x13,rd,0,0,ci); // LI/HINT
   case 3:
    if(rd==2){unsigned v=(((c>>12)&1U)<<9)|(((c>>6)&1U)<<4)|(((c>>5)&1U)<<6)|(((c>>3)&3U)<<7)|(((c>>2)&1U)<<5);auto im=sext(v,10);if(!im)return false;return I(0x13,2,0,2,im);}
-   if(!rd||!ci)return false;out=enc_u(0x37,rd,ci<<12);return true;
+   if(!rd||!ci)return false;out=enc_u(0x37,rd,ci*4096);return true;
   case 4:{
    unsigned sub=(c>>10)&3U, sh=(((c>>12)&1U)<<5)|((c>>2)&31U);
    if(sub<2)return I(0x13,rp1,5,rp1,sub?(0x400|sh):sh);
