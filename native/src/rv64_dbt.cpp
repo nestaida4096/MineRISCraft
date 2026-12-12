@@ -114,7 +114,7 @@ bool decompress_rv64c(std::uint16_t c,std::uint32_t& out) {
  if(q==2) switch(f) {
   case 0:{unsigned sh=(((c>>12)&1U)<<5)|((c>>2)&31U);return I(0x13,rd,1,rd,sh);}
   case 2:{if(!rd)return false;unsigned im=(((c>>12)&1U)<<5)|(((c>>4)&7U)<<2)|(((c>>2)&3U)<<6);return I(3,rd,2,2,im);}
-  case 3:{if(!rd)return false;unsigned im=(((c>>4)&7U)<<3)|(((c>>2)&3U)<<6);return I(3,rd,3,2,im);}
+  case 3:{if(!rd)return false;unsigned im=(((c>>12)&1U)<<5)|(((c>>5)&3U)<<3)|(((c>>2)&7U)<<6);return I(3,rd,3,2,im);}
   case 4:{
    bool h=(c&0x1000U)!=0;
    if(!h&&!rs2){if(!rd)return false;return I(0x67,0,0,rd,0);}
