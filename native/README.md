@@ -27,7 +27,7 @@ native/build/rv64-dbt-benchmark 100000000 1000000000 250000
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --mixed
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --trace
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --region
-native/build/rv64-dbt-benchmark 1000000 10000000 250000 --m
+native/build/rv64-dbt-benchmark 1000005 10000005 249990 --m
 ~~~
 
 The --m workload repeatedly executes all 13 RV64M multiply/divide/remainder
