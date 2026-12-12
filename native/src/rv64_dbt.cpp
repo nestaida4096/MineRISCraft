@@ -127,9 +127,11 @@ bool valid_encoding(std::uint32_t instruction) {
             if (funct3 == 1) return funct7 == 0;
             return false;
         case 0x0fU:
-            if (((instruction >> 7) & 31U) != 0 || ((instruction >> 15) & 31U) != 0) return false;
-            if (funct3 == 0) return true; // FENCE
-            return funct3 == 1 && (instruction >> 20) == 0; // FENCE.I
+            // Base FENCE ignores rd/rs1 and treats reserved fm/pred/succ
+            // configurations conservatively as a full fence. Zifencei likewise
+            // reserves funct12/rs1/rd for future use; base implementations
+            // ignore those fields.
+            return funct3 == 0 || funct3 == 1;
         case 0x37U: case 0x17U: case 0x6fU: return true;
         case 0x67U: return funct3 == 0;
         case 0x63U:
