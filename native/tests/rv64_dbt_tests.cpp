@@ -553,6 +553,13 @@ int main() try {
     require(dbt.run(s,2)==2&&s.x[2]==base+144&&s.x[3]==0x1000,
             "C.ADDI16SP and C.LUI semantics");
 
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x71fdU); // C.LUI x3,-1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&s.x[3]==0xfffffffffffff000ULL,
+            "C.LUI negative immediate sign extension");
+
     // C.LUI rd=x0 with a non-zero immediate is a legal HINT, not reserved.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -632,6 +639,14 @@ int main() try {
     require(dbt.run(s,2)==2&&s.x[1]==1&&s.x[2]==0&&s.pc==base+4,
             "C.BEQZ not-taken path");
 
+    // Negative compressed branch offsets are sign-extended from bit 8.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xdc7dU); // C.BEQZ x8,-2
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0;
+    require(dbt.run(s,1)==1&&s.pc==base&&s.retired==1,
+            "C.BEQZ negative immediate sign extension");
+
     // C.JR transfers without writing a link register.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -648,6 +663,13 @@ int main() try {
     emit16(ram,2,0x0001U); // C.NOP
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,2)==2&&s.pc==base+4,"C.J halfword target and fallthrough");
+
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xbffdU); // C.J -2
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&s.pc==base&&s.retired==1,
+            "C.J negative immediate sign extension");
 
     // C.EBREAK preserves the original 16-bit instruction in exception metadata.
     dbt.invalidate_all();
