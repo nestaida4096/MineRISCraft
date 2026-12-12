@@ -1,0 +1,315 @@
+package net.nestaida.mineriscraft.vm;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Runs the same deterministic RV64I guest programs through Sedna directly or
+ * through MineRISCraft's VmRuntimeManager scheduler path.
+ *
+ * <p>This is a CPU/scheduler microbenchmark. The runtime-manager mode includes
+ * MineRISCraft scheduling overhead, but deliberately excludes Minecraft server
+ * tick dispatch, the background worker, guest I/O sampling and rendering.</p>
+ */
+public final class SednaVmParityBenchmark {
+    private static final long BASE = SednaVm.RAM_BASE;
+    private static final int DEFAULT_WARMUP = 1_000_000;
+    private static final int DEFAULT_MEASURE = 10_000_000;
+    private static final int DEFAULT_BATCH = 250_000;
+
+    private SednaVmParityBenchmark() {
+    }
+
+    public static void main(String[] args) {
+        String path = argument(args, 0, "--sedna");
+        String workload = argument(args, 1, "--integer");
+        int warmup = integerArgument(args, 2, DEFAULT_WARMUP);
+        int measure = integerArgument(args, 3, DEFAULT_MEASURE);
+        int batch = integerArgument(args, 4, DEFAULT_BATCH);
+        int blockSize = blockSize(workload);
+        validateCounts(warmup, measure, batch, blockSize);
+
+        if ("--sedna".equals(path)) {
+            runSedna(workload, warmup, measure, batch);
+        } else if ("--mod-runtime".equals(path)) {
+            runModRuntime(workload, warmup, measure, batch);
+        } else {
+            throw new IllegalArgumentException("path must be --sedna or --mod-runtime");
+        }
+    }
+
+    private static void runSedna(String workload, int warmup, int measure, int batch) {
+        VmResourceLimits limits = benchmarkLimits();
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            prepare(vm, workload, warmup, measure);
+            runDirect(vm, warmup, batch);
+            long before = vm.instructionsRetired();
+            long started = System.nanoTime();
+            runDirect(vm, measure, batch);
+            long elapsed = System.nanoTime() - started;
+            report("sedna-direct", workload, warmup, measure,
+                    vm.instructionsRetired() - before, elapsed, vm);
+        }
+    }
+
+    private static void runModRuntime(String workload, int warmup, int measure, int batch) {
+        VmResourceLimits limits = benchmarkLimits();
+        try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+            UUID owner = UUID.randomUUID();
+            Optional<VmRuntimeManager.GuestHandle> created = manager.create(owner, 16);
+            if (created.isEmpty()) {
+                throw new IllegalStateException("Could not reserve benchmark guest.");
+            }
+            UUID guestId = created.get().id();
+            SednaVm vm = manager.getVm(guestId)
+                    .orElseThrow(() -> new IllegalStateException("Benchmark guest disappeared."));
+            prepare(vm, workload, warmup, measure);
+            runThroughRuntimeManager(manager, guestId, warmup, batch);
+            long before = vm.instructionsRetired();
+            long started = System.nanoTime();
+            runThroughRuntimeManager(manager, guestId, measure, batch);
+            long elapsed = System.nanoTime() - started;
+            report("mineriscraft-runtime-manager", workload, warmup, measure,
+                    vm.instructionsRetired() - before, elapsed, vm);
+        }
+    }
+
+    private static VmResourceLimits benchmarkLimits() {
+        return new VmResourceLimits(1, 1, 64, 64,
+                50_000_000L, 4096, 4096);
+    }
+
+    private static void prepare(SednaVm vm, String workload, int warmup, int measure) {
+        byte[] program = program(workload);
+        vm.writePhysicalMemory(BASE, program);
+        vm.debugInterface().setProgramCounter(BASE);
+        long[] registers = new long[32];
+        if ("--mixed".equals(workload)) {
+            registers[31] = (warmup + (long) measure) / 16L;
+        } else if ("--region".equals(workload)) {
+            registers[31] = warmup / 5L;
+        }
+        for (int i = 1; i < registers.length; i++) {
+            vm.debugInterface().setGeneralRegister(i, registers[i]);
+        }
+    }
+
+    private static void runDirect(SednaVm vm, int count, int batch) {
+        long start = vm.instructionsRetired();
+        while (vm.instructionsRetired() - start < count) {
+            VmExecutionScheduler.BatchResult result = vm.executeInstructions(batch);
+            if (result.halted() || result.instructionsRetired() == 0) {
+                throw new IllegalStateException("Sedna stopped at PC 0x"
+                        + Long.toHexString(vm.programCounter()));
+            }
+        }
+        requireExact(count, vm.instructionsRetired() - start);
+    }
+
+    private static void runThroughRuntimeManager(
+            VmRuntimeManager manager, UUID guestId, int count, int batch) {
+        SednaVm vm = manager.getVm(guestId)
+                .orElseThrow(() -> new IllegalStateException("Benchmark guest disappeared."));
+        long start = vm.instructionsRetired();
+        long interval = 1L;
+        while (vm.instructionsRetired() - start < count) {
+            long remaining = count - (vm.instructionsRetired() - start);
+            int request = (int) Math.min(batch, remaining);
+            VmExecutionScheduler.TickResult result = manager.tick(interval++, request);
+            if (!result.failures().isEmpty() || !result.haltedGuests().isEmpty()
+                    || result.executedInstructions() == 0) {
+                throw new IllegalStateException("MineRISCraft runtime scheduler stopped at PC 0x"
+                        + Long.toHexString(vm.programCounter()) + ", result=" + result);
+            }
+        }
+        requireExact(count, vm.instructionsRetired() - start);
+    }
+
+    private static void report(String path, String workload, int warmup, int requested,
+                               long measured, long elapsedNanos, SednaVm vm) {
+        long[] actual = vm.generalRegisters();
+        long total = (long) warmup + requested;
+        long loops;
+        long expectedPc;
+        long[] expected = new long[32];
+        if ("--integer".equals(workload)) {
+            loops = total / 4L;
+            expected[1] = loops;
+            expected[2] = loops;
+            expected[3] = loops;
+            expectedPc = BASE;
+        } else if ("--mixed".equals(workload)) {
+            loops = total / 16L;
+            expected[31] = 0L;
+            expected[1] = loops;
+            expected[2] = 0L;
+            expected[3] = 0L;
+            expected[4] = 0L;
+            expected[5] = 0L;
+            expected[6] = 0L;
+            expected[7] = 0L;
+            expected[8] = 0L;
+            expected[9] = 0L;
+            expected[10] = 0L;
+            expected[11] = 0L;
+            expected[12] = 0L;
+            expected[13] = 0L;
+            expected[14] = 0L;
+            // The exact independent mixed-ALU reference is checked below.
+            expectedPc = BASE + 64L;
+            verifyMixed(actual, total / 16L);
+        } else {
+            loops = total / 5L;
+            expected[1] = loops;
+            expected[31] = -(long) measure / 5L;
+            expected[2] = loops + 5L;
+            expectedPc = BASE;
+        }
+
+        if (!"--mixed".equals(workload)) {
+            for (int i = 0; i < 32; i++) {
+                if (actual[i] != expected[i]) {
+                    throw new IllegalStateException("Register x" + i + " mismatch: expected "
+                            + expected[i] + " but got " + actual[i]);
+                }
+            }
+        }
+        if (measured != requested || vm.programCounter() != expectedPc) {
+            throw new IllegalStateException("Final CPU state mismatch: retired=" + measured
+                    + "/" + requested + " pc=0x" + Long.toHexString(vm.programCounter())
+                    + " expectedPc=0x" + Long.toHexString(expectedPc));
+        }
+
+        double seconds = elapsedNanos / 1_000_000_000.0;
+        double mips = measured / seconds / 1_000_000.0;
+        System.out.printf("MineRISCraft RV64 parity benchmark%n"
+                        + "executionPath=%s%nworkload=%s%n"
+                        + "warmupInstructions=%d%nmeasuredInstructions=%d%n"
+                        + "elapsedMs=%.3f%nmips=%.3f%n"
+                        + "pc=0x%x%nvalidation=PASS%n",
+                path, workloadName(workload), warmup, measured,
+                elapsedNanos / 1_000_000.0, mips, vm.programCounter());
+        for (int i = 1; i < 32; i++) {
+            if (actual[i] != 0) {
+                System.out.printf("x%d=%d%n", i, actual[i]);
+            }
+        }
+    }
+
+    private static void verifyMixed(long[] actual, long iterations) {
+        long[] expected = new long[32];
+        expected[31] = 0L;
+        for (long i = 0; i < iterations; i++) {
+            expected[1] += 1L;
+            expected[2] = expected[1] + 3L;
+            expected[3] = expected[2] ^ expected[1];
+            expected[4] = expected[3] << 2;
+            expected[5] = expected[4] + expected[2];
+            expected[6] = expected[5] >>> 1;
+            expected[7] = expected[6] & expected[3];
+            expected[8] = expected[7] | expected[1];
+            expected[9] = expected[8] - expected[2];
+            expected[10] = expected[9] + 7L;
+            expected[11] = expected[10] ^ expected[5];
+            expected[12] = expected[11] << 1;
+            expected[13] = expected[12] + expected[6];
+            expected[14] = expected[13] + 5L;
+        }
+        for (int i = 1; i < 32; i++) {
+            if (actual[i] != expected[i]) {
+                throw new IllegalStateException("Mixed workload register x" + i
+                        + " mismatch: expected " + expected[i] + " but got " + actual[i]);
+            }
+        }
+    }
+
+    private static byte[] program(String workload) {
+        if ("--integer".equals(workload)) {
+            return words(0x00108093, 0x00110113, 0x00118193, 0xff5ff06f);
+        }
+        if ("--mixed".equals(workload)) {
+            return words(
+                    encI(1, 1, 0, 1), encI(3, 1, 0, 2), encR(0, 1, 2, 4, 3),
+                    encI(2, 3, 1, 4), encR(0, 2, 4, 0, 5), encI(1, 5, 5, 6),
+                    encR(0, 3, 6, 7, 7), encR(0, 1, 7, 6, 8),
+                    encR(0x20, 2, 8, 0, 9), encI(7, 9, 0, 10),
+                    encR(0, 5, 10, 4, 11), encI(1, 11, 1, 12),
+                    encR(0, 6, 12, 0, 13), encI(0xfff, 31, 0, 31),
+                    encI(5, 13, 0, 14), encB(-60, 0, 31, 1));
+        }
+        if ("--region".equals(workload)) {
+            return words(
+                    encI(1, 1, 0, 1), encI(0xfff, 31, 0, 31),
+                    encB(12, 0, 31, 1), encI(3, 1, 0, 2),
+                    encJ(-16, 0), encI(5, 1, 0, 2), encJ(-24, 0));
+        }
+        throw new IllegalArgumentException("workload must be --integer, --mixed or --region");
+    }
+
+    private static byte[] words(int... instructions) {
+        byte[] result = new byte[instructions.length * 4];
+        for (int i = 0; i < instructions.length; i++) {
+            int value = instructions[i];
+            for (int b = 0; b < 4; b++) result[i * 4 + b] = (byte) (value >>> (b * 8));
+        }
+        return result;
+    }
+
+    private static int encI(int imm, int rs1, int funct3, int rd) {
+        return ((imm & 0xfff) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | 0x13;
+    }
+
+    private static int encR(int funct7, int rs2, int rs1, int funct3, int rd) {
+        return (funct7 << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x33;
+    }
+
+    private static int encB(int imm, int rs2, int rs1, int funct3) {
+        int value = imm & 0x1fff;
+        return (((value >>> 12) & 1) << 31) | (((value >>> 5) & 0x3f) << 25)
+                | (rs2 << 20) | (rs1 << 15) | (funct3 << 12)
+                | (((value >>> 1) & 0xf) << 8) | (((value >>> 11) & 1) << 7) | 0x63;
+    }
+
+    private static int encJ(int imm, int rd) {
+        int value = imm & 0x1fffff;
+        return (((value >>> 20) & 1) << 31) | (((value >>> 1) & 0x3ff) << 21)
+                | (((value >>> 11) & 1) << 20) | (((value >>> 12) & 0xff) << 12)
+                | (rd << 7) | 0x6f;
+    }
+
+    private static int blockSize(String workload) {
+        if ("--integer".equals(workload)) return 4;
+        if ("--mixed".equals(workload)) return 16;
+        if ("--region".equals(workload)) return 5;
+        throw new IllegalArgumentException("Unknown workload: " + workload);
+    }
+
+    private static void validateCounts(int warmup, int measure, int batch, int blockSize) {
+        if (warmup <= 0 || measure <= 0 || batch < blockSize
+                || warmup % blockSize != 0 || measure % blockSize != 0) {
+            throw new IllegalArgumentException("Warmup and measurement counts must be positive "
+                    + "multiples of " + blockSize + "; batch must be at least " + blockSize + ".");
+        }
+    }
+
+    private static void requireExact(long expected, long actual) {
+        if (actual != expected) {
+            throw new IllegalStateException("Expected " + expected + " retired instructions, got " + actual);
+        }
+    }
+
+    private static String workloadName(String workload) {
+        if ("--integer".equals(workload)) return "integer-loop";
+        if ("--mixed".equals(workload)) return "mixed-dependent-alu-branch";
+        return "multi-block-ssa-diamond-loop";
+    }
+
+    private static String argument(String[] args, int index, String fallback) {
+        return args.length > index ? args[index] : fallback;
+    }
+
+    private static int integerArgument(String[] args, int index, int fallback) {
+        return args.length > index ? Integer.parseInt(args[index]) : fallback;
+    }
+}
