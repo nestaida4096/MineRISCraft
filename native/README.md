@@ -113,3 +113,21 @@ See [INTEGRATION.md](INTEGRATION.md) for the C ABI/JNI boundary, memory
 coherency contract, scheduler/interrupt handoff, native-library packaging, and
 the staged Sedna fallback strategy. No production Minecraft execution path is
 switched to this prototype yet.
+
+
+## JNI adapter
+
+CMake also builds `libmineriscraft_rv64_dbt_jni`, a JNI adapter over the C ABI.
+The Java owner is `common/src/main/java/net/nestaida/mineriscraft/vm/NativeRv64Dbt.java`.
+It requires a writable direct `ByteBuffer` for guest RAM and keeps that buffer
+strongly reachable for the lifetime of the native handle. The caller must not
+mutate RAM concurrently with `run()`; external writes require code-range or
+full invalidation. A stop request may be issued from another thread. The owner
+must be closed only after all execution has stopped.
+
+This is an opt-in primitive, not yet a Sedna execution replacement. The current
+SednaVm still allocates RAM through Sedna's `Memory.create`; connecting that
+allocation without copying requires confirming the exact native-address/direct
+buffer contract of the pinned Sedna 2.1.0 dependency. Do not infer support from
+newer Sedna source versions. The JNI wrapper has not yet been validated by a
+Java-to-native smoke test.
