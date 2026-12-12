@@ -503,7 +503,15 @@ int main(int argc, char** argv) try {
     if (mode != "--integer" && !mixed && !compressed && !trace && !region && !any_m)
         throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-mul-paired, --m-mul-separate, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
-    const auto block_size = m_extension ? 15ULL : ((m_multiply_paired || m_multiply_separate) ? 8ULL : (m_multiply ? 7ULL : ((m_div || m_rem) ? 6ULL : ((m_divrem || m_divrem_paired) ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL))))))));
+    std::uint64_t block_size = 4;
+    if (region) block_size = 5;
+    if (trace) block_size = 256;
+    if (mixed) block_size = 16;
+    if (m_div || m_rem) block_size = 6;
+    if (m_multiply) block_size = 7;
+    if (m_multiply_paired || m_multiply_separate) block_size = 8;
+    if (m_divrem || m_divrem_paired) block_size = 10;
+    if (m_extension) block_size = 15;
     const auto batch = requested_batch - requested_batch % block_size;
     if (!batch) throw std::invalid_argument("batch is smaller than one translation block");
     if (warm % block_size || measure % block_size || batch % block_size)
