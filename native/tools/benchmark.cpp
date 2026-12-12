@@ -51,11 +51,17 @@ void run_exact(Rv64Dbt& dbt, CpuState& s, std::uint64_t count, std::uint64_t bat
                       << " request=" << request << " cachedBlocks=" << dbt.cached_blocks()
                       << " status=enter" << std::endl;
         }
+        const auto call_start = std::chrono::steady_clock::now();
         const auto executed = dbt.run(s, request);
+        const auto call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - call_start).count();
         ++calls;
         if (progress) {
             std::cerr << "phase=" << phase << " call=" << (calls - 1)
-                      << " executed=" << executed << " afterRetired=" << s.retired
+                      << " executed=" << executed << " callElapsedMs="
+                      << std::fixed << std::setprecision(3)
+                      << static_cast<double>(call_ns) / 1.0e6
+                      << " afterRetired=" << s.retired
                       << " pc=0x" << std::hex << s.pc << std::dec
                       << " cachedBlocks=" << dbt.cached_blocks()
                       << " status=leave" << std::endl;
