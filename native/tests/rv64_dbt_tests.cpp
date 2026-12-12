@@ -657,7 +657,7 @@ int main() try {
         require(dbt.run(s,1)==1&&s.x[8]==(0x8000000000000001ULL>>shamt),
                 "C.SRLI six-bit shift sweep");
         dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
-        emit16(ram,0,static_cast<std::uint16_t>(0x8401U | (shamt&0x20U ? 0x1000U:0U)
+        emit16(ram,0,static_cast<std::uint16_t>(0x8801U | (shamt&0x20U ? 0x1000U:0U)
                 | (shamt&0x1fU)<<2U));
         s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0x8000000000000001ULL;
         const auto signed_value=static_cast<std::int64_t>(s.x[8]);
