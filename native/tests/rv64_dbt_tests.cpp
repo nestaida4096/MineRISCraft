@@ -285,6 +285,25 @@ int main() try {
             &&s.x[10]==static_cast<std::uint64_t>(-2147483648LL),
             "DIVUW/REMUW by zero sign extension");
 
+
+    // A guest store that overwrites translated instructions must stop at the
+    // store boundary, invalidate the overlapping block, and execute new bytes.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00100193U); // ADDI x3,x0,1
+    emit(ram,4,0x00152023U); // SW x1,0(x10)
+    emit(ram,8,0x00100113U); // old ADDI x2,x0,1
+    emit(ram,12,0x00200213U);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=0x00700113U; // replacement: ADDI x2,x0,7
+    s.x[10]=base+8;
+    require(dbt.run(s,3)==3&&s.retired==3,
+            "self-modifying code exact retired count");
+    require(s.x[3]==1&&s.x[2]==7&&s.pc==base+12,
+            "self-modifying code executes replacement instruction");
+    require(fetch32(s,base+8)==0x00700113U,
+            "self-modifying code updated guest RAM bytes");
+
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
