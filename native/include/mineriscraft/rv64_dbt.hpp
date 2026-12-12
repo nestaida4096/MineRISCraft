@@ -46,8 +46,9 @@ public:
     // number retired. Execution may stop early at a host stop request or halt.
     std::uint64_t run(CpuState& state, std::uint64_t instruction_count);
 
-    // Call after guest RAM writes. Range invalidation removes every translated
-    // block whose instruction bytes overlap [address, address + size).
+    // Call after external guest RAM writes (CPU stores are checked automatically).
+    // Range invalidation removes every translated block whose instruction bytes
+    // overlap [address, address + size).
     void request_stop(CpuState& state) noexcept;
     void clear_stop(CpuState& state) noexcept;
     void invalidate_range(std::uint64_t address, std::uint64_t size);
