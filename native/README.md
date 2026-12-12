@@ -27,7 +27,13 @@ native/build/rv64-dbt-benchmark 100000000 1000000000 250000
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --mixed
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --trace
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --region
+native/build/rv64-dbt-benchmark 1000000 10000000 250000 --m
 ~~~
+
+The --m workload repeatedly executes all 13 RV64M multiply/divide/remainder
+operations (including signed/unsigned high multiply and the W variants) in a
+single loop. Its result registers are checked against an independent scalar
+reference; the workload is intended to measure M-extension-heavy execution.
 
 The --region workload has three guest blocks, a conditional diamond and a loop.
 It is specifically intended to verify direct edges between cached blocks and
