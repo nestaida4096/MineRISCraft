@@ -516,7 +516,7 @@ int main() try {
     auto arithmetic_shift64 = [](std::uint64_t value, unsigned amount) {
         if (!amount) return value;
         return (value >> amount) | ((value >> 63U)
-                ? (~std::uint64_t{0} << (64U-amount)) : 0ULL);
+                ? (~std::uint64_t{0} << (64U-amount)) : std::uint64_t{0});
     };
     auto arithmetic_shift32 = [](std::uint32_t value, unsigned amount) {
         if (!amount) return value;
