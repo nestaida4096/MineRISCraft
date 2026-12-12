@@ -97,3 +97,17 @@ tasks.register("testNativeDbt", Exec) {
     workingDir rootProject.projectDir
     commandLine "ctest", "--test-dir", "native/build", "--output-on-failure"
 }
+
+
+tasks.register("benchmarkVmParity", JavaExec) {
+    group = "verification"
+    description = "Compares identical RV64 guest workloads through Sedna and the MineRISCraft runtime scheduler."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.SednaVmParityBenchmark"
+    args providers.gradleProperty("benchmarkPath").orElse("--sedna"),
+            providers.gradleProperty("benchmarkWorkload").orElse("--integer"),
+            providers.gradleProperty("benchmarkWarmup").orElse("1000000"),
+            providers.gradleProperty("benchmarkInstructions").orElse("10000000"),
+            providers.gradleProperty("benchmarkBatch").orElse("250000")
+}
