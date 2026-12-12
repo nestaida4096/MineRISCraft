@@ -628,6 +628,45 @@ int main() try {
                 "RV64I J-type signed immediate endpoint");
     }
 
+    // U-type immediate sign extension and AUIPC PC-relative addition.
+    for (const std::uint32_t upper : {0x7ffff000U,0x80000000U,0xfffff000U}) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,(upper&0xfffff000U)|(2U<<7U)|0x37U); // LUI x2,upper
+        emit(ram,4,(upper&0xfffff000U)|(3U<<7U)|0x17U); // AUIPC x3,upper
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        const auto signed_upper=(upper&0x80000000U)
+                ? (0xffffffff00000000ULL|upper) : std::uint64_t(upper);
+        require(dbt.run(s,2)==2&&s.x[2]==signed_upper
+                &&s.x[3]==base+4+signed_upper,
+                "RV64I U-type immediate sign extension and AUIPC");
+    }
+
+    // Register shifts use rs2[5:0] for XLEN and rs2[4:0] for word operations.
+    for (unsigned amount=0;amount<64;++amount) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,enc_r(0,2,1,1,3));       // SLL x3,x1,x2
+        emit(ram,4,enc_r(0,2,1,5,4));       // SRL x4,x1,x2
+        emit(ram,8,enc_r(0x20,2,1,5,5));    // SRA x5,x1,x2
+        emit(ram,12,enc_r_word(0,2,1,1,6)); // SLLW x6,x1,x2
+        emit(ram,16,enc_r_word(0,2,1,5,7)); // SRLW x7,x1,x2
+        emit(ram,20,enc_r_word(0x20,2,1,5,8)); // SRAW x8,x1,x2
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[1]=shift_source64;
+        s.x[2]=std::uint64_t(amount)|(0x123456789abcdef0ULL<<6U);
+        const auto word_amount=amount&31U;
+        const auto word_source=static_cast<std::uint32_t>(shift_source64);
+        require(dbt.run(s,6)==6
+                &&s.x[3]==(shift_source64<<amount)
+                &&s.x[4]==(shift_source64>>amount)
+                &&s.x[5]==arithmetic_shift64(shift_source64,amount)
+                &&s.x[6]==sign_extend_word(word_source<<word_amount)
+                &&s.x[7]==sign_extend_word(word_source>>word_amount)
+                &&s.x[8]==sign_extend_word(arithmetic_shift32(word_source,word_amount)),
+                "RV64/RV64W register shift amount masking");
+    }
+
     // RV64C mixes 16-bit and 32-bit instructions at any halfword boundary.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
