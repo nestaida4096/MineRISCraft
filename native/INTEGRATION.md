@@ -23,7 +23,7 @@ The Java-facing wrapper should own one opaque mcrv64_dbt handle and expose:
 - invalidateCodeRange / invalidateAll;
 - cachedBlockCount for diagnostics.
 
-The JNI implementation should call the C ABI only. Java 17 code must not
+The JNI implementation should call the C ABI only. Java 21 code must not
 depend on LLVM headers or C++ object layout.
 
 For state and guest RAM, prefer direct ByteBuffers with explicit capacity and
