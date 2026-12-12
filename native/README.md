@@ -64,12 +64,7 @@ MIPS results do not establish Linux or Minecraft workload performance.
 - Rebuilding a region uses an ORC resource tracker and releases the previous
   region's JIT resources rather than retaining every dispatcher generation.
 
-Guest code writes must be reported through invalidate_range(address, size)
-or invalidate_all(). Range invalidation removes every cached block whose
-instruction bytes overlap the written range, then rebuilds the region. The
-engine does not intercept arbitrary writes to the RAM pointer; the future
-Minecraft memory-bus/JNI adapter must notify it for every executable-memory
-write, including DMA/device writes and page-table/code aliasing where relevant.
+CPU guest stores now leave the generated region at the exact instruction boundary. After the JIT function returns, the engine checks the written physical RAM range against cached instruction bytes and invalidates overlapping blocks before translating again. Data-only stores preserve the current region. This handles self-modifying code performed by translated CPU stores; external host writes, firmware loads, debugger writes, and DMA/device writes still require invalidate_range(address, size) or invalidate_all() from the memory-bus/JNI adapter.
 
 ## Current ISA and platform boundaries
 
