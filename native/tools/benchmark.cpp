@@ -144,7 +144,7 @@ void build_m_multiply_paired(std::vector<std::uint8_t>& ram) {
         enc_r(1, 6, 5, 3, 23),  // MULHU  x23,x5,x6
         enc_r(1, 6, 5, 0, 24),  // MUL    x24,x5,x6
         enc_i(0xfff, 18, 0, 18),
-        enc_b(-32, 0, 18, 1)
+        enc_b(-28, 0, 18, 1)
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
         put32(ram, i * 4, code[i]);
@@ -159,7 +159,7 @@ void build_m_multiply_separate(std::vector<std::uint8_t>& ram) {
         enc_r(1, 6, 5, 3, 23),  // MULHU x23,x5,x6
         enc_r(1, 8, 7, 0, 24),  // MUL   x24,x7,x8 (different operands)
         enc_i(0xfff, 18, 0, 18),
-        enc_b(-32, 0, 18, 1)
+        enc_b(-28, 0, 18, 1)
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
         put32(ram, i * 4, code[i]);
@@ -503,7 +503,7 @@ int main(int argc, char** argv) try {
     if (mode != "--integer" && !mixed && !compressed && !trace && !region && !any_m)
         throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-mul-paired, --m-mul-separate, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
-    const auto block_size = m_extension ? 15ULL : (m_multiply_paired ? 8ULL : (m_multiply ? 7ULL : ((m_div || m_rem) ? 6ULL : ((m_divrem || m_divrem_paired) ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL)))))));
+    const auto block_size = m_extension ? 15ULL : ((m_multiply_paired || m_multiply_separate) ? 8ULL : (m_multiply ? 7ULL : ((m_div || m_rem) ? 6ULL : ((m_divrem || m_divrem_paired) ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL))))))));
     const auto batch = requested_batch - requested_batch % block_size;
     if (!batch) throw std::invalid_argument("batch is smaller than one translation block");
     if (warm % block_size || measure % block_size || batch % block_size)
