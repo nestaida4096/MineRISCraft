@@ -10,7 +10,8 @@ enum class ExitReason : std::uint32_t {
     BudgetExhausted = 1,
     StopRequested = 2,
     UntranslatedTarget = 3,
-    GuestException = 4
+    GuestException = 4,
+    CodeWrite = 5
 };
 
 struct CpuState {
@@ -27,6 +28,8 @@ struct CpuState {
     std::uint64_t fault_value{};
     std::uint32_t exception_cause{};
     std::uint32_t fault_instruction{};
+    std::uint64_t memory_write_address{};
+    std::uint64_t memory_write_size{};
 };
 
 class Rv64Dbt final {
