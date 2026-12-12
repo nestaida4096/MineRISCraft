@@ -128,6 +128,45 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
     return static_cast<jlong>(executed);
 }
 
+JNIEXPORT jlong JNICALL
+Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRunAddress(
+        JNIEnv* env, jclass, jlong handle, jlongArray values, jlong ram_address,
+        jlong ram_size, jlong ram_base, jlong instruction_budget) {
+    if (!handle || ram_address == 0 || ram_size <= 0 || instruction_budget < 0) {
+        throw_java(env, "java/lang/IllegalArgumentException",
+                "invalid DBT handle, native RAM address, RAM size, or instruction budget");
+        return 0;
+    }
+
+    const auto address = static_cast<std::uint64_t>(ram_address);
+    const auto capacity = static_cast<std::uint64_t>(ram_size);
+    const auto base = static_cast<std::uint64_t>(ram_base);
+    if (capacity > std::numeric_limits<std::uint64_t>::max() - base) {
+        throw_java(env, "java/lang/IllegalArgumentException", "RAM guest address range overflows");
+        return 0;
+    }
+    auto* ram = reinterpret_cast<std::uint8_t*>(static_cast<std::uintptr_t>(address));
+
+    mcrv64_cpu_state state{};
+    if (!read_state(env, values, state)) return 0;
+    state.ram = ram;
+    state.ram_base = base;
+    state.ram_size = capacity;
+    state.reservation_ram = state.reservation_valid ? ram : nullptr;
+
+    std::uint64_t executed = 0;
+    char error[256]{};
+    const int result = mcrv64_dbt_run(reinterpret_cast<mcrv64_dbt*>(handle), &state,
+            static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error));
+    if (result != 0) {
+        throw_java(env, "java/lang/IllegalStateException",
+                error[0] ? error : "native RV64 DBT execution failed");
+        return 0;
+    }
+    if (!write_state(env, values, state)) return 0;
+    return static_cast<jlong>(executed);
+}
+
 JNIEXPORT void JNICALL
 Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRequestStop(JNIEnv*, jclass, jlong handle) {
     mcrv64_dbt_request_stop(reinterpret_cast<mcrv64_dbt*>(handle));
