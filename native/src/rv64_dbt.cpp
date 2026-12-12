@@ -115,15 +115,14 @@ bool valid_encoding(std::uint32_t instruction) {
             if (funct3 == 5) return (instruction >> 25) == 0 || (instruction >> 25) == 0x20U;
             return false;
         case 0x33U:
+            if (funct7 == 1U) return true; // M extension defines all funct3 values.
             switch (funct3) {
-                case 0: return funct7 == 0 || funct7 == 0x20U || funct7 == 1U;
-                case 1: case 2: case 3: case 4: case 6: case 7:
-                    return funct7 == 0 || (funct7 == 1U && (funct3 == 1 || funct3 == 2 || funct3 == 3));
-                case 5: return funct7 == 0 || funct7 == 0x20U || funct7 == 1U;
+                case 0: case 5: return funct7 == 0 || funct7 == 0x20U;
+                case 1: case 2: case 3: case 4: case 6: case 7: return funct7 == 0;
                 default: return false;
             }
         case 0x3bU:
-            if (funct7 == 1U) return true;
+            if (funct7 == 1U) return funct3 == 0 || funct3 >= 4U;
             if (funct3 == 0 || funct3 == 5) return funct7 == 0 || funct7 == 0x20U;
             if (funct3 == 1) return funct7 == 0;
             return false;
@@ -587,8 +586,12 @@ struct Rv64Dbt::Impl {
                             if (funct7 == 0) value = builder.CreateXor(lhs, rhs);
                             else if (funct7 == 1U) {
                                 auto* zero = builder.CreateICmpEQ(rhs, ci(0));
-                                auto* safe_rhs = builder.CreateSelect(zero, ci(1), rhs);
-                                value = builder.CreateSelect(zero, ci(UINT64_MAX), builder.CreateSDiv(lhs, safe_rhs));
+                                auto* min = ci(0x8000000000000000ULL);
+                                auto* neg_one = ci(UINT64_MAX);
+                                auto* overflow = builder.CreateAnd(builder.CreateICmpEQ(lhs, min), builder.CreateICmpEQ(rhs, neg_one));
+                                auto* safe_rhs = builder.CreateSelect(builder.CreateOr(zero, overflow), ci(1), rhs);
+                                value = builder.CreateSelect(zero, ci(UINT64_MAX),
+                                        builder.CreateSelect(overflow, min, builder.CreateSDiv(lhs, safe_rhs)));
                             }
                             break;
                         case 5:
