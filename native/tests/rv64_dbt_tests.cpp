@@ -107,6 +107,65 @@ int main() try {
             "rewritten code observed and original fallthrough retained");
     require(dbt.cached_blocks()==3,"rewritten block retranslated");
 
+    // RV64I integer loads/stores: signed and unsigned widths, little-endian
+    // assembly, unaligned accesses, and byte-accurate store effects.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    auto enc_i = [](int immediate, unsigned rs1, unsigned funct3, unsigned rd,
+            unsigned opcode) {
+        return (static_cast<std::uint32_t>(immediate) & 0xfffU) << 20
+                | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode;
+    };
+    auto enc_s = [](int immediate, unsigned rs1, unsigned rs2, unsigned funct3) {
+        const auto imm = static_cast<std::uint32_t>(immediate) & 0xfffU;
+        return ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | ((imm & 0x1fU) << 7) | 0x23U;
+    };
+    emit(ram,0,0x08000093U); // ADDI x1,x0,128
+    emit(ram,4,enc_i(0,1,0,2,0x03));  // LB x2,0(x1)
+    emit(ram,8,enc_i(1,1,4,3,0x03));  // LBU x3,1(x1)
+    emit(ram,12,enc_i(2,1,1,4,0x03)); // LH x4,2(x1)
+    emit(ram,16,enc_i(2,1,5,5,0x03)); // LHU x5,2(x1)
+    emit(ram,20,enc_i(4,1,2,6,0x03)); // LW x6,4(x1)
+    emit(ram,24,enc_i(4,1,6,7,0x03)); // LWU x7,4(x1)
+    emit(ram,28,enc_i(8,1,3,8,0x03)); // LD x8,8(x1)
+    emit(ram,32,enc_i(0x123,0,0,9,0x13)); // ADDI x9,x0,0x123
+    emit(ram,36,enc_s(16,1,9,0)); // SB x9,16(x1)
+    emit(ram,40,enc_s(18,1,9,1)); // SH x9,18(x1)
+    emit(ram,44,enc_s(20,1,9,2)); // SW x9,20(x1)
+    emit(ram,48,enc_s(24,1,9,3)); // SD x9,24(x1)
+    ram[128]=0x80; ram[129]=0xff; ram[130]=0x00; ram[131]=0x80;
+    ram[132]=0x01; ram[133]=0x00; ram[134]=0x00; ram[135]=0x80;
+    for(unsigned i=0;i<8;++i) ram[136+i]=static_cast<std::uint8_t>(
+            0x11U + i * 0x11U);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,13)==13&&s.retired==13,"RV64I load/store retired count");
+    require(s.x[2]==static_cast<std::uint64_t>(-128LL)
+            &&s.x[3]==255&&s.x[4]==static_cast<std::uint64_t>(-32768LL)
+            &&s.x[5]==32768,"LB/LBU/LH/LHU sign extension");
+    require(s.x[6]==static_cast<std::uint64_t>(-2147483647LL)
+            &&s.x[7]==0x80000001ULL&&s.x[8]==0x8877665544332211ULL,
+            "LW/LWU/LD little-endian results");
+    require(ram[144]==0x23&&ram[145]==0
+            &&ram[146]==0x23&&ram[147]==0x01
+            &&ram[148]==0x23&&ram[149]==0x01&&ram[150]==0&&ram[151]==0
+            &&ram[152]==0x23&&ram[153]==0x01&&ram[154]==0&&ram[155]==0
+            &&ram[156]==0&&ram[157]==0&&ram[158]==0&&ram[159]==0,
+            "SB/SH/SW/SD little-endian memory effects");
+
+    // An out-of-range data access must fault precisely without retiring the
+    // faulting instruction or changing its destination register.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0xffc00093U); // ADDI x1,x0,4092
+    emit(ram,4,0x0000b103U); // LD x2,0(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=0x55;
+    require(dbt.run(s,4)==1&&s.retired==1,"load access fault retired count");
+    require(s.pc==base+4&&s.x[2]==0x55&&s.fault_pc==base+4
+            &&s.fault_value==base+4092&&s.exception_cause==5
+            &&s.fault_instruction==0x0000b103U,
+            "load access fault precise metadata");
+
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
