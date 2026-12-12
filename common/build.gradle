@@ -111,3 +111,13 @@ tasks.register("benchmarkVmParity", JavaExec) {
             providers.gradleProperty("benchmarkInstructions").getOrElse("10000000"),
             providers.gradleProperty("benchmarkBatch").getOrElse("250000")
 }
+
+
+tasks.register("testNativeDbtJni", JavaExec) {
+    group = "verification"
+    description = "Builds the native DBT and runs a Java-to-JNI execution and invalidation smoke test."
+    dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
+    jvmArgs "-Djava.library.path=${rootProject.projectDir}/native/build"
+}
