@@ -775,7 +775,7 @@ struct Rv64Dbt::Impl {
                         case 7: value = builder.CreateAnd(lhs, ci(immediate)); break;
                         case 1: value = builder.CreateShl(lhs, ci((instruction >> 20) & 63U)); break;
                         case 5:
-                            value = (funct7 == 0x20U)
+                            value = ((instruction >> 26) == 0x10U)
                                     ? builder.CreateAShr(lhs, ci((instruction >> 20) & 63U))
                                     : builder.CreateLShr(lhs, ci((instruction >> 20) & 63U));
                             break;
