@@ -3,7 +3,9 @@ project(mineriscraft_rv64_dbt LANGUAGES CXX)
 
 find_package(LLVM REQUIRED CONFIG)
 find_package(Threads REQUIRED)
-find_package(JNI REQUIRED)
+# The JNI bridge only needs the JNI headers. Requiring the AWT component
+# unnecessarily rejects headless JDK installations used by CI/servers.
+find_package(JNI REQUIRED COMPONENTS JVM)
 if(LLVM_PACKAGE_VERSION VERSION_LESS 18)
     message(FATAL_ERROR "MineRISCraft native DBT requires LLVM 18 or newer.")
 endif()
@@ -32,10 +34,11 @@ set_target_properties(mineriscraft_rv64_dbt_c PROPERTIES
     VISIBILITY_INLINES_HIDDEN YES)
 
 # JNI is a thin adapter over the stable C ABI; it does not expose LLVM/C++ types.
+# The JVM loads this library, so it must not link back to libjvm.
 add_library(mineriscraft_rv64_dbt_jni SHARED src/rv64_dbt_jni.cpp)
 target_compile_features(mineriscraft_rv64_dbt_jni PRIVATE cxx_std_20)
 target_include_directories(mineriscraft_rv64_dbt_jni PRIVATE include ${JNI_INCLUDE_DIRS})
-target_link_libraries(mineriscraft_rv64_dbt_jni PRIVATE mineriscraft_rv64_dbt_c ${JNI_LIBRARIES})
+target_link_libraries(mineriscraft_rv64_dbt_jni PRIVATE mineriscraft_rv64_dbt_c)
 set_target_properties(mineriscraft_rv64_dbt_jni PROPERTIES
     OUTPUT_NAME mineriscraft_rv64_dbt_jni
     CXX_VISIBILITY_PRESET hidden
