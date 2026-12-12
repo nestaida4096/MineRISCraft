@@ -103,6 +103,13 @@ public final class NativeSednaCpuDifferential {
                         "native engine initialized over mapped Sedna RAM");
             }
 
+            // Sedna's interpreter may finish a whole trace past the requested cycle budget.
+            // Its next step pays that cycleDebt before executing more instructions, whereas
+            // the native engine stops exactly at the budget. Advance both by one scheduler
+            // cycle here: the reference pays its debt and the native engine catches up by one
+            // instruction, so the code-patch comparison starts at equal mcycle/minstret.
+            board.step(1);
+
             final Snapshot beforePatch = snapshot(board, ram);
 
             // Simulate a host-side code patch between scheduler slices. The native adapter
