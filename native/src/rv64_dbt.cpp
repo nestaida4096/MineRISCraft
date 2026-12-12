@@ -249,7 +249,6 @@ bool execute_atomic(CpuState& state) {
                             static_cast<std::int32_t>(old_value)))
                     : old_value;
             break;
-        case 0x73U: return instruction == 0x00100073U;
         case 0x03U: // SC.W / SC.D
             if (state.reservation_valid && state.reservation_ram == state.ram
                     && state.reservation_address == address
@@ -314,6 +313,7 @@ bool valid_encoding(std::uint32_t instruction) {
     const unsigned funct3 = (instruction >> 12) & 7U;
     const unsigned funct7 = instruction >> 25;
     switch (opcode) {
+        case 0x73U: return instruction == 0x00100073U;
         case 0x03U:
             return funct3 <= 6U;
         case 0x23U:
