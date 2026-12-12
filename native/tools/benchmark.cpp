@@ -150,6 +150,21 @@ void build_m_multiply_paired(std::vector<std::uint8_t>& ram) {
         put32(ram, i * 4, code[i]);
 }
 
+void build_m_multiply_separate(std::vector<std::uint8_t>& ram) {
+    const std::uint32_t code[] = {
+        enc_r(1, 2, 1, 1, 19),  // MULH x19,x1,x2
+        enc_r(1, 4, 3, 0, 20),  // MUL  x20,x3,x4 (different operands)
+        enc_r(1, 4, 3, 2, 21),  // MULHSU x21,x3,x4
+        enc_r(1, 6, 5, 0, 22),  // MUL    x22,x5,x6 (different operands)
+        enc_r(1, 6, 5, 3, 23),  // MULHU x23,x5,x6
+        enc_r(1, 8, 7, 0, 24),  // MUL   x24,x7,x8 (different operands)
+        enc_i(0xfff, 18, 0, 18),
+        enc_b(-32, 0, 18, 1)
+    };
+    for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+        put32(ram, i * 4, code[i]);
+}
+
 void build_m_divrem(std::vector<std::uint8_t>& ram) {
     const std::uint32_t code[] = {
         enc_r(1, 10, 9, 4, 23), // DIV
@@ -319,6 +334,28 @@ void reference_m_multiply_paired(CpuState& s, std::uint64_t iterations) {
     s.x[0] = 0;
 }
 
+void reference_m_multiply_separate(CpuState& s, std::uint64_t iterations) {
+    const auto high_ss = static_cast<unsigned __int128>(
+            static_cast<__int128>(static_cast<std::int64_t>(s.x[1]))
+            * static_cast<__int128>(static_cast<std::int64_t>(s.x[2]))) >> 64U;
+    const auto high_su = static_cast<unsigned __int128>(
+            static_cast<__int128>(static_cast<std::int64_t>(s.x[3]))
+            * static_cast<__int128>(s.x[4])) >> 64U;
+    const auto high_uu = (static_cast<unsigned __int128>(s.x[5])
+            * static_cast<unsigned __int128>(s.x[6])) >> 64U;
+    for (std::uint64_t i = 0; i < iterations; ++i) {
+        s.x[19] = static_cast<std::uint64_t>(high_ss);
+        s.x[20] = s.x[3] * s.x[4];
+        s.x[21] = static_cast<std::uint64_t>(high_su);
+        s.x[22] = s.x[5] * s.x[6];
+        s.x[23] = static_cast<std::uint64_t>(high_uu);
+        s.x[24] = s.x[7] * s.x[8];
+    }
+    s.x[18] -= iterations;
+    s.pc = base + 32;
+    s.x[0] = 0;
+}
+
 void reference_m_divrem(CpuState& s, std::uint64_t iterations) {
     const auto divw = static_cast<std::int32_t>(s.x[3])
             / static_cast<std::int32_t>(s.x[4]);
@@ -457,13 +494,14 @@ int main(int argc, char** argv) try {
     const bool m_extension = mode == "--m";
     const bool m_multiply = mode == "--m-mul";
     const bool m_multiply_paired = mode == "--m-mul-paired";
+    const bool m_multiply_separate = mode == "--m-mul-separate";
     const bool m_divrem = mode == "--m-divrem";
     const bool m_divrem_paired = mode == "--m-divrem-paired";
     const bool m_div = mode == "--m-div";
     const bool m_rem = mode == "--m-rem";
-    const bool any_m = m_extension || m_multiply || m_multiply_paired || m_divrem || m_divrem_paired || m_div || m_rem;
+    const bool any_m = m_extension || m_multiply || m_multiply_paired || m_multiply_separate || m_divrem || m_divrem_paired || m_div || m_rem;
     if (mode != "--integer" && !mixed && !compressed && !trace && !region && !any_m)
-        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-mul-paired, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
+        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-mul-paired, --m-mul-separate, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
     const auto block_size = m_extension ? 15ULL : (m_multiply_paired ? 8ULL : (m_multiply ? 7ULL : ((m_div || m_rem) ? 6ULL : ((m_divrem || m_divrem_paired) ? 10ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL)))))));
     const auto batch = requested_batch - requested_batch % block_size;
@@ -478,6 +516,8 @@ int main(int argc, char** argv) try {
         build_m_multiply(ram);
     } else if (m_multiply_paired) {
         build_m_multiply_paired(ram);
+    } else if (m_multiply_separate) {
+        build_m_multiply_separate(ram);
     } else if (m_divrem_paired) {
         build_m_divrem_paired(ram);
     } else if (m_divrem) {
@@ -538,6 +578,10 @@ int main(int argc, char** argv) try {
         initialize_m_inputs(expected);
         expected.x[18] = total / block_size;
         reference_m_multiply_paired(expected, total / block_size);
+    } else if (m_multiply_separate) {
+        initialize_m_inputs(expected);
+        expected.x[18] = total / block_size;
+        reference_m_multiply_separate(expected, total / block_size);
     } else if (m_divrem_paired) {
         initialize_m_inputs(expected);
         expected.x[18] = total / block_size;
@@ -575,7 +619,7 @@ int main(int argc, char** argv) try {
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
-              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply_paired ? "rv64m-paired-multiply-high-low" : (m_multiply ? "rv64m-multiply" : (m_divrem_paired ? "rv64m-paired-divide-remainder" : (m_divrem ? "rv64m-divide-remainder" : (m_div ? "rv64m-division" : (m_rem ? "rv64m-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop")))))))))))
+              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply_paired ? "rv64m-paired-multiply-high-low" : (m_multiply_separate ? "rv64m-separate-multiply-high-low" : (m_multiply ? "rv64m-multiply" : (m_divrem_paired ? "rv64m-paired-divide-remainder" : (m_divrem ? "rv64m-divide-remainder" : (m_div ? "rv64m-division" : (m_rem ? "rv64m-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop"))))))))))))
               << "\nwarmupInstructions=" << warm << "\nmeasuredInstructions=" << retired
               << "\nbatchInstructions=" << batch << "\nblockInstructions=" << block_size
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
