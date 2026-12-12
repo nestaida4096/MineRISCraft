@@ -157,7 +157,7 @@ int main() try {
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x0000b103U); // LD x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4096;s.x[2]=0x55;
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4092;s.x[2]=0x55;
     require(dbt.run(s,4)==0&&s.retired==0,"load access fault retired count");
     require(s.pc==base&&s.x[2]==0x55&&s.fault_pc==base
             &&s.fault_value==base+4092&&s.exception_cause==5
