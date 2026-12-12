@@ -578,6 +578,16 @@ int main() try {
     require(dbt.run(s,7)==7&&s.x[8]==3&&s.pc==base+14,
             "compressed shifts, ALU and word arithmetic");
 
+    // C.SLLI, C.SRAI and C.ANDI preserve six-bit RV64 shift amounts and signed immediates.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0406U); // C.SLLI x8,1
+    emit16(ram,2,0x8405U); // C.SRAI x8,1
+    emit16(ram,4,0x987dU); // C.ANDI x8,-1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=static_cast<std::uint64_t>(-8LL);
+    require(dbt.run(s,3)==3&&s.x[8]==0xfffffffffffffffcULL,
+            "C.SLLI/C.SRAI/C.ANDI semantics");
+
     // C.MV and C.ADD retain their distinct source-register semantics.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -599,6 +609,15 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=1;
     require(dbt.run(s,2)==2&&s.x[1]==1&&s.x[2]==0&&s.pc==base+4,
             "C.BEQZ not-taken path");
+
+    // C.JR transfers without writing a link register.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x8282U); // C.JR x5
+    emit16(ram,8,0x0001U); // C.NOP
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[5]=base+8;s.x[1]=0x1234;
+    require(dbt.run(s,1)==1&&s.pc==base+8&&s.x[1]==0x1234,
+            "C.JR target and no-link semantics");
 
     // C.J to a halfword-aligned target is legal with IALIGN=16.
     dbt.invalidate_all();
