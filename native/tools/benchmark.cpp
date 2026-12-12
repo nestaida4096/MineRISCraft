@@ -171,7 +171,7 @@ int main(int argc, char** argv) try {
     state.ram_base = base;
     state.ram_size = ram.size();
     state.pc = base;
-    if (mixed || region) state.x[31] = (warm + measure) / block_size;
+    if (mixed || region) state.x[31] = warm / block_size;
 
     const bool progress = region;
     if (progress) std::cerr << "phase=jit-init status=enter" << std::endl;
@@ -194,10 +194,10 @@ int main(int argc, char** argv) try {
     CpuState expected{};
     const auto total = warm + measure;
     if (mixed) {
-        expected.x[31] = total / block_size;
+        expected.x[31] = warm / block_size;
         reference_mixed(expected, total / block_size);
     } else if (region) {
-        expected.x[31] = total / block_size;
+        expected.x[31] = warm / block_size;
         reference_region(expected, total / block_size);
     } else {
         const auto loops = total / block_size;
