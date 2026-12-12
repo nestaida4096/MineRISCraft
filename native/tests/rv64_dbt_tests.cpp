@@ -503,7 +503,7 @@ int main() try {
     emit16(ram,0,0x0040U); // C.ADDI4SPN x8,sp,4
     emit16(ram,2,0x2405U); // C.ADDIW x8,1
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=base+128;
-    require(dbt.run(s,2)==2&&s.x[8]==static_cast<std::uint64_t>(base+133)
+    require(dbt.run(s,2)==2&&s.x[8]==0xffffffff80000085ULL
             &&s.pc==base+4,"C.ADDI4SPN and C.ADDIW");
 
     // C.SW/C.LW and C.SD/C.LD use compact-register and scaled-offset layouts.
@@ -524,6 +524,34 @@ int main() try {
     s.x[8]=base+128;s.x[9]=0x123456789abcdef0ULL;
     require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
             &&ram[136]==0xf0&&ram[143]==0x12,"C.SD/C.LD semantics");
+
+    // Stack-relative compressed word and doubleword load/store forms.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xc026U); // C.SWSP x9,0(sp)
+    emit16(ram,2,0x4502U); // C.LWSP x10,0(sp)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[2]=base+128;s.x[9]=0x76543210U;
+    require(dbt.run(s,2)==2&&s.x[10]==0x76543210U
+            &&ram[128]==0x10&&ram[131]==0x76,"C.SWSP/C.LWSP semantics");
+
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xe426U); // C.SDSP x9,8(sp)
+    emit16(ram,2,0x6512U); // C.LDSP x10,8(sp)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[2]=base+128;s.x[9]=0xfedcba9876543210ULL;
+    require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
+            &&ram[136]==0x10&&ram[143]==0xfe,"C.SDSP/C.LDSP semantics");
+
+    // C.ADDI16SP and C.LUI expand to their RV64I operations.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x6141U); // C.ADDI16SP sp,16
+    emit16(ram,2,0x6185U); // C.LUI x3,1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=base+128;
+    require(dbt.run(s,2)==2&&s.x[2]==base+144&&s.x[3]==0x1000,
+            "C.ADDI16SP and C.LUI semantics");
 
     // Compressed jump targets and link values use the original 2-byte length.
     dbt.invalidate_all();
