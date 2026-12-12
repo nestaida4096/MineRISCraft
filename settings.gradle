@@ -6,6 +6,19 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
+// This feature branch uses the matching Sedna fork for the R5CPU native-execution hook.
+// The default sibling path matches the documented ~/sedna + ~/MineRISCraft checkout layout.
+def sednaDir = providers.gradleProperty("sednaDir").getOrElse("../sedna")
+def localSedna = file(sednaDir)
+if (!localSedna.isDirectory()) {
+    throw new GradleException("Sedna fork checkout not found at ${localSedna}. Set -PsednaDir=/path/to/sedna.")
+}
+includeBuild(localSedna) {
+    dependencySubstitution {
+        substitute(module("li.cil.sedna:sedna")).using(project(":"))
+    }
+}
+
 rootProject.name = "MineRISCraft"
 include("common")
 include("fabric")
