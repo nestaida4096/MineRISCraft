@@ -301,7 +301,7 @@ int main() try {
             "self-modifying code exact retired count");
     require(s.x[3]==1&&s.x[2]==7&&s.pc==base+12,
             "self-modifying code executes replacement instruction");
-    require(fetch32(s,base+8)==0x00700113U,
+    require(ram[8]==0x13&&ram[9]==0x01&&ram[10]==0x70&&ram[11]==0x00,
             "self-modifying code updated guest RAM bytes");
 
     // Illegal instructions are returned as precise guest exception exits.
