@@ -308,7 +308,7 @@ int main() try {
     // FENCE is accepted as an ordering point for the coherent RAM-only backend.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,0x0ff0000fU); // FENCE with predecessor/successor masks
+    emit(ram,0,0x0ff1108fU); // FENCE; reserved rd/rs1 fields are ignored
     emit(ram,4,0x00100093U); // ADDI x1,x0,1
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,2)==2&&s.x[1]==1&&s.pc==base+8,
@@ -317,7 +317,7 @@ int main() try {
     // FENCE.I discards stale translations after an external code write.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
-    emit(ram,4,0x0000100fU); // FENCE.I
+    emit(ram,4,0xabc1108fU); // FENCE.I with nonzero reserved funct12/rs1/rd
     emit(ram,16,0x00100113U); // old ADDI x2,x0,1
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base+16;
     require(dbt.run(s,1)==1&&s.x[2]==1,"cache old instruction before FENCE.I");
@@ -331,24 +331,45 @@ int main() try {
     require(dbt.run(s,1)==1&&s.x[2]==7,
             "FENCE.I invalidates stale instruction translation");
 
-    // Illegal instructions are returned as precise guest exception exits.
-    dbt.invalidate_all();
-    std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,0x00100093U);  // ADDI x1,x0,1
-    emit(ram,4,0xffffffffU);  // illegal opcode
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=8;s.pc=base;
-    require(dbt.run(s,8)==1&&s.retired==1,"illegal instruction precise retired count");
-    require(s.pc==base+4&&s.fault_pc==base+4&&s.fault_instruction==0xffffffffU,
-            "illegal instruction precise fault PC and bits");
-    require(s.exception_cause==2
-            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::GuestException),
-            "illegal instruction exception cause");
+    // Unsupported and reserved encodings are rejected as precise illegal
+    // instructions. Each fault must preserve the faulting PC/bits and must not
+    // retire the faulting instruction.
+    const std::vector<std::uint32_t> invalid_encodings = {
+        0xffffffffU, // unassigned opcode
+        0x00007003U, // LOAD with reserved funct3=7
+        0x00004023U, // STORE with reserved funct3=4
+        0x40001013U, // SLLI with invalid upper immediate bits
+        0x0200101bU, // SLLIW with reserved shamt[5]
+        0x4000501bU, // SRLIW with SRAI selector
+        0x04000033U, // OP with unsupported funct7
+        0x0000203bU, // OP-32 with unsupported funct3
+        0x00002063U, // BRANCH with reserved funct3=2
+        0x00001067U, // JALR with reserved funct3=1
+        0x0000200fU  // MISC-MEM with unsupported funct3=2
+    };
+    for (const auto instruction : invalid_encodings) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit(ram,0,instruction);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=4;s.pc=base;
+        s.x[1]=0x123456789abcdef0ULL;
+        require(dbt.run(s,8)==0&&s.retired==0,
+                "illegal encoding must not retire");
+        require(s.pc==base&&s.fault_pc==base
+                &&s.fault_value==instruction&&s.fault_instruction==instruction,
+                "illegal encoding precise fault PC and instruction value");
+        require(s.exception_cause==2
+                &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::GuestException),
+                "illegal encoding exception cause and exit reason");
+        require(s.x[1]==0x123456789abcdef0ULL,
+                "illegal encoding leaves architectural registers unchanged");
+    }
 
-    // Rewriting the faulting instruction must invalidate its cached fault stub.
-    emit(ram,4,0x00900113U); // ADDI x2,x0,9
-    dbt.invalidate_range(base+4,4);
-    s.pc=base+4;
-    require(dbt.run(s,1)==1&&s.x[2]==9&&s.pc==base+8,
+    // Rewriting a cached fault site must invalidate its fault stub.
+    emit(ram,0,0x00900113U); // ADDI x2,x0,9
+    dbt.invalidate_range(base,4);
+    s.pc=base;
+    require(dbt.run(s,1)==1&&s.x[2]==9&&s.pc==base+4,
             "fault-site invalidation and successful retranslation");
 
     // An instruction fetch beyond RAM is surfaced after the preceding JAL.
