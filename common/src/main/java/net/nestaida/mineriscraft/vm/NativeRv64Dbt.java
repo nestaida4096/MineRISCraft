@@ -3,6 +3,7 @@ package net.nestaida.mineriscraft.vm;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Owns one native RV64 DBT instance over caller-owned direct guest RAM.
@@ -36,12 +37,13 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private final ByteBuffer ram;
     private final long ramBase;
     private final long[] state = new long[STATE_LENGTH];
+    private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
     private volatile long handle;
 
     public NativeRv64Dbt(ByteBuffer guestRam, long guestRamBase) {
         Objects.requireNonNull(guestRam, "guestRam");
-        if (!guestRam.isDirect() || !guestRam.hasRemaining()) {
-            throw new IllegalArgumentException("Guest RAM must be a non-empty direct ByteBuffer.");
+        if (!guestRam.isDirect() || guestRam.isReadOnly() || !guestRam.hasRemaining()) {
+            throw new IllegalArgumentException("Guest RAM must be a non-empty, writable direct ByteBuffer.");
         }
         this.ram = guestRam.slice().order(ByteOrder.LITTLE_ENDIAN);
         this.ramBase = guestRamBase;
@@ -110,13 +112,23 @@ public final class NativeRv64Dbt implements AutoCloseable {
     }
 
     public void requestStop() {
-        long current = handle;
-        if (current != 0) nativeRequestStop(current);
+        lifecycle.readLock().lock();
+        try {
+            long current = handle;
+            if (current != 0) nativeRequestStop(current);
+        } finally {
+            lifecycle.readLock().unlock();
+        }
     }
 
     public void clearStop() {
-        long current = handle;
-        if (current != 0) nativeClearStop(current);
+        lifecycle.readLock().lock();
+        try {
+            long current = handle;
+            if (current != 0) nativeClearStop(current);
+        } finally {
+            lifecycle.readLock().unlock();
+        }
     }
 
     public synchronized void invalidateCodeRange(long address, long size) {
@@ -141,10 +153,15 @@ public final class NativeRv64Dbt implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        long current = handle;
-        if (current != 0) {
-            handle = 0;
-            nativeDestroy(current);
+        lifecycle.writeLock().lock();
+        try {
+            long current = handle;
+            if (current != 0) {
+                handle = 0;
+                nativeDestroy(current);
+            }
+        } finally {
+            lifecycle.writeLock().unlock();
         }
     }
 
