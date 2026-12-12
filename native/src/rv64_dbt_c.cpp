@@ -110,6 +110,8 @@ int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
     try {
         *executed = dbt->engine.run(dbt->active_state, instruction_budget);
         copy_out(dbt->active_state, *state);
+        // Consume stop requests delivered to this run before publishing idle.
+        dbt->pending_stop.store(false, std::memory_order_release);
         dbt->active.store(nullptr, std::memory_order_release);
         if (error_message && error_capacity) error_message[0] = '\0';
         return 0;
