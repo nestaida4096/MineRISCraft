@@ -585,7 +585,7 @@ int main() try {
     emit16(ram,2,0x8405U); // C.SRAI x8,1
     emit16(ram,4,0x987dU); // C.ANDI x8,-1
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=static_cast<std::uint64_t>(-8LL);
-    require(dbt.run(s,3)==3&&s.x[8]==0xfffffffffffffffcULL,
+    require(dbt.run(s,3)==3&&s.x[8]==0xfffffffffffffff8ULL,
             "C.SLLI/C.SRAI/C.ANDI semantics");
 
     // C.MV and C.ADD retain their distinct source-register semantics.
