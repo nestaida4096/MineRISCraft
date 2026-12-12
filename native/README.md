@@ -76,7 +76,7 @@ and the W variants), LUI, AUIPC, JAL, JALR, conditional branches (BEQ, BNE,
 BLT, BGE, BLTU, BGEU), and integer loads/stores (LB, LH, LW, LD, LBU, LHU,
 LWU, SB, SH, SW, SD). Data accesses are little-endian and currently restricted to the
 configured contiguous RAM window; MMIO and page translation are not supported.
-Out-of-range loads/stores return precise load/store access-fault exits. Atomic operations require natural alignment and return precise store/AMO alignment or access faults. RV64A word/doubleword LR/SC and AMOs are implemented through serialized host safe points. RV64C, CSR, privileged instructions, MMU, architectural
+Out-of-range loads/stores return precise load/store access-fault exits. Atomic operations require natural alignment and return precise store/AMO alignment or access faults. RV64A word/doubleword LR/SC and AMOs are implemented through serialized host safe points. RV64C integer compressed instructions are decompressed to canonical RV64I operations, with mixed 16/32-bit fetch, IALIGN=16, original-length PC/link accounting, and precise compressed illegal-instruction/EBREAK metadata. Floating-point compressed encodings remain unsupported because F/D are not implemented. CSR, privileged instructions, MMU, architectural
 interrupt/trap entry, and device access are not yet implemented.
 Illegal encodings, instruction access faults and instruction address
 misalignment also produce precise exception exits; privilege/MMU trap entry
