@@ -121,25 +121,24 @@ int main() try {
         return ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15)
                 | (funct3 << 12) | ((imm & 0x1fU) << 7) | 0x23U;
     };
-    emit(ram,0,0x08000093U); // ADDI x1,x0,128
-    emit(ram,4,enc_i(0,1,0,2,0x03));  // LB x2,0(x1)
-    emit(ram,8,enc_i(1,1,4,3,0x03));  // LBU x3,1(x1)
-    emit(ram,12,enc_i(2,1,1,4,0x03)); // LH x4,2(x1)
-    emit(ram,16,enc_i(2,1,5,5,0x03)); // LHU x5,2(x1)
-    emit(ram,20,enc_i(4,1,2,6,0x03)); // LW x6,4(x1)
-    emit(ram,24,enc_i(4,1,6,7,0x03)); // LWU x7,4(x1)
-    emit(ram,28,enc_i(8,1,3,8,0x03)); // LD x8,8(x1)
-    emit(ram,32,enc_i(0x123,0,0,9,0x13)); // ADDI x9,x0,0x123
-    emit(ram,36,enc_s(16,1,9,0)); // SB x9,16(x1)
-    emit(ram,40,enc_s(18,1,9,1)); // SH x9,18(x1)
-    emit(ram,44,enc_s(20,1,9,2)); // SW x9,20(x1)
-    emit(ram,48,enc_s(24,1,9,3)); // SD x9,24(x1)
+    emit(ram,0,enc_i(0,1,0,2,0x03));  // LB x2,0(x1)
+    emit(ram,4,enc_i(1,1,4,3,0x03));  // LBU x3,1(x1)
+    emit(ram,8,enc_i(2,1,1,4,0x03)); // LH x4,2(x1)
+    emit(ram,12,enc_i(2,1,5,5,0x03)); // LHU x5,2(x1)
+    emit(ram,16,enc_i(4,1,2,6,0x03)); // LW x6,4(x1)
+    emit(ram,20,enc_i(4,1,6,7,0x03)); // LWU x7,4(x1)
+    emit(ram,24,enc_i(8,1,3,8,0x03)); // LD x8,8(x1)
+    emit(ram,28,enc_i(0x123,0,0,9,0x13)); // ADDI x9,x0,0x123
+    emit(ram,32,enc_s(16,1,9,0)); // SB x9,16(x1)
+    emit(ram,36,enc_s(18,1,9,1)); // SH x9,18(x1)
+    emit(ram,40,enc_s(20,1,9,2)); // SW x9,20(x1)
+    emit(ram,44,enc_s(24,1,9,3)); // SD x9,24(x1)
     ram[128]=0x80; ram[129]=0xff; ram[130]=0x00; ram[131]=0x80;
     ram[132]=0x01; ram[133]=0x00; ram[134]=0x00; ram[135]=0x80;
     for(unsigned i=0;i<8;++i) ram[136+i]=static_cast<std::uint8_t>(
             0x11U + i * 0x11U);
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    require(dbt.run(s,13)==13&&s.retired==13,"RV64I load/store retired count");
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+128;
+    require(dbt.run(s,12)==12&&s.retired==12,"RV64I load/store retired count");
     require(s.x[2]==static_cast<std::uint64_t>(-128LL)
             &&s.x[3]==255&&s.x[4]==static_cast<std::uint64_t>(-32768LL)
             &&s.x[5]==32768,"LB/LBU/LH/LHU sign extension");
@@ -157,23 +156,21 @@ int main() try {
     // faulting instruction or changing its destination register.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,0xffc00093U); // ADDI x1,x0,4092
-    emit(ram,4,0x0000b103U); // LD x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=0x55;
-    require(dbt.run(s,4)==1&&s.retired==1,"load access fault retired count");
-    require(s.pc==base+4&&s.x[2]==0x55&&s.fault_pc==base+4
+    emit(ram,0,0x0000b103U); // LD x2,0(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4092;s.x[2]=0x55;
+    require(dbt.run(s,4)==0&&s.retired==0,"load access fault retired count");
+    require(s.pc==base&&s.x[2]==0x55&&s.fault_pc==base
             &&s.fault_value==base+4092&&s.exception_cause==5
             &&s.fault_instruction==0x0000b103U,
             "load access fault precise metadata");
 
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,0xffc00093U); // ADDI x1,x0,4092
-    emit(ram,4,0x00100113U); // ADDI x2,x0,1
-    emit(ram,8,0x0020b023U); // SD x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    require(dbt.run(s,5)==2&&s.retired==2,"store access fault retired count");
-    require(s.pc==base+8&&s.fault_pc==base+8&&s.fault_value==base+4092
+    emit(ram,0,0x00100113U); // ADDI x2,x0,1
+    emit(ram,4,0x0020b023U); // SD x2,0(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4092;
+    require(dbt.run(s,5)==1&&s.retired==1,"store access fault retired count");
+    require(s.pc==base+4&&s.fault_pc==base+4&&s.fault_value==base+4092
             &&s.exception_cause==7&&s.fault_instruction==0x0020b023U,
             "store access fault precise metadata");
 
