@@ -331,6 +331,99 @@ int main() try {
     require(dbt.run(s,1)==1&&s.x[2]==7,
             "FENCE.I invalidates stale instruction translation");
 
+    // RV64A LR/SC and AMO operations. Atomic instructions are host safe points;
+    // runs sharing a RAM backing store are serialized.
+    auto enc_amo = [](unsigned funct5, unsigned aq, unsigned rl,
+            unsigned rs2, unsigned rs1, unsigned funct3, unsigned rd) {
+        return (funct5 << 27) | (aq << 26) | (rl << 25) | (rs2 << 20)
+                | (rs1 << 15) | (funct3 << 12) | (rd << 7) | 0x2fU;
+    };
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    ram[128]=0x80;ram[129]=0xff;ram[130]=0xff;ram[131]=0xff;
+    emit(ram,0,enc_amo(0x02,0,0,0,1,2,5)); // LR.W x5,(x1)
+    emit(ram,4,0x02a00313U);                // ADDI x6,x0,42
+    emit(ram,8,enc_amo(0x03,1,1,6,1,2,7)); // SC.W.aq.rl x7,x6,(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+128;
+    require(dbt.run(s,3)==3&&s.retired==3,"LR.W/SC.W retired count");
+    require(s.x[5]==0xffffffffffffff80ULL&&s.x[7]==0
+            &&ram[128]==42&&ram[129]==0&&ram[130]==0&&ram[131]==0,
+            "LR.W sign extension and successful SC.W");
+
+    // A store by another hart invalidates the reservation, so SC must fail.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_amo(0x02,0,0,0,1,2,5)); // LR.W x5,(x1)
+    emit(ram,4,enc_amo(0x03,0,0,6,1,2,7));  // SC.W x7,x6,(x1)
+    emit(ram,16,0x0020a023U);               // SW x2,0(x1)
+    CpuState lr{};lr.ram=ram.data();lr.ram_base=base;lr.ram_size=ram.size();
+    lr.pc=base;lr.x[1]=base+128;lr.x[6]=99;
+    require(dbt.run(lr,1)==1&&lr.reservation_valid,"LR.W establishes reservation");
+    CpuState writer{};writer.ram=ram.data();writer.ram_base=base;writer.ram_size=ram.size();
+    writer.pc=base+16;writer.x[1]=base+128;writer.x[2]=7;
+    Rv64Dbt other_hart;
+    require(other_hart.run(writer,1)==1&&ram[128]==7,"other hart store executes");
+    lr.pc=base+4;
+    require(dbt.run(lr,1)==1&&lr.x[7]==1&&ram[128]==7,
+            "SC.W fails after another hart store");
+
+    // AMO arithmetic and sign extension for word operations.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_amo(0x00,1,0,2,1,2,4)); // AMOADD.W.aq x4,x2,(x1)
+    emit(ram,4,enc_amo(0x10,0,1,3,1,2,5)); // AMOMIN.W.rl x5,x3,(x1)
+    ram[128]=0xfe;ram[129]=0xff;ram[130]=0xff;ram[131]=0xff; // -2
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=base+128;s.x[2]=5;s.x[3]=static_cast<std::uint64_t>(-4LL);
+    require(dbt.run(s,2)==2&&s.x[4]==0xfffffffffffffffeULL
+            &&s.x[5]==3&&ram[128]==0xfc&&ram[129]==0xff
+            &&ram[130]==0xff&&ram[131]==0xff,
+            "AMOADD.W and AMOMIN.W semantics");
+
+    // AMOADD.D returns the previous 64-bit value and writes the sum.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_amo(0x00,0,0,2,1,3,4));
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=base+128;s.x[2]=5;
+    ram[128]=10;
+    require(dbt.run(s,1)==1&&s.x[4]==10&&ram[128]==15,
+            "AMOADD.D semantics");
+
+    // Misaligned and out-of-range atomics produce precise architectural faults.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_amo(0x02,0,0,0,1,2,5)); // LR.W
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+129;
+    require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==6
+            &&s.fault_pc==base&&s.fault_value==base+129,
+            "LR.W alignment fault is precise");
+    dbt.invalidate_all();
+    emit(ram,0,enc_amo(0x02,0,0,0,1,3,5)); // LR.D
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4092;
+    require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==7
+            &&s.fault_pc==base&&s.fault_value==base+4092,
+            "LR.D access fault is precise");
+
+    // Two independent DBT handles sharing one RAM must not lose AMO updates.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_amo(0x00,0,0,2,3,2,4)); // AMOADD.W x4,x2,(x3)
+    emit(ram,4,0xffdff06fU);               // JAL x0,-4
+    CpuState hart_a{};hart_a.ram=ram.data();hart_a.ram_base=base;
+    hart_a.ram_size=ram.size();hart_a.pc=base;hart_a.x[2]=1;hart_a.x[3]=base+128;
+    CpuState hart_b=hart_a;
+    Rv64Dbt dbt_b;
+    std::atomic<bool> hart_a_ok{true},hart_b_ok{true};
+    std::thread thread_a([&] { for(unsigned i=0;i<200;++i)
+        if(dbt.run(hart_a,2)!=2) hart_a_ok.store(false); });
+    std::thread thread_b([&] { for(unsigned i=0;i<200;++i)
+        if(dbt_b.run(hart_b,2)!=2) hart_b_ok.store(false); });
+    thread_a.join();thread_b.join();
+    require(hart_a_ok.load()&&hart_b_ok.load(),"concurrent hart execution");
+    require(ram[128]==0x90&&ram[129]==0x01&&ram[130]==0&&ram[131]==0,
+            "concurrent harts preserve all AMO increments");
+
     // Unsupported and reserved encodings are rejected as precise illegal
     // instructions. Each fault must preserve the faulting PC/bits and must not
     // retire the faulting instruction.
@@ -344,7 +437,10 @@ int main() try {
         0x0000203bU, // OP-32 with unsupported funct3
         0x00002063U, // BRANCH with reserved funct3=2
         0x00001067U, // JALR with reserved funct3=1
-        0x0000200fU  // MISC-MEM with unsupported funct3=2
+        0x0000200fU, // MISC-MEM with unsupported funct3=2
+        0x0000102fU, // AMO with unsupported funct3=1
+        0x3000202fU, // AMO with reserved funct5=6
+        0x1010a2afU  // LR.W with nonzero rs2
     };
     for (const auto instruction : invalid_encodings) {
         dbt.invalidate_all();

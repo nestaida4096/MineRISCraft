@@ -13,7 +13,8 @@ enum class ExitReason : std::uint32_t {
     GuestException = 4,
     CodeWrite = 5,
     FenceI = 6,
-    Fence = 7
+    Fence = 7,
+    Atomic = 8
 };
 
 struct CpuState {
@@ -32,6 +33,12 @@ struct CpuState {
     std::uint32_t fault_instruction{};
     std::uint64_t memory_write_address{};
     std::uint64_t memory_write_size{};
+    // LR/SC reservation state, retained across run() calls.
+    std::uint8_t reservation_valid{};
+    std::uint32_t reservation_width{};
+    std::uint64_t reservation_address{};
+    std::uint64_t reservation_epoch{};
+    std::uint8_t* reservation_ram{};
 };
 
 class Rv64Dbt final {

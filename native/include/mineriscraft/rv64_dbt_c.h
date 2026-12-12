@@ -19,10 +19,10 @@ extern "C" {
 typedef struct mcrv64_dbt mcrv64_dbt;
 
 /* exit_reason: 0 none, 1 budget, 2 host stop, 3 untranslated PC, 4 guest exception,
- * 5 internal code-write safe point, 6 FENCE.I, 7 FENCE safe point (consumed before return).
+ * 5 internal code-write safe point, 6 FENCE.I, 7 FENCE safe point, 8 atomic safe point.
  * exception_cause uses RISC-V synchronous exception codes when exit_reason == 4:
  * 0 instruction-address-misaligned, 1 instruction-access-fault, 2 illegal-instruction,
- * 5 load-access-fault, 7 store-access-fault. */
+ * 5 load-access-fault, 6 store/AMO-address-misaligned, 7 store/AMO-access-fault. */
 
 typedef struct mcrv64_cpu_state {
     uint64_t x[32];
@@ -40,6 +40,11 @@ typedef struct mcrv64_cpu_state {
     uint32_t fault_instruction;
     uint64_t memory_write_address;
     uint64_t memory_write_size;
+    uint8_t reservation_valid;
+    uint32_t reservation_width;
+    uint64_t reservation_address;
+    uint64_t reservation_epoch;
+    uint8_t* reservation_ram;
 } mcrv64_cpu_state;
 
 MCRV64_API mcrv64_dbt* mcrv64_dbt_create(void);

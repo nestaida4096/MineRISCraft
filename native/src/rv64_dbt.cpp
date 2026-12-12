@@ -30,6 +30,8 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <mutex>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -93,6 +95,144 @@ std::int64_t imm_j(std::uint32_t instruction) {
     return sext(value, 21);
 }
 
+struct RamSync {
+    std::mutex execution;
+    std::atomic<std::uint64_t> reservation_epoch{0};
+};
+
+std::mutex ram_sync_registry_mutex;
+std::unordered_map<const std::uint8_t*, std::shared_ptr<RamSync>> ram_sync_registry;
+
+std::shared_ptr<RamSync> ram_sync_for(const std::uint8_t* ram) {
+    std::lock_guard<std::mutex> lock(ram_sync_registry_mutex);
+    auto& sync = ram_sync_registry[ram];
+    if (!sync) sync = std::make_shared<RamSync>();
+    return sync;
+}
+
+std::uint64_t reservation_epoch(const std::uint8_t* ram) {
+    return ram_sync_for(ram)->reservation_epoch.load(std::memory_order_acquire);
+}
+
+std::uint64_t read_little_endian(const std::uint8_t* memory, unsigned width) {
+    std::uint64_t value = 0;
+    for (unsigned i = 0; i < width; ++i) {
+        value |= std::uint64_t(memory[i]) << (i * 8U);
+    }
+    return value;
+}
+
+void write_little_endian(std::uint8_t* memory, unsigned width, std::uint64_t value) {
+    for (unsigned i = 0; i < width; ++i) {
+        memory[i] = static_cast<std::uint8_t>(value >> (i * 8U));
+    }
+}
+
+bool execute_atomic(CpuState& state) {
+    state.memory_write_size = 0;
+    const auto instruction = fetch32(state, state.pc);
+    const unsigned funct5 = instruction >> 27;
+    const unsigned funct3 = (instruction >> 12) & 7U;
+    const unsigned rd = (instruction >> 7) & 31U;
+    const unsigned rs1 = (instruction >> 15) & 31U;
+    const unsigned rs2 = (instruction >> 20) & 31U;
+    const unsigned width = funct3 == 2U ? 4U : 8U;
+    const auto address = state.x[rs1];
+
+    auto fault = [&](std::uint32_t cause) {
+        state.fault_pc = state.pc;
+        state.fault_value = address;
+        state.fault_instruction = instruction;
+        state.exception_cause = cause;
+        state.exit_reason = static_cast<std::uint32_t>(ExitReason::GuestException);
+        return false;
+    };
+
+    if ((address & (width - 1U)) != 0) return fault(6U);
+    if (address < state.ram_base || address - state.ram_base > state.ram_size
+            || state.ram_size - (address - state.ram_base) < width) {
+        return fault(7U);
+    }
+
+    auto* location = state.ram + static_cast<std::size_t>(address - state.ram_base);
+    const auto old_value = read_little_endian(location, width);
+    const auto mask = width == 4U ? 0xffffffffULL : UINT64_MAX;
+    const auto source = state.x[rs2] & mask;
+    const auto current_epoch = reservation_epoch(state.ram);
+    std::uint64_t result = old_value;
+    bool writes_memory = false;
+
+    switch (funct5) {
+        case 0x02U: // LR.W / LR.D
+            state.reservation_valid = 1;
+            state.reservation_address = address;
+            state.reservation_width = width;
+            state.reservation_epoch = current_epoch;
+            state.reservation_ram = state.ram;
+            result = width == 4U
+                    ? static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                            static_cast<std::int32_t>(old_value)))
+                    : old_value;
+            break;
+        case 0x03U: // SC.W / SC.D
+            if (state.reservation_valid && state.reservation_ram == state.ram
+                    && state.reservation_address == address
+                    && state.reservation_width == width
+                    && state.reservation_epoch == current_epoch) {
+                write_little_endian(location, width, source);
+                writes_memory = true;
+                result = 0;
+            } else {
+                result = 1;
+            }
+            state.reservation_valid = 0;
+            break;
+        default: {
+            const auto lhs = old_value & mask;
+            switch (funct5) {
+                case 0x00U: result = lhs + source; break; // AMOADD
+                case 0x01U: result = source; break; // AMOSWAP
+                case 0x04U: result = lhs ^ source; break; // AMOXOR
+                case 0x08U: result = lhs | source; break; // AMOOR
+                case 0x0cU: result = lhs & source; break; // AMOAND
+                case 0x10U:
+                    result = width == 4U
+                            ? (static_cast<std::int32_t>(lhs) < static_cast<std::int32_t>(source) ? lhs : source)
+                            : (static_cast<std::int64_t>(lhs) < static_cast<std::int64_t>(source) ? lhs : source);
+                    break; // AMOMIN
+                case 0x14U:
+                    result = width == 4U
+                            ? (static_cast<std::int32_t>(lhs) > static_cast<std::int32_t>(source) ? lhs : source)
+                            : (static_cast<std::int64_t>(lhs) > static_cast<std::int64_t>(source) ? lhs : source);
+                    break; // AMOMAX
+                case 0x18U: result = lhs < source ? lhs : source; break; // AMOMINU
+                case 0x1cU: result = lhs > source ? lhs : source; break; // AMOMAXU
+                default: return fault(2U);
+            }
+            result &= mask;
+            write_little_endian(location, width, result);
+            writes_memory = true;
+            result = width == 4U
+                    ? static_cast<std::uint64_t>(static_cast<std::int64_t>(
+                            static_cast<std::int32_t>(old_value)))
+                    : old_value;
+            break;
+        }
+    }
+
+    if (writes_memory) {
+        ram_sync_for(state.ram)->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
+        state.memory_write_address = address;
+        state.memory_write_size = width;
+    }
+    if (rd != 0) state.x[rd] = result;
+    state.x[0] = 0;
+    state.pc += 4;
+    ++state.retired;
+    state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+    return true;
+}
+
 bool valid_encoding(std::uint32_t instruction) {
     const unsigned opcode = instruction & 0x7fU;
     const unsigned funct3 = (instruction >> 12) & 7U;
@@ -126,6 +266,15 @@ bool valid_encoding(std::uint32_t instruction) {
             if (funct3 == 0 || funct3 == 5) return funct7 == 0 || funct7 == 0x20U;
             if (funct3 == 1) return funct7 == 0;
             return false;
+        case 0x2fU: {
+            const unsigned funct5 = instruction >> 27;
+            const bool supported = funct5 == 0x00U || funct5 == 0x01U
+                    || funct5 == 0x02U || funct5 == 0x03U || funct5 == 0x04U
+                    || funct5 == 0x08U || funct5 == 0x0cU || funct5 == 0x10U
+                    || funct5 == 0x14U || funct5 == 0x18U || funct5 == 0x1cU;
+            return (funct3 == 2U || funct3 == 3U) && supported
+                    && (funct5 != 0x02U || ((instruction >> 20) & 31U) == 0);
+        }
         case 0x0fU:
             // Base FENCE ignores rd/rs1 and treats reserved fm/pred/succ
             // configurations conservatively as a full fence. Zifencei likewise
@@ -179,6 +328,7 @@ struct Rv64Dbt::Impl {
     static constexpr std::size_t max_region_blocks = 128;
     std::string triple;
     std::string dump_directory;
+    std::shared_ptr<RamSync> ram_sync;
     std::uint64_t region_id{};
     std::uint64_t active_region_id{};
     bool trace_regions{};
@@ -270,7 +420,7 @@ struct Rv64Dbt::Impl {
             const auto opcode = instruction & 0x7fU;
             block.instructions.push_back(instruction);
             pc += 4;
-            if (opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U
+            if (opcode == 0x2fU || opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U
                     || (opcode == 0x0fU && (((instruction >> 12) & 7U) == 0U
                     || ((instruction >> 12) & 7U) == 1U))) {
                 break;
@@ -446,7 +596,13 @@ struct Rv64Dbt::Impl {
                     return constant(builder, value);
                 };
 
-                if (opcode == 0x03U || opcode == 0x23U) {
+                if (opcode == 0x2fU) {
+                    // Atomic instructions execute at a precise host safe point.
+                    builder.CreateStore(llvm::ConstantInt::get(i32,
+                            static_cast<std::uint32_t>(ExitReason::Atomic)), exit_reason_slot);
+                    builder.CreateBr(exit);
+                    terminated = true;
+                } else if (opcode == 0x03U || opcode == 0x23U) {
                     const bool is_load = opcode == 0x03U;
                     unsigned width = 0;
                     bool sign_extend = false;
@@ -919,6 +1075,10 @@ Rv64Dbt& Rv64Dbt::operator=(Rv64Dbt&&) noexcept = default;
 std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
+    impl_->ram_sync = ram_sync_for(state.ram);
+    // Coarse-grained serialization is stronger than aq/rl and prevents races
+    // between ordinary RAM accesses and atomic instructions on this backing.
+    std::unique_lock<std::mutex> ram_execution_lock(impl_->ram_sync->execution);
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
@@ -953,6 +1113,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
                 case ExitReason::CodeWrite: reason_name = "code-write"; break;
                 case ExitReason::FenceI: reason_name = "fence-i"; break;
                 case ExitReason::Fence: reason_name = "fence"; break;
+                case ExitReason::Atomic: reason_name = "atomic"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
@@ -970,6 +1131,15 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
         total += executed;
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)) {
             break;
+        }
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::Atomic)) {
+            if (!execute_atomic(state)) break;
+            ++total;
+            if (state.memory_write_size) {
+                invalidate_range(state.memory_write_address, state.memory_write_size);
+                state.memory_write_size = 0;
+            }
+            continue;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::CodeWrite)) {
             // The generated function has returned, so clearing its ORC resources
@@ -1008,6 +1178,9 @@ void Rv64Dbt::clear_stop(CpuState& state) noexcept {
 
 void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
     if (!size) return;
+    if (impl_->ram_sync) {
+        impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
+    }
     const auto end = size > std::numeric_limits<std::uint64_t>::max() - address
             ? std::numeric_limits<std::uint64_t>::max() : address + size;
     bool changed = false;
