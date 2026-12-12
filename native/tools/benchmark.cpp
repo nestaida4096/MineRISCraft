@@ -125,7 +125,7 @@ void build_m(std::vector<std::uint8_t>& ram) {
         enc_r(1, 8, 7, 6, 30) | 0x08U, // REMW
         enc_r(1, 10, 9, 7, 31) | 0x08U,// REMUW
         enc_i(0xfff, 18, 0, 18),             // ADDI x18,x18,-1
-        enc_b(-60, 0, 18, 1)                 // BNE x18,x0,entry
+        enc_b(-56, 0, 18, 1)                 // BNE x18,x0,entry
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
         put32(ram, i * 4, code[i]);
@@ -191,7 +191,7 @@ void reference_m(CpuState& s, std::uint64_t iterations) {
         s.x[31] = sign_extend_word(remuw);
     }
     s.x[18] -= iterations;
-    s.pc = base;
+    s.pc = base + 60;
     s.x[0] = 0;
 }
 
