@@ -584,6 +584,61 @@ int main() try {
     require(dbt.run(s,2)==2&&s.x[2]==base+144&&s.x[3]==0x1000,
             "C.ADDI16SP and C.LUI semantics");
 
+    // Exhaustively exercise the signed immediate domains of C.ADDI, C.LUI,
+    // and C.ADDI16SP, plus every nonzero C.ADDI4SPN offset. These tests check
+    // the scattered immediate bit positions independently of example vectors.
+    auto encode_ci_test = [](int immediate) {
+        const auto value=static_cast<unsigned>(immediate)&0x3fU;
+        return static_cast<std::uint16_t>(((value&0x20U)<<7U)|((value&0x1fU)<<2U));
+    };
+    for (int immediate=-32;immediate<32;++immediate) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,static_cast<std::uint16_t>(
+                0x0001U|(1U<<7U)|encode_ci_test(immediate))); // C.ADDI x1,imm
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=100;
+        require(dbt.run(s,1)==1&&s.x[1]==static_cast<std::uint64_t>(100+immediate),
+                "C.ADDI signed immediate sweep");
+    }
+    for (int immediate=-32;immediate<32;++immediate) {
+        if (!immediate) continue; // C.LUI zero immediate is reserved.
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,static_cast<std::uint16_t>(
+                0x6001U|(3U<<7U)|encode_ci_test(immediate))); // C.LUI x3,imm
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        const auto expected=static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(immediate)*4096LL);
+        require(dbt.run(s,1)==1&&s.x[3]==expected,
+                "C.LUI signed immediate sweep");
+    }
+    for (int immediate=-512;immediate<=496;immediate+=16) {
+        if (!immediate) continue; // C.ADDI16SP zero immediate is reserved.
+        const auto value=static_cast<unsigned>(immediate)&0x3ffU;
+        const auto encoded=static_cast<std::uint16_t>(0x6101U
+                | (((value>>9U)&1U)<<12U) | (((value>>4U)&1U)<<6U)
+                | (((value>>6U)&1U)<<5U) | (((value>>7U)&3U)<<3U)
+                | (((value>>5U)&1U)<<2U));
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,encoded);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=base+1024;
+        require(dbt.run(s,1)==1&&s.x[2]==base+1024+immediate,
+                "C.ADDI16SP signed immediate sweep");
+    }
+    for (unsigned immediate=4;immediate<=1020;immediate+=4) {
+        const auto encoded=static_cast<std::uint16_t>(
+                (((immediate>>4U)&3U)<<11U) | (((immediate>>6U)&15U)<<7U)
+                | (((immediate>>3U)&1U)<<5U) | (((immediate>>2U)&1U)<<6U)
+                | (8U<<2U)); // C.ADDI4SPN x8,sp,imm
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,encoded);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[2]=base+1024;
+        require(dbt.run(s,1)==1&&s.x[8]==base+1024+immediate,
+                "C.ADDI4SPN immediate sweep");
+    }
+
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit16(ram,0,0x71fdU); // C.LUI x3,-1
