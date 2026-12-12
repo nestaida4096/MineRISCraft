@@ -276,11 +276,14 @@ struct Rv64Dbt::Impl {
             }
             const auto last = decoded.instructions.back();
             const auto opcode = last & 0x7fU;
+            // Branch immediates are relative to the PC of the control-flow
+            // instruction, which is the final instruction in this block.
+            const auto control_pc = guest_pc + decoded.byte_size - 4;
             if (opcode == 0x63U) {
-                pending.push_back(guest_pc + imm_b(last));
+                pending.push_back(control_pc + imm_b(last));
                 pending.push_back(guest_pc + decoded.byte_size);
             } else if (opcode == 0x6fU) {
-                pending.push_back(guest_pc + imm_j(last));
+                pending.push_back(control_pc + imm_j(last));
             } else if (opcode == 0x67U) {
                 for (const auto& cached : cache) pending.push_back(cached.first);
             } else {
