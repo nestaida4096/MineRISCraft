@@ -254,6 +254,37 @@ int main() try {
     require(s.x[29]==static_cast<std::uint64_t>(-2147483648LL)&&s.x[31]==0,
             "DIVW/REMW signed overflow corner cases");
 
+    // RV64M division corner cases: signed 64-bit overflow and zero divisors
+    // for all signed/unsigned XLEN and W operations.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    std::vector<std::uint32_t> m_edges = {
+        enc_i(-1,0,0,1,0x13),          // ADDI x1,x0,-1
+        enc_i(63,1,1,2,0x13),          // SLLI x2,x1,63 => INT64_MIN
+        enc_r(1,1,2,4,3),             // DIV x3,x2,x1 => INT64_MIN
+        enc_r(1,1,2,6,4),             // REM x4,x2,x1 => 0
+        enc_r(1,23,2,4,5),            // DIV x5,x2,x23(0) => -1
+        enc_r(1,23,2,6,6),            // REM x6,x2,x23(0) => INT64_MIN
+        enc_r(1,23,2,5,7),            // DIVU x7,x2,x23(0) => UINT64_MAX
+        enc_r(1,23,2,7,8),            // REMU x8,x2,x23(0) => INT64_MIN
+        enc_r_word(1,23,28,5,9),      // DIVUW x9,INT32_MIN,0 => -1
+        enc_r_word(1,23,28,7,10)      // REMUW x10,INT32_MIN,0 => sign-extended INT32_MIN
+    };
+    for (std::size_t i=0;i<m_edges.size();++i) emit(ram,i*4,m_edges[i]);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[23]=0;
+    s.x[28]=static_cast<std::uint64_t>(-2147483648LL);
+    require(dbt.run(s,m_edges.size())==m_edges.size()
+            &&s.retired==m_edges.size(),"RV64M division edge retired count");
+    require(s.x[3]==static_cast<std::uint64_t>(-9223372036854775807LL-1)
+            &&s.x[4]==0,"DIV/REM signed 64-bit overflow");
+    require(s.x[5]==UINT64_MAX&&s.x[6]==static_cast<std::uint64_t>(-9223372036854775807LL-1)
+            &&s.x[7]==UINT64_MAX&&s.x[8]==static_cast<std::uint64_t>(-9223372036854775807LL-1),
+            "DIV/REM/DIVU/REMU by zero");
+    require(s.x[9]==UINT64_MAX
+            &&s.x[10]==static_cast<std::uint64_t>(-2147483648LL),
+            "DIVUW/REMUW by zero sign extension");
+
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
