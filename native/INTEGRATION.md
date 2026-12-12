@@ -6,7 +6,7 @@ The native engine is still a standalone prototype. The existing Sedna path in
 common/src/main/java/net/nestaida/mineriscraft/vm/SednaVm.java remains unchanged
 and is the correctness fallback. Do not switch the VM scheduler to native
 execution until the native backend has passed the region, interruption,
-self-modifying-code and memory-coherency tests described below.
+self-modifying-code, FENCE.I and memory-coherency tests described below.
 
 A C ABI shared library is now built as mineriscraft_rv64_dbt. The exported
 header is native/include/mineriscraft/rv64_dbt_c.h. It deliberately avoids
