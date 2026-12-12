@@ -1,0 +1,156 @@
+package net.nestaida.mineriscraft.vm;
+
+import li.cil.sedna.api.device.PhysicalMemory;
+import li.cil.sedna.api.memory.MappedMemoryRange;
+import li.cil.sedna.api.memory.MemoryMap;
+import li.cil.sedna.riscv.R5;
+import li.cil.sedna.riscv.R5CPUWithNativeExecution;
+
+import java.util.Objects;
+
+/**
+ * Opt-in Sedna CPU adapter that accelerates the currently supported physical-RAM subset
+ * with MineRISCraft's native RV64 DBT and falls back to Sedna at precise instruction boundaries.
+ *
+ * <p>Native execution is restricted to RV64 M-mode with MPRV clear. S/U mode (including Sv39),
+ * firmware/MMIO fetches, unsupported instructions and memory accesses outside the contiguous
+ * guest RAM region remain on Sedna's interpreter.</p>
+ */
+public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoCloseable {
+    private static final long RAM_BASE = 0x80000000L;
+    private static final long MAX_NATIVE_BATCH = 256L;
+
+    private final MemoryMap physicalMemory;
+    private final long[] nativeRegisters = new long[32];
+
+    private NativeRv64Dbt dbt;
+    private boolean nativeUnavailable;
+    private boolean invalidateBeforeNextRun;
+    private long lastCycleLimit = Long.MIN_VALUE;
+
+    public NativeR5Cpu(final MemoryMap physicalMemory) {
+        super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
+        this.physicalMemory = physicalMemory;
+    }
+
+    @Override
+    protected boolean tryStepNative() {
+        if (!isNativePhysicalExecutionAllowed()) {
+            invalidateBeforeNextRun = true;
+            return false;
+        }
+
+        if (!ensureNativeEngine()) {
+            invalidateBeforeNextRun = true;
+            return false;
+        }
+
+        // R5Board steps the CPU before its devices. A new cycle window therefore marks a
+        // scheduler boundary: invalidate translations so RAM writes/DMA from the previous
+        // device phase cannot leave stale translated code behind.
+        if (lastCycleLimit != cycleLimit) {
+            dbt.invalidateAllCode();
+            lastCycleLimit = cycleLimit;
+        }
+        if (invalidateBeforeNextRun) {
+            dbt.invalidateAllCode();
+            invalidateBeforeNextRun = false;
+        }
+
+        final long remaining = cycleLimit - mcycle;
+        if (remaining <= 0) {
+            return false;
+        }
+
+        copyIntegerRegistersTo(nativeRegisters);
+        for (int i = 1; i < nativeRegisters.length; i++) {
+            dbt.setRegister(i, nativeRegisters[i]);
+        }
+        dbt.setProgramCounter(pc);
+
+        final long executed = dbt.run(Math.min(remaining, MAX_NATIVE_BATCH));
+        for (int i = 1; i < nativeRegisters.length; i++) {
+            nativeRegisters[i] = dbt.register(i);
+        }
+        copyIntegerRegistersFrom(nativeRegisters);
+        pc = dbt.programCounter();
+        mcycle += executed;
+        minstret += executed;
+
+        if (dbt.exitReason() == NativeRv64Dbt.ExitReason.GUEST_EXCEPTION) {
+            // Do not synthesize traps here. Re-execute the faulting instruction through Sedna,
+            // which owns MMIO dispatch, page faults and architectural trap delivery.
+            invalidateBeforeNextRun = true;
+            return false;
+        }
+
+        if (executed != 0) {
+            return true;
+        }
+
+        if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
+            // Return to R5CPUBase's outer loop so it can arbitrate the pending interrupt.
+            return true;
+        }
+
+        // An untranslated instruction/target must be handled by Sedna at the current PC.
+        invalidateBeforeNextRun = true;
+        return false;
+    }
+
+    private boolean ensureNativeEngine() {
+        if (dbt != null) {
+            return true;
+        }
+        if (nativeUnavailable) {
+            return false;
+        }
+
+        final MappedMemoryRange range = physicalMemory.getMemoryRange(RAM_BASE);
+        if (range == null || range.start != RAM_BASE || !(range.device instanceof PhysicalMemory ram)) {
+            return false;
+        }
+        if (ram.getHostAddress() == 0 || ram.getLength() <= 0 || range.size() < ram.getLength()) {
+            return false;
+        }
+
+        try {
+            dbt = new NativeRv64Dbt(ram, RAM_BASE);
+            return true;
+        } catch (final LinkageError | SecurityException error) {
+            // Missing native library/ABI is a supported configuration: retain Sedna as fallback.
+            nativeUnavailable = true;
+            return false;
+        }
+    }
+
+    @Override
+    public void invalidateCaches() {
+        super.invalidateCaches();
+        if (dbt != null) {
+            dbt.invalidateAllCode();
+        }
+    }
+
+    @Override
+    public void raiseInterrupts(final int mask) {
+        super.raiseInterrupts(mask);
+        final NativeRv64Dbt engine = dbt;
+        if (engine != null) {
+            engine.requestStop();
+        }
+    }
+
+    public boolean isNativeEngineAvailable() {
+        return dbt != null;
+    }
+
+    @Override
+    public void close() {
+        final NativeRv64Dbt engine = dbt;
+        dbt = null;
+        if (engine != null) {
+            engine.close();
+        }
+    }
+}
