@@ -337,7 +337,8 @@ struct Rv64Dbt::Impl {
             return llvm::ConstantInt::get(i64, value);
         };
         auto load_register = [&](llvm::IRBuilder<>& b, unsigned index) -> llvm::Value* {
-            return index == 0 ? llvm::ConstantInt::get(i64, 0) : b.CreateLoad(i64, registers[index]);
+            if (index == 0) return static_cast<llvm::Value*>(llvm::ConstantInt::get(i64, 0));
+            return static_cast<llvm::Value*>(b.CreateLoad(i64, registers[index]));
         };
         auto store_register = [&](llvm::IRBuilder<>& b, unsigned index, llvm::Value* value) {
             if (index != 0) {
