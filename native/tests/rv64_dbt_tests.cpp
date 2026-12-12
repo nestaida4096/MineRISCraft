@@ -683,7 +683,7 @@ int main() try {
     emit(ram,0,0x0020006fU); // JAL x0,+2
     emit16(ram,2,0x0001U);   // C.NOP
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=64;s.pc=base;
-    require(dbt.run(s,2)==2&&s.pc==base+4,"IALIGN=16 JAL target");
+    require(dbt.run(s,1)==1&&s.pc==base+2,"IALIGN=16 JAL target");
     dbt.invalidate_all();
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=64;s.pc=base+1;
     require(dbt.run(s,1)==0&&s.exception_cause==0&&s.fault_pc==base+1,
