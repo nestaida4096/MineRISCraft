@@ -518,6 +518,19 @@ struct Rv64Dbt::Impl {
                             auto* destination = builder.CreateStore(stored, byte_address);
                             destination->setAlignment(llvm::Align(1));
                         }
+                        // Stop at every guest store so the host can invalidate
+                        // overlapping decoded code only after this JIT region returns.
+                        store_integer(builder, state, i8, i64,
+                                offsetof(CpuState, memory_write_address), address);
+                        store_integer(builder, state, i8, i64,
+                                offsetof(CpuState, memory_write_size), ci(width));
+                        increment_executed(builder);
+                        builder.CreateStore(ci(guest_pc + 4), pc_slot);
+                        builder.CreateStore(llvm::ConstantInt::get(i32,
+                                static_cast<std::uint32_t>(ExitReason::CodeWrite)),
+                                exit_reason_slot);
+                        builder.CreateBr(exit);
+                        terminated = true;
                     }
                 } else if (opcode == 0x13U) {
                     const auto immediate = static_cast<std::uint64_t>(imm_i(instruction));
@@ -897,6 +910,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
                 case ExitReason::StopRequested: reason_name = "stop"; break;
                 case ExitReason::UntranslatedTarget: reason_name = "untranslated"; break;
                 case ExitReason::GuestException: reason_name = "guest-exception"; break;
+                case ExitReason::CodeWrite: reason_name = "code-write"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
@@ -914,6 +928,13 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
         total += executed;
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)) {
             break;
+        }
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::CodeWrite)) {
+            // The generated function has returned, so clearing its ORC resources
+            // is safe. Data-only stores leave the current region intact.
+            invalidate_range(state.memory_write_address, state.memory_write_size);
+            state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+            continue;
         }
         if (!executed) {
             if (std::atomic_ref<std::uint8_t>(state.stop_requested)
