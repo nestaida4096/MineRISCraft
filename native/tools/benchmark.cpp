@@ -119,11 +119,11 @@ void build_m(std::vector<std::uint8_t>& ram) {
         enc_r(1, 12, 11, 5, 24),// DIVU
         enc_r(1, 14, 13, 6, 25),// REM
         enc_r(1, 16, 15, 7, 26),// REMU
-        enc_r(1, 2, 1, 0, 27) | 0x00800000U, // MULW (opcode 0x3b)
-        enc_r(1, 4, 3, 4, 28) | 0x00800000U, // DIVW
-        enc_r(1, 6, 5, 5, 29) | 0x00800000U, // DIVUW
-        enc_r(1, 8, 7, 6, 30) | 0x00800000U, // REMW
-        enc_r(1, 10, 9, 7, 31) | 0x00800000U,// REMUW
+        enc_r(1, 2, 1, 0, 27) | 0x08U, // MULW (opcode 0x3b)
+        enc_r(1, 4, 3, 4, 28) | 0x08U, // DIVW
+        enc_r(1, 6, 5, 5, 29) | 0x08U, // DIVUW
+        enc_r(1, 8, 7, 6, 30) | 0x08U, // REMW
+        enc_r(1, 10, 9, 7, 31) | 0x08U,// REMUW
         enc_i(0xfff, 18, 0, 18),             // ADDI x18,x18,-1
         enc_b(-60, 0, 18, 1)                 // BNE x18,x0,entry
     };
