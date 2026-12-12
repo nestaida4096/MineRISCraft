@@ -1,5 +1,7 @@
 package net.nestaida.mineriscraft.vm;
 
+import li.cil.sedna.api.device.PhysicalMemory;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -35,6 +37,10 @@ public final class NativeRv64Dbt implements AutoCloseable {
     }
 
     private final ByteBuffer ram;
+    // Strong reference keeps Sedna's native backing allocation alive while JNI uses its address.
+    private final Object ramOwner;
+    private final long ramAddress;
+    private final long ramSize;
     private final long ramBase;
     private final long[] state = new long[STATE_LENGTH];
     private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
@@ -46,10 +52,11 @@ public final class NativeRv64Dbt implements AutoCloseable {
             throw new IllegalArgumentException("Guest RAM must be a non-empty, writable direct ByteBuffer.");
         }
         this.ram = guestRam.slice().order(ByteOrder.LITTLE_ENDIAN);
+        this.ramOwner = this.ram;
+        this.ramAddress = 0;
+        this.ramSize = this.ram.capacity();
         this.ramBase = guestRamBase;
-        if (ram.capacity() > 0 && guestRamBase > Long.MAX_VALUE - ram.capacity()) {
-            throw new IllegalArgumentException("Guest RAM address range overflows.");
-        }
+        validateGuestRange(guestRamBase, ramSize);
         long created = nativeCreate();
         if (created == 0) {
             throw new IllegalStateException("Could not create the native RV64 DBT.");
@@ -57,12 +64,46 @@ public final class NativeRv64Dbt implements AutoCloseable {
         handle = created;
     }
 
+    /**
+     * Creates a DBT over Sedna physical memory without copying or wrapping its native allocation.
+     * The PhysicalMemory object is retained until this DBT is closed; close the DBT before closing
+     * or unmapping the memory.
+     */
+    public NativeRv64Dbt(PhysicalMemory guestRam, long guestRamBase) {
+        Objects.requireNonNull(guestRam, "guestRam");
+        long address = guestRam.getHostAddress();
+        int size = guestRam.getLength();
+        if (address == 0 || size <= 0) {
+            throw new IllegalArgumentException("Guest RAM must expose a non-empty contiguous native allocation.");
+        }
+        this.ram = null;
+        this.ramOwner = guestRam;
+        this.ramAddress = address;
+        this.ramSize = size;
+        this.ramBase = guestRamBase;
+        validateGuestRange(guestRamBase, ramSize);
+        long created = nativeCreate();
+        if (created == 0) {
+            throw new IllegalStateException("Could not create the native RV64 DBT.");
+        }
+        handle = created;
+    }
+
+    private static void validateGuestRange(long base, long size) {
+        if (size <= 0 || Long.compareUnsigned(base, -1L - size) > 0) {
+            throw new IllegalArgumentException("Guest RAM address range overflows.");
+        }
+    }
+
     public synchronized long run(long instructionBudget) {
         ensureOpen();
         if (instructionBudget < 0) {
             throw new IllegalArgumentException("Instruction budget must not be negative.");
         }
-        return nativeRun(handle, state, ram, ramBase, instructionBudget);
+        if (ram != null) {
+            return nativeRun(handle, state, ram, ramBase, instructionBudget);
+        }
+        return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase, instructionBudget);
     }
 
     public synchronized void setProgramCounter(long value) {
@@ -169,6 +210,8 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private static native void nativeDestroy(long handle);
     private static native long nativeRun(long handle, long[] state, ByteBuffer ram,
                                          long ramBase, long instructionBudget);
+    private static native long nativeRunAddress(long handle, long[] state, long ramAddress,
+                                                 long ramSize, long ramBase, long instructionBudget);
     private static native void nativeRequestStop(long handle);
     private static native void nativeClearStop(long handle);
     private static native void nativeInvalidateRange(long handle, long address, long size);
