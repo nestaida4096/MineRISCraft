@@ -340,7 +340,6 @@ int main() try {
         0x00004023U, // STORE with reserved funct3=4
         0x40001013U, // SLLI with invalid upper immediate bits
         0x0200101bU, // SLLIW with reserved shamt[5]
-        0x4000501bU, // SRLIW with SRAI selector
         0x04000033U, // OP with unsupported funct7
         0x0000203bU, // OP-32 with unsupported funct3
         0x00002063U, // BRANCH with reserved funct3=2
