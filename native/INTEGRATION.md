@@ -50,9 +50,10 @@ exception causes are documented in rv64_dbt_c.h.
    direct memory, or required ISA subset is unavailable, select Sedna.
 3. Introduce an execution-engine interface implemented by the current Sedna
    runner and a native runner. Keep Sedna as the default until acceptance.
-4. Add a memory-coherency bridge. Every guest write that can modify executable
-   bytes must invalidate overlapping translated code. Include CPU stores,
-   firmware writes, DMA, VirtIO devices, debugger writes and host memory loads.
+4. Complete the memory-coherency bridge. Translated CPU stores now trigger
+   automatic overlap checks and invalidation at a precise instruction boundary.
+   External writes still require notifications: firmware writes, DMA, VirtIO
+   devices, debugger writes and host memory loads.
    Page aliases must invalidate by physical backing range, not only virtual PC.
 5. Add an interrupt handoff. The scheduler requests a native stop, receives the
    exact retired count and PC/register state, then performs architectural
@@ -72,9 +73,10 @@ exception causes are documented in rv64_dbt_c.h.
 ## Memory ownership and cache coherency
 
 The C ABI does not own guest RAM. The caller guarantees that the RAM pointer is
-valid and stable during run. The DBT caches decoded instruction bytes and native
-code, so all code writes must be followed by range invalidation. The current
-engine exposes invalidate_range(address, size) and invalidate_all().
+valid and stable during run. The DBT caches decoded instruction bytes and native code. Translated CPU stores
+are checked automatically after the JIT region returns; overlapping blocks are
+invalidated before execution resumes. External code writes must still call
+invalidate_range(address, size) or invalidate_all().
 
 A future adapter must centralize write notification rather than adding ad-hoc
 invalidations to selected Java call sites. The ideal boundary is the guest
