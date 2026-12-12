@@ -509,8 +509,8 @@ int main() try {
     // C.SW/C.LW and C.SD/C.LD use compact-register and scaled-offset layouts.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
-    emit16(ram,0,0xc404U); // C.SW x9,0(x8)
-    emit16(ram,2,0x440aU); // C.LW x10,0(x8)
+    emit16(ram,0,0xc004U); // C.SW x9,0(x8)
+    emit16(ram,2,0x4008U); // C.LW x10,0(x8)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     s.x[8]=base+128;s.x[9]=0x87654321U;
     require(dbt.run(s,2)==2&&s.x[10]==0xffffffff87654321ULL
@@ -519,7 +519,7 @@ int main() try {
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit16(ram,0,0xe404U); // C.SD x9,8(x8)
-    emit16(ram,2,0x640aU); // C.LD x10,8(x8)
+    emit16(ram,2,0x6408U); // C.LD x10,8(x8)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     s.x[8]=base+128;s.x[9]=0x123456789abcdef0ULL;
     require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
@@ -535,6 +535,20 @@ int main() try {
             "C.JALR target alignment and link address");
     require(dbt.run(s,1)==1&&s.x[2]==2&&s.pc==base+10,
             "compressed jump target execution");
+
+    // C.BEQZ uses its own scattered immediate and keeps both paths halfword aligned.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0xc011U); // C.BEQZ x8,+4
+    emit16(ram,2,0x0085U); // C.ADDI x1,1 (fallthrough)
+    emit16(ram,4,0x0109U); // C.ADDI x2,2 (taken target)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0;
+    require(dbt.run(s,2)==2&&s.x[1]==0&&s.x[2]==2&&s.pc==base+6,
+            "C.BEQZ taken path");
+    dbt.invalidate_all();
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=1;
+    require(dbt.run(s,2)==2&&s.x[1]==1&&s.x[2]==0&&s.pc==base+4,
+            "C.BEQZ not-taken path");
 
     // C.J to a halfword-aligned target is legal with IALIGN=16.
     dbt.invalidate_all();
