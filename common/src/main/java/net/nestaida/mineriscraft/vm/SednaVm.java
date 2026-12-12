@@ -570,6 +570,20 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return board.getCpu().getDebugInterface().getGeneralRegisters().clone();
     }
 
+    /**
+     * Sets an integer register for deterministic guest setup and diagnostics.
+     * Register x0 remains hardwired to zero.
+     */
+    public synchronized void setGeneralRegister(int index, long value) {
+        ensureOpen();
+        if (index < 0 || index >= 32) {
+            throw new IllegalArgumentException("General register index must be between 0 and 31.");
+        }
+        if (index != 0) {
+            board.getCpu().getGeneralRegisters()[index] = value;
+        }
+    }
+
     public synchronized CPUDebugInterface debugInterface() {
         ensureOpen();
         return board.getCpu().getDebugInterface();
