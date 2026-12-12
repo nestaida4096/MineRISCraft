@@ -11,7 +11,8 @@ enum class ExitReason : std::uint32_t {
     StopRequested = 2,
     UntranslatedTarget = 3,
     GuestException = 4,
-    CodeWrite = 5
+    CodeWrite = 5,
+    FenceI = 6
 };
 
 struct CpuState {
