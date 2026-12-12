@@ -206,7 +206,7 @@ int main() try {
         enc_r(0,2,1,2,13),  // SLT
         enc_r(0,2,1,3,14),  // SLTU
         enc_i_word(1,1,0,15), // ADDIW
-        enc_i_word(2U << 20,2,1,16), // SLLIW x16,x2,2
+        enc_i_word(2,2,1,16), // SLLIW x16,x2,2
         enc_r_word(0,2,1,0,17), // ADDW
         enc_r_word(1,2,1,0,18), // MULW
         enc_r_word(1,2,1,4,19), // DIVW
