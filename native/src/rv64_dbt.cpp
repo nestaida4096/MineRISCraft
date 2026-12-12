@@ -104,18 +104,29 @@ bool valid_encoding(std::uint32_t instruction) {
             return funct3 <= 3U;
         case 0x13U:
             switch (funct3) {
-                case 0: case 4: case 6: case 7: return true;
+                case 0: case 2: case 3: case 4: case 6: case 7: return true;
                 case 1: return (instruction >> 26) == 0;
                 case 5: return (instruction >> 26) == 0 || (instruction >> 26) == 0x10U;
                 default: return false;
             }
+        case 0x1bU:
+            if (funct3 == 0) return true;
+            if (funct3 == 1) return (instruction >> 25) == 0;
+            if (funct3 == 5) return (instruction >> 25) == 0 || (instruction >> 25) == 0x20U;
+            return false;
         case 0x33U:
             switch (funct3) {
-                case 0: return funct7 == 0 || funct7 == 0x20U;
-                case 4: case 6: case 7: case 1: return funct7 == 0;
-                case 5: return funct7 == 0 || funct7 == 0x20U;
+                case 0: return funct7 == 0 || funct7 == 0x20U || funct7 == 1U;
+                case 1: case 2: case 3: case 4: case 6: case 7:
+                    return funct7 == 0 || (funct7 == 1U && (funct3 == 1 || funct3 == 2 || funct3 == 3));
+                case 5: return funct7 == 0 || funct7 == 0x20U || funct7 == 1U;
                 default: return false;
             }
+        case 0x3bU:
+            if (funct7 == 1U) return true;
+            if (funct3 == 0 || funct3 == 5) return funct7 == 0 || funct7 == 0x20U;
+            if (funct3 == 1) return funct7 == 0;
+            return false;
         case 0x37U: case 0x17U: case 0x6fU: return true;
         case 0x67U: return funct3 == 0;
         case 0x63U:
@@ -514,47 +525,143 @@ struct Rv64Dbt::Impl {
                     llvm::Value* value = nullptr;
                     switch (funct3) {
                         case 0: value = builder.CreateAdd(lhs, ci(immediate)); break;
+                        case 2: value = builder.CreateZExt(builder.CreateICmpSLT(lhs, ci(immediate)), i64); break;
+                        case 3: value = builder.CreateZExt(builder.CreateICmpULT(lhs, ci(immediate)), i64); break;
                         case 4: value = builder.CreateXor(lhs, ci(immediate)); break;
                         case 6: value = builder.CreateOr(lhs, ci(immediate)); break;
                         case 7: value = builder.CreateAnd(lhs, ci(immediate)); break;
-                        case 1:
-                            if ((instruction >> 26) != 0) {
-                                throw std::runtime_error("invalid SLLI encoding");
-                            }
-                            value = builder.CreateShl(lhs, ci((instruction >> 20) & 63U));
-                            break;
+                        case 1: value = builder.CreateShl(lhs, ci((instruction >> 20) & 63U)); break;
                         case 5:
-                            if ((instruction >> 26) == 0) {
-                                value = builder.CreateLShr(lhs, ci((instruction >> 20) & 63U));
-                            } else if ((instruction >> 26) == 0x10U) {
-                                value = builder.CreateAShr(lhs, ci((instruction >> 20) & 63U));
-                            } else {
-                                throw std::runtime_error("invalid right shift immediate");
-                            }
+                            value = (funct7 == 0x10U)
+                                    ? builder.CreateAShr(lhs, ci((instruction >> 20) & 63U))
+                                    : builder.CreateLShr(lhs, ci((instruction >> 20) & 63U));
                             break;
-                        default: throw std::runtime_error("unsupported OP-IMM funct3");
                     }
                     store_register(builder, rd, value);
+                } else if (opcode == 0x1bU) {
+                    auto* word = builder.CreateTrunc(lhs, llvm::Type::getInt32Ty(context));
+                    llvm::Value* result = nullptr;
+                    if (funct3 == 0) {
+                        result = builder.CreateAdd(word, llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(imm_i(instruction))));
+                    } else if (funct3 == 1) {
+                        result = builder.CreateShl(word, llvm::ConstantInt::get(i32, (instruction >> 20) & 31U));
+                    } else if (funct3 == 5) {
+                        auto* amount = llvm::ConstantInt::get(i32, (instruction >> 20) & 31U);
+                        result = (funct7 == 0x20U) ? builder.CreateAShr(word, amount) : builder.CreateLShr(word, amount);
+                    }
+                    store_register(builder, rd, builder.CreateSExt(result, i64));
                 } else if (opcode == 0x33U) {
                     llvm::Value* value = nullptr;
+                    auto* shift = builder.CreateAnd(rhs, ci(63));
                     switch (funct3) {
                         case 0:
                             if (funct7 == 0) value = builder.CreateAdd(lhs, rhs);
-                            else if (funct7 == 0x20) value = builder.CreateSub(lhs, rhs);
+                            else if (funct7 == 0x20U) value = builder.CreateSub(lhs, rhs);
+                            else if (funct7 == 1U) value = builder.CreateMul(lhs, rhs);
                             break;
-                        case 4: if (funct7 == 0) value = builder.CreateXor(lhs, rhs); break;
-                        case 6: if (funct7 == 0) value = builder.CreateOr(lhs, rhs); break;
-                        case 7: if (funct7 == 0) value = builder.CreateAnd(lhs, rhs); break;
-                        case 1: if (funct7 == 0) value = builder.CreateShl(lhs,
-                                builder.CreateAnd(rhs, ci(63))); break;
+                        case 1:
+                            if (funct7 == 0) value = builder.CreateShl(lhs, shift);
+                            else if (funct7 == 1U) {
+                                auto* wide = builder.CreateMul(builder.CreateSExt(lhs, llvm::Type::getInt128Ty(context)),
+                                        builder.CreateSExt(rhs, llvm::Type::getInt128Ty(context)));
+                                value = builder.CreateTrunc(builder.CreateLShr(wide, llvm::ConstantInt::get(llvm::Type::getInt128Ty(context), 64)), i64);
+                            }
+                            break;
+                        case 2:
+                            if (funct7 == 0) value = builder.CreateZExt(builder.CreateICmpSLT(lhs, rhs), i64);
+                            else if (funct7 == 1U) {
+                                auto* wide = builder.CreateMul(builder.CreateSExt(lhs, llvm::Type::getInt128Ty(context)),
+                                        builder.CreateZExt(rhs, llvm::Type::getInt128Ty(context)));
+                                value = builder.CreateTrunc(builder.CreateLShr(wide, llvm::ConstantInt::get(llvm::Type::getInt128Ty(context), 64)), i64);
+                            }
+                            break;
+                        case 3:
+                            if (funct7 == 0) value = builder.CreateZExt(builder.CreateICmpULT(lhs, rhs), i64);
+                            else if (funct7 == 1U) {
+                                auto* wide = builder.CreateMul(builder.CreateZExt(lhs, llvm::Type::getInt128Ty(context)),
+                                        builder.CreateZExt(rhs, llvm::Type::getInt128Ty(context)));
+                                value = builder.CreateTrunc(builder.CreateLShr(wide, llvm::ConstantInt::get(llvm::Type::getInt128Ty(context), 64)), i64);
+                            }
+                            break;
+                        case 4:
+                            if (funct7 == 0) value = builder.CreateXor(lhs, rhs);
+                            else if (funct7 == 1U) {
+                                auto* zero = builder.CreateICmpEQ(rhs, ci(0));
+                                auto* safe_rhs = builder.CreateSelect(zero, ci(1), rhs);
+                                value = builder.CreateSelect(zero, ci(UINT64_MAX), builder.CreateSDiv(lhs, safe_rhs));
+                            }
+                            break;
                         case 5:
-                            if (funct7 == 0) value = builder.CreateLShr(lhs, builder.CreateAnd(rhs, ci(63)));
-                            else if (funct7 == 0x20) value = builder.CreateAShr(lhs, builder.CreateAnd(rhs, ci(63)));
+                            if (funct7 == 0) value = builder.CreateLShr(lhs, shift);
+                            else if (funct7 == 0x20U) value = builder.CreateAShr(lhs, shift);
+                            else if (funct7 == 1U) {
+                                auto* zero = builder.CreateICmpEQ(rhs, ci(0));
+                                auto* safe_rhs = builder.CreateSelect(zero, ci(1), rhs);
+                                value = builder.CreateSelect(zero, ci(UINT64_MAX), builder.CreateUDiv(lhs, safe_rhs));
+                            }
                             break;
-                        default: break;
+                        case 6:
+                            if (funct7 == 0) value = builder.CreateOr(lhs, rhs);
+                            else if (funct7 == 1U) {
+                                auto* zero = builder.CreateICmpEQ(rhs, ci(0));
+                                auto* min = ci(0x8000000000000000ULL);
+                                auto* neg_one = ci(UINT64_MAX);
+                                auto* overflow = builder.CreateAnd(builder.CreateICmpEQ(lhs, min), builder.CreateICmpEQ(rhs, neg_one));
+                                auto* safe_rhs = builder.CreateSelect(builder.CreateOr(zero, overflow), ci(1), rhs);
+                                auto* rem = builder.CreateSRem(lhs, safe_rhs);
+                                value = builder.CreateSelect(zero, lhs, builder.CreateSelect(overflow, ci(0), rem));
+                            }
+                            break;
+                        case 7:
+                            if (funct7 == 0) value = builder.CreateAnd(lhs, rhs);
+                            else if (funct7 == 1U) {
+                                auto* zero = builder.CreateICmpEQ(rhs, ci(0));
+                                value = builder.CreateSelect(zero, lhs, builder.CreateURem(lhs, builder.CreateSelect(zero, ci(1), rhs)));
+                            }
+                            break;
                     }
                     if (!value) throw std::runtime_error("unsupported OP encoding");
                     store_register(builder, rd, value);
+                } else if (opcode == 0x3bU) {
+                    auto* a = builder.CreateTrunc(lhs, i32);
+                    auto* b = builder.CreateTrunc(rhs, i32);
+                    llvm::Value* result = nullptr;
+                    auto* shamt = builder.CreateAnd(b, llvm::ConstantInt::get(i32, 31));
+                    if (funct7 == 1U) {
+                        auto* zero = builder.CreateICmpEQ(b, llvm::ConstantInt::get(i32, 0));
+                        auto* safe_b = builder.CreateSelect(zero, llvm::ConstantInt::get(i32, 1), b);
+                        switch (funct3) {
+                            case 0: result = builder.CreateMul(a,b); break; // MULW
+                            case 4: {
+                                auto* min = llvm::ConstantInt::get(i32, 0x80000000U);
+                                auto* neg1 = llvm::ConstantInt::get(i32, 0xffffffffU);
+                                auto* ov = builder.CreateAnd(builder.CreateICmpEQ(a,min),builder.CreateICmpEQ(b,neg1));
+                                auto* safe = builder.CreateSelect(builder.CreateOr(zero,ov),llvm::ConstantInt::get(i32,1),b);
+                                result = builder.CreateSelect(zero,llvm::ConstantInt::get(i32,0xffffffffU),
+                                        builder.CreateSelect(ov,min,builder.CreateSDiv(a,safe)));
+                                break;
+                            }
+                            case 5: result = builder.CreateSelect(zero,llvm::ConstantInt::get(i32,0xffffffffU),builder.CreateUDiv(a,safe_b)); break;
+                            case 6: {
+                                auto* min=llvm::ConstantInt::get(i32,0x80000000U);
+                                auto* neg1=llvm::ConstantInt::get(i32,0xffffffffU);
+                                auto* ov=builder.CreateAnd(builder.CreateICmpEQ(a,min),builder.CreateICmpEQ(b,neg1));
+                                auto* safe=builder.CreateSelect(builder.CreateOr(zero,ov),llvm::ConstantInt::get(i32,1),b);
+                                result=builder.CreateSelect(zero,a,builder.CreateSelect(ov,llvm::ConstantInt::get(i32,0),builder.CreateSRem(a,safe)));
+                                break;
+                            }
+                            case 7: result=builder.CreateSelect(zero,a,builder.CreateURem(a,safe_b)); break;
+                            default: break;
+                        }
+                    } else {
+                        switch (funct3) {
+                            case 0: result = (funct7 == 0x20U) ? builder.CreateSub(a,b) : builder.CreateAdd(a,b); break;
+                            case 1: result = builder.CreateShl(a,shamt); break;
+                            case 5: result = (funct7 == 0x20U) ? builder.CreateAShr(a,shamt) : builder.CreateLShr(a,shamt); break;
+                        }
+                    }
+                    if (!result) throw std::runtime_error("unsupported OP-32 encoding");
+                    store_register(builder, rd, builder.CreateSExt(result, i64));
                 } else if (opcode == 0x37U) {
                     const auto upper = static_cast<std::int32_t>(instruction & 0xfffff000U);
                     store_register(builder, rd, ci(static_cast<std::uint64_t>(static_cast<std::int64_t>(upper))));
