@@ -174,6 +174,73 @@ int main() try {
             &&s.exception_cause==7&&s.fault_instruction==0x0020b023U,
             "store access fault precise metadata");
 
+    // RV64I comparison/word instructions and the complete RV64M arithmetic family.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    auto enc_r = [](unsigned funct7, unsigned rs2, unsigned rs1,
+            unsigned funct3, unsigned rd) {
+        return (funct7 << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x33U;
+    };
+    auto enc_r_word = [](unsigned funct7, unsigned rs2, unsigned rs1,
+            unsigned funct3, unsigned rd) {
+        return (funct7 << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x3bU;
+    };
+    auto enc_i_word = [](unsigned immediate, unsigned rs1, unsigned funct3, unsigned rd) {
+        return ((immediate & 0xfffU) << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x1bU;
+    };
+    std::vector<std::uint32_t> arithmetic = {
+        enc_i(-7,0,0,1,0x13), enc_i(3,0,0,2,0x13),
+        enc_r(1,2,1,0,3),   // MUL x3,x1,x2
+        enc_r(1,2,1,1,4),   // MULH
+        enc_r(1,2,1,2,5),   // MULHSU
+        enc_r(1,2,1,3,6),   // MULHU
+        enc_r(1,2,1,4,7),   // DIV
+        enc_r(1,2,1,5,8),   // DIVU
+        enc_r(1,2,1,6,9),   // REM
+        enc_r(1,2,1,7,10),  // REMU
+        enc_i(-6,1,2,11,0x13), // SLTI
+        enc_i(1,1,3,12,0x13),  // SLTIU
+        enc_r(0,2,1,2,13),  // SLT
+        enc_r(0,2,1,3,14),  // SLTU
+        enc_i_word(1,1,0,15), // ADDIW
+        enc_i_word(2U << 20,2,1,16), // SLLIW x16,x2,2
+        enc_r_word(0,2,1,0,17), // ADDW
+        enc_r_word(1,2,1,0,18), // MULW
+        enc_r_word(1,2,1,4,19), // DIVW
+        enc_r_word(1,2,1,6,20), // REMW
+        enc_r_word(1,2,1,5,21), // DIVUW
+        enc_r_word(1,2,1,7,22), // REMUW
+        enc_i(0,0,0,23,0x13),
+        enc_r(1,23,1,4,24), // DIV by zero
+        enc_r(1,23,1,6,25)  // REM by zero
+    };
+    for (std::size_t i=0;i<arithmetic.size();++i) emit(ram,i*4,arithmetic[i]);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,arithmetic.size())==arithmetic.size()
+            &&s.retired==arithmetic.size(),"RV64I/M arithmetic retired count");
+    require(s.x[3]==static_cast<std::uint64_t>(-21LL)
+            &&s.x[4]==UINT64_MAX&&s.x[5]==UINT64_MAX&&s.x[6]==2,
+            "MUL/MULH/MULHSU/MULHU results");
+    require(s.x[7]==static_cast<std::uint64_t>(-2LL)
+            &&s.x[8]==6148914691236517203ULL
+            &&s.x[9]==static_cast<std::uint64_t>(-1LL)&&s.x[10]==0,
+            "DIV/DIVU/REM/REMU results");
+    require(s.x[11]==1&&s.x[12]==0&&s.x[13]==1&&s.x[14]==0,
+            "SLTI/SLTIU/SLT/SLTU results");
+    require(s.x[15]==static_cast<std::uint64_t>(-6LL)&&s.x[16]==12
+            &&s.x[17]==static_cast<std::uint64_t>(-4LL)
+            &&s.x[18]==static_cast<std::uint64_t>(-21LL),
+            "RV64I word add/shift and MULW sign extension");
+    require(s.x[19]==static_cast<std::uint64_t>(-2LL)
+            &&s.x[20]==static_cast<std::uint64_t>(-1LL)
+            &&s.x[21]==1431655763ULL&&s.x[22]==0,
+            "DIVW/REMW/DIVUW/REMUW results");
+    require(s.x[24]==UINT64_MAX&&s.x[25]==static_cast<std::uint64_t>(-7LL),
+            "DIV/REM by zero architectural results");
+
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
