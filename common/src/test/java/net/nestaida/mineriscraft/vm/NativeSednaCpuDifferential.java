@@ -32,15 +32,21 @@ public final class NativeSednaCpuDifferential {
         require(reference.pc() == accelerated.pc(),
                 "program counter mismatch: reference=0x" + Long.toHexString(reference.pc())
                         + " native=0x" + Long.toHexString(accelerated.pc()));
-        require(reference.retired() == accelerated.retired(),
-                "retired instruction count mismatch: reference=" + reference.retired()
-                        + " native=" + accelerated.retired());
+        require(reference.beforePatch().pc() == accelerated.beforePatch().pc(),
+                "pre-patch PC mismatch: reference=0x"
+                        + Long.toHexString(reference.beforePatch().pc()) + " native=0x"
+                        + Long.toHexString(accelerated.beforePatch().pc()));
+        require(reference.beforePatch().registers()[4] == accelerated.beforePatch().registers()[4],
+                "pre-patch x4 mismatch");
         require(reference.dataWord() == accelerated.dataWord(),
                 "RAM mismatch: reference=0x" + Long.toHexString(reference.dataWord())
                         + " native=0x" + Long.toHexString(accelerated.dataWord()));
         require(accelerated.registers()[4] == 7, "external code rewrite is observed");
         require(accelerated.dataWord() == 0x55, "native store/load round-trip");
-        require(accelerated.retired() == 6, "both engines retire exactly six instructions");
+        require(reference.retired() - reference.beforePatch().retired() == 1,
+                "reference retires exactly one patched instruction");
+        require(accelerated.retired() - accelerated.beforePatch().retired() == 1,
+                "native retires exactly one patched instruction");
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -103,13 +109,9 @@ public final class NativeSednaCpuDifferential {
                         "native engine initialized over mapped Sedna RAM");
             }
 
-            // Sedna's interpreter may finish a whole trace past the requested cycle budget.
-            // Its next step pays that cycleDebt before executing more instructions, whereas
-            // the native engine stops exactly at the budget. Advance both by one scheduler
-            // cycle here: the reference pays its debt and the native engine catches up by one
-            // instruction, so the code-patch comparison starts at equal mcycle/minstret.
-            board.step(1);
-
+            // The interpreter may retire beyond board.step()'s cycle budget when it
+            // finishes a trace. Do not try to synchronize engines by scheduler-cycle count;
+            // compare the architectural state at this common instruction address instead.
             final Snapshot beforePatch = snapshot(board, ram);
 
             // Simulate a host-side code patch between scheduler slices. The native adapter
@@ -119,9 +121,18 @@ public final class NativeSednaCpuDifferential {
             replacement.flip();
             ram.store(16, replacement);
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 16);
-            board.step(1);
+            if (nativeCpu) {
+                board.step(1);
+            } else {
+                // Sedna's debugger single-step executes exactly one interpreter instruction,
+                // independent of cycleDebt and trace batching.
+                board.getCpu().getDebugInterface().step();
+            }
 
             final Snapshot afterPatch = snapshot(board, ram);
+            require(afterPatch.retired() - beforePatch.retired() == 1,
+                    "code-patch phase executes exactly one instruction: retired before="
+                            + beforePatch.retired() + " after=" + afterPatch.retired());
             return new Snapshot(afterPatch.registers(), afterPatch.pc(), afterPatch.retired(),
                     afterPatch.dataWord(), afterPatch.mcycle(), afterPatch.cycleDebt(), beforePatch);
         } finally {
