@@ -53,6 +53,81 @@ std::int64_t sext(std::uint64_t value, unsigned bits) {
     return static_cast<std::int64_t>(value << shift) >> shift;
 }
 
+
+std::uint32_t enc_i(unsigned op,unsigned rd,unsigned f,unsigned rs1,std::int64_t imm) {
+ return ((static_cast<std::uint32_t>(imm)&0xfffU)<<20)|(rs1<<15)|(f<<12)|(rd<<7)|op;
+}
+std::uint32_t enc_r(unsigned op,unsigned rd,unsigned f,unsigned rs1,unsigned rs2,unsigned f7) {
+ return (f7<<25)|(rs2<<20)|(rs1<<15)|(f<<12)|(rd<<7)|op;
+}
+std::uint32_t enc_s(unsigned f,unsigned rs1,unsigned rs2,std::uint64_t imm) {
+ auto v=static_cast<std::uint32_t>(imm)&0xfffU;
+ return ((v>>5)<<25)|(rs2<<20)|(rs1<<15)|(f<<12)|((v&31U)<<7)|0x23U;
+}
+std::uint32_t enc_b(unsigned f,unsigned rs1,unsigned rs2,std::int64_t off) {
+ auto v=static_cast<std::uint32_t>(off)&0x1fffU;
+ return (((v>>12)&1U)<<31)|(((v>>5)&63U)<<25)|(rs2<<20)|(rs1<<15)|(f<<12)
+  |(((v>>1)&15U)<<8)|(((v>>11)&1U)<<7)|0x63U;
+}
+std::uint32_t enc_u(unsigned op,unsigned rd,std::int64_t imm) {
+ return (static_cast<std::uint32_t>(imm)&0xfffff000U)|(rd<<7)|op;
+}
+std::uint32_t enc_j(unsigned rd,std::int64_t off) {
+ auto v=static_cast<std::uint32_t>(off)&0x1fffffU;
+ return (((v>>20)&1U)<<31)|(((v>>1)&0x3ffU)<<21)|(((v>>11)&1U)<<20)
+  |(((v>>12)&0xffU)<<12)|(rd<<7)|0x6fU;
+}
+bool decompress_rv64c(std::uint16_t c,std::uint32_t& out) {
+ const unsigned q=c&3U, f=c>>13, rd=(c>>7)&31U, rs2=(c>>2)&31U;
+ const unsigned rp1=8U+((c>>7)&7U), rp2=8U+((c>>2)&7U);
+ const std::int64_t ci=sext((((c>>12)&1U)<<5)|((c>>2)&31U),6);
+ auto I=[&](unsigned op,unsigned d,unsigned fn,unsigned s,std::int64_t im){out=enc_i(op,d,fn,s,im);return true;};
+ if(c==0) return false;
+ if(q==0) switch(f) {
+  case 0:{unsigned im=(((c>>7)&15U)<<6)|(((c>>11)&3U)<<4)|(((c>>5)&1U)<<3)|(((c>>6)&1U)<<2); if(!im)return false; return I(0x13, rp2,0,2,im);}
+  case 2:{unsigned im=(((c>>10)&7U)<<3)|(((c>>6)&1U)<<2)|(((c>>5)&1U)<<6);return I(3,rp2,2,rp1,im);}
+  case 3:{unsigned im=(((c>>10)&7U)<<3)|(((c>>5)&3U)<<6);return I(3,rp2,3,rp1,im);}
+  case 6:{unsigned im=(((c>>10)&7U)<<3)|(((c>>6)&1U)<<2)|(((c>>5)&1U)<<6);out=enc_s(2,rp1,rp2,im);return true;}
+  case 7:{unsigned im=(((c>>10)&7U)<<3)|(((c>>5)&3U)<<6);out=enc_s(3,rp1,rp2,im);return true;}
+  default:return false;
+ }
+ if(q==1) switch(f) {
+  case 0:return I(0x13,rd,0,rd,ci); // ADDI/NOP/HINT
+  case 1:if(!rd)return false;return I(0x1b,rd,0,rd,ci); // ADDIW
+  case 2:return I(0x13,rd,0,0,ci); // LI/HINT
+  case 3:
+   if(rd==2){unsigned v=(((c>>12)&1U)<<9)|(((c>>6)&1U)<<4)|(((c>>5)&1U)<<6)|(((c>>3)&3U)<<7)|(((c>>2)&1U)<<5);auto im=sext(v,10);if(!im)return false;return I(0x13,2,0,2,im);}
+   if(!rd||!ci)return false;out=enc_u(0x37,rd,ci<<12);return true;
+  case 4:{
+   unsigned sub=(c>>10)&3U, sh=(((c>>12)&1U)<<5)|((c>>2)&31U);
+   if(sub<2)return I(0x13,rp1,5,rp1,sub?(0x400|sh):sh);
+   if(sub==2)return I(0x13,rp1,7,rp1,ci);
+   unsigned hi=(c>>12)&1U, op=(c>>5)&3U;
+   if(!hi){const unsigned fs[4]={0,4,6,7},f7[4]={0x20,0,0,0};out=enc_r(0x33,rp1,fs[op],rp1,rp2,f7[op]);return true;}
+   if(op>1)return false;out=enc_r(0x3b,rp1,0,rp1,rp2,op?0:0x20);return true;
+  }
+  case 5:{unsigned v=(((c>>12)&1U)<<11)|(((c>>11)&1U)<<4)|(((c>>9)&3U)<<8)|(((c>>8)&1U)<<10)|(((c>>7)&1U)<<6)|(((c>>6)&1U)<<7)|(((c>>3)&7U)<<1)|(((c>>2)&1U)<<5);out=enc_j(0,sext(v,12));return true;}
+  case 6:case 7:{unsigned v=(((c>>12)&1U)<<8)|(((c>>10)&3U)<<3)|(((c>>5)&3U)<<6)|(((c>>3)&3U)<<1)|(((c>>2)&1U)<<5);out=enc_b(f==6?0:1,rp1,0,sext(v,9));return true;}
+ }
+ if(q==2) switch(f) {
+  case 0:{unsigned sh=(((c>>12)&1U)<<5)|((c>>2)&31U);return I(0x13,rd,1,rd,sh);}
+  case 2:{if(!rd)return false;unsigned im=(((c>>12)&1U)<<5)|(((c>>4)&7U)<<2)|(((c>>2)&3U)<<6);return I(3,rd,2,2,im);}
+  case 3:{if(!rd)return false;unsigned im=(((c>>4)&7U)<<3)|(((c>>2)&7U)<<6);return I(3,rd,3,2,im);}
+  case 4:{
+   bool h=(c&0x1000U)!=0;
+   if(!h&&!rs2){if(!rd)return false;return I(0x67,0,0,rd,0);}
+   if(!h){out=enc_r(0x33,rd,0,0,rs2,0);return true;}
+   if(!rd&&!rs2){out=0x00100073U;return true;}
+   if(!rs2){if(!rd)return false;return I(0x67,1,0,rd,0);}
+   out=enc_r(0x33,rd,0,rd,rs2,0);return true;
+  }
+  case 6:{unsigned im=(((c>>9)&15U)<<2)|(((c>>7)&3U)<<6);out=enc_s(2,2,rs2,im);return true;}
+  case 7:{unsigned im=(((c>>10)&7U)<<3)|(((c>>7)&7U)<<6);out=enc_s(3,2,rs2,im);return true;}
+  default:return false;
+ }
+ return false;
+}
+
 std::uint16_t fetch16(const CpuState& state, std::uint64_t pc) {
     if (pc < state.ram_base || pc - state.ram_base > state.ram_size
             || state.ram_size - (pc - state.ram_base) < 2) {
@@ -174,6 +249,7 @@ bool execute_atomic(CpuState& state) {
                             static_cast<std::int32_t>(old_value)))
                     : old_value;
             break;
+        case 0x73U: return instruction == 0x00100073U;
         case 0x03U: // SC.W / SC.D
             if (state.reservation_valid && state.reservation_ram == state.ram
                     && state.reservation_address == address
@@ -313,7 +389,8 @@ void store_integer(llvm::IRBuilder<>& builder, llvm::Value* state,
 
 struct Rv64Dbt::Impl {
     struct Block {
-        std::vector<std::uint32_t> instructions;
+        struct DecodedInstruction { std::uint32_t bits{}, raw{}; std::uint8_t length{}; };
+        std::vector<DecodedInstruction> instructions;
         std::uint64_t byte_size{};
         bool fault{};
         std::uint64_t fault_pc{};
@@ -374,59 +451,35 @@ struct Rv64Dbt::Impl {
         Block block;
         auto pc = state.pc;
         while (block.instructions.size() < Rv64Dbt::max_block_instructions) {
-            if ((pc & 3U) != 0) {
-                block.fault = true;
-                block.fault_pc = pc;
-                block.fault_value = pc;
-                block.exception_cause = 0; // Instruction address misaligned.
-                break;
+            if (pc & 1U) { block.fault=true; block.fault_pc=pc; block.fault_value=pc; block.exception_cause=0; break; }
+            std::uint16_t half=0;
+            try { half=fetch16(state,pc); } catch(const std::exception&) {
+                block.fault=true; block.fault_pc=pc; block.fault_value=pc; block.exception_cause=1; break;
             }
-            std::uint16_t first_half = 0;
-            try {
-                first_half = fetch16(state, pc);
-            } catch (const std::exception&) {
-                block.fault = true;
-                block.fault_pc = pc;
-                block.fault_value = pc;
-                block.exception_cause = 1; // Instruction access fault.
-                break;
+            std::uint32_t ins=0, raw=half; std::uint8_t len=2;
+            if((half&3U)!=3U) {
+                if(!decompress_rv64c(half,ins)) {
+                    block.fault=true; block.fault_pc=pc; block.fault_value=half;
+                    block.fault_instruction=half; block.exception_cause=2; break;
+                }
+            } else {
+                len=4;
+                try { ins=fetch32(state,pc); raw=ins; } catch(const std::exception&) {
+                    block.fault=true; block.fault_pc=pc; block.fault_value=pc;
+                    block.fault_instruction=half; block.exception_cause=1; break;
+                }
             }
-            if ((first_half & 3U) != 3U) {
-                block.fault = true;
-                block.fault_pc = pc;
-                block.fault_value = first_half;
-                block.fault_instruction = first_half;
-                block.exception_cause = 2; // Compressed encoding while C is unavailable.
-                break;
+            if(!valid_encoding(ins)) {
+                block.fault=true; block.fault_pc=pc; block.fault_value=raw;
+                block.fault_instruction=raw; block.exception_cause=2; break;
             }
-            std::uint32_t instruction = 0;
-            try {
-                instruction = fetch32(state, pc);
-            } catch (const std::exception&) {
-                block.fault = true;
-                block.fault_pc = pc;
-                block.fault_value = pc;
-                block.exception_cause = 1; // Instruction access fault.
-                break;
-            }
-            if (!valid_encoding(instruction)) {
-                block.fault = true;
-                block.fault_pc = pc;
-                block.fault_value = instruction;
-                block.fault_instruction = instruction;
-                block.exception_cause = 2; // Illegal instruction.
-                break;
-            }
-            const auto opcode = instruction & 0x7fU;
-            block.instructions.push_back(instruction);
-            pc += 4;
-            if (opcode == 0x2fU || opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U
-                    || (opcode == 0x0fU && (((instruction >> 12) & 7U) == 0U
-                    || ((instruction >> 12) & 7U) == 1U))) {
-                break;
-            }
+            const auto op=ins&0x7fU;
+            block.instructions.push_back({ins,raw,len});
+            pc+=len;
+            if(op==0x2fU||op==0x63U||op==0x6fU||op==0x67U||op==0x73U
+                    ||(op==0x0fU&&((((ins>>12)&7U)==0U)||(((ins>>12)&7U)==1U)))) break;
         }
-        block.byte_size = block.instructions.size() * 4ULL;
+        block.byte_size=pc-state.pc;
         return block;
     }
 
@@ -446,11 +499,12 @@ struct Rv64Dbt::Impl {
             if (decoded.fault || decoded.instructions.empty()) {
                 continue;
             }
-            const auto last = decoded.instructions.back();
+            const auto& last_decoded = decoded.instructions.back();
+            const auto last = last_decoded.bits;
             const auto opcode = last & 0x7fU;
             // Branch immediates are relative to the PC of the control-flow
             // instruction, which is the final instruction in this block.
-            const auto control_pc = guest_pc + decoded.byte_size - 4;
+            const auto control_pc = guest_pc + decoded.byte_size - last_decoded.length;
             if (opcode == 0x63U) {
                 pending.push_back(control_pc + imm_b(last));
                 pending.push_back(guest_pc + decoded.byte_size);
@@ -564,7 +618,10 @@ struct Rv64Dbt::Impl {
             std::uint64_t guest_pc = guest_start;
             bool terminated = false;
 
-            for (const auto instruction : block.instructions) {
+            for (const auto& decoded_instruction : block.instructions) {
+                const auto instruction = decoded_instruction.bits;
+                const auto raw_instruction = decoded_instruction.raw;
+                const auto instruction_length = static_cast<std::uint64_t>(decoded_instruction.length);
                 // A guard before every guest instruction makes budget stops and
                 // host stop requests precise at the architectural instruction boundary.
                 builder.CreateStore(constant(builder, guest_pc), pc_slot);
@@ -596,7 +653,15 @@ struct Rv64Dbt::Impl {
                     return constant(builder, value);
                 };
 
-                if (opcode == 0x2fU) {
+                if (opcode == 0x73U) {
+                    store_integer(builder,state,i8,i64,offsetof(CpuState,fault_pc),constant(builder,guest_pc));
+                    store_integer(builder,state,i8,i64,offsetof(CpuState,fault_value),ci(0));
+                    store_integer(builder,state,i8,i32,offsetof(CpuState,exception_cause),llvm::ConstantInt::get(i32,3U));
+                    store_integer(builder,state,i8,i32,offsetof(CpuState,fault_instruction),llvm::ConstantInt::get(i32,raw_instruction));
+                    builder.CreateStore(llvm::ConstantInt::get(i32,static_cast<std::uint32_t>(ExitReason::GuestException)),exit_reason_slot);
+                    builder.CreateBr(exit);
+                    terminated=true;
+                } else if (opcode == 0x2fU) {
                     // Atomic instructions execute at a precise host safe point.
                     builder.CreateStore(llvm::ConstantInt::get(i32,
                             static_cast<std::uint32_t>(ExitReason::Atomic)), exit_reason_slot);
@@ -649,7 +714,7 @@ struct Rv64Dbt::Impl {
                             "memory.fault." + std::to_string(guest_pc), function);
                     builder.CreateCondBr(valid_address, access, fault);
                     builder.SetInsertPoint(fault);
-                    emit_memory_fault(builder, address, guest_pc, instruction, is_load ? 5U : 7U);
+                    emit_memory_fault(builder, address, guest_pc, raw_instruction, is_load ? 5U : 7U);
                     builder.SetInsertPoint(access);
 
                     llvm::Value* value = nullptr;
@@ -689,7 +754,7 @@ struct Rv64Dbt::Impl {
                         store_integer(builder, state, i8, i64,
                                 offsetof(CpuState, memory_write_size), ci(width));
                         increment_executed(builder);
-                        builder.CreateStore(ci(guest_pc + 4), pc_slot);
+                        builder.CreateStore(ci(guest_pc + instruction_length), pc_slot);
                         builder.CreateStore(llvm::ConstantInt::get(i32,
                                 static_cast<std::uint32_t>(ExitReason::CodeWrite)),
                                 exit_reason_slot);
@@ -848,7 +913,7 @@ struct Rv64Dbt::Impl {
                         // Return to the host for a sequentially consistent
                         // memory-ordering point between generated regions.
                         increment_executed(builder);
-                        builder.CreateStore(ci(guest_pc + 4), pc_slot);
+                        builder.CreateStore(ci(guest_pc + instruction_length), pc_slot);
                         builder.CreateStore(llvm::ConstantInt::get(i32,
                                 static_cast<std::uint32_t>(ExitReason::Fence)),
                                 exit_reason_slot);
@@ -857,7 +922,7 @@ struct Rv64Dbt::Impl {
                     } else if (fence_kind == 1U) {
                         // Leave the JIT region before releasing translations.
                         increment_executed(builder);
-                        builder.CreateStore(ci(guest_pc + 4), pc_slot);
+                        builder.CreateStore(ci(guest_pc + instruction_length), pc_slot);
                         builder.CreateStore(llvm::ConstantInt::get(i32,
                                 static_cast<std::uint32_t>(ExitReason::FenceI)),
                                 exit_reason_slot);
@@ -873,7 +938,7 @@ struct Rv64Dbt::Impl {
                     const auto upper = static_cast<std::int32_t>(instruction & 0xfffff000U);
                     store_register(builder, rd, ci(guest_pc + static_cast<std::int64_t>(upper)));
                 } else if (opcode == 0x6fU) {
-                    store_register(builder, rd, ci(guest_pc + 4));
+                    store_register(builder, rd, ci(guest_pc + instruction_length));
                     increment_executed(builder);
                     const auto target = guest_pc + imm_j(instruction);
                     builder.CreateStore(ci(target), pc_slot);
@@ -882,7 +947,7 @@ struct Rv64Dbt::Impl {
                     terminated = true;
                 } else if (opcode == 0x67U) {
                     if (funct3 != 0) throw std::runtime_error("unsupported JALR funct3");
-                    store_register(builder, rd, ci(guest_pc + 4));
+                    store_register(builder, rd, ci(guest_pc + instruction_length));
                     increment_executed(builder);
                     auto* target = builder.CreateAnd(
                             builder.CreateAdd(lhs, ci(static_cast<std::uint64_t>(imm_i(instruction)))),
@@ -907,7 +972,7 @@ struct Rv64Dbt::Impl {
                     }
                     increment_executed(builder);
                     const auto target = guest_pc + imm_b(instruction);
-                    const auto fallthrough = guest_pc + 4;
+                    const auto fallthrough = guest_pc + instruction_length;
                     auto* selected_pc = builder.CreateSelect(condition, ci(target), ci(fallthrough));
                     builder.CreateStore(selected_pc, pc_slot);
                     const auto taken = guest_blocks.find(target);
@@ -922,7 +987,7 @@ struct Rv64Dbt::Impl {
 
                 if (terminated) break;
                 increment_executed(builder);
-                guest_pc += 4;
+                guest_pc += instruction_length;
                 builder.CreateStore(ci(guest_pc), pc_slot);
             }
 
