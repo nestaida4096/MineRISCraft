@@ -450,9 +450,14 @@ int main() try {
         0x00007003U, // LOAD with reserved funct3=7
         0x00004023U, // STORE with reserved funct3=4
         0x40001013U, // SLLI with invalid upper immediate bits
+        0x80001013U, // SLLI with another invalid funct6
+        0x80005013U, // SRLI/SRAI with invalid funct6
         0x0200101bU, // SLLIW with reserved shamt[5]
+        0x0200501bU, // SRLIW with reserved shamt[5]
+        0x4200501bU, // SRAIW with reserved shamt[5]
         0x04000033U, // OP with unsupported funct7
         0x0000203bU, // OP-32 with unsupported funct3
+        0x0200103bU, // OP-32 M-extension encoding with unsupported funct3
         0x00002063U, // BRANCH with reserved funct3=2
         0x00001067U, // JALR with reserved funct3=1
         0x0000200fU, // MISC-MEM with unsupported funct3=2
