@@ -17,6 +17,11 @@ void put32(std::vector<std::uint8_t>& ram, std::size_t off, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i) ram[off + i] = static_cast<std::uint8_t>(v >> (i * 8U));
 }
 
+void put16(std::vector<std::uint8_t>& ram, std::size_t off, std::uint16_t v) {
+    ram[off] = static_cast<std::uint8_t>(v);
+    ram[off + 1] = static_cast<std::uint8_t>(v >> 8U);
+}
+
 std::uint32_t enc_i(unsigned imm, unsigned rs1, unsigned funct3, unsigned rd, unsigned opcode = 0x13) {
     return ((imm & 0xfffU) << 20U) | (rs1 << 15U) | (funct3 << 12U) | (rd << 7U) | opcode;
 }
@@ -71,6 +76,14 @@ void run_exact(Rv64Dbt& dbt, CpuState& s, std::uint64_t count, std::uint64_t bat
         }
     }
     if (s.retired - start != count) throw std::runtime_error("retired count mismatch");
+}
+
+void build_compressed(std::vector<std::uint8_t>& ram) {
+    // Three RV64C ADDI instructions and a compressed backward jump.
+    put16(ram, 0, 0x0085U); // C.ADDI x1,1
+    put16(ram, 2, 0x0105U); // C.ADDI x2,1
+    put16(ram, 4, 0x0185U); // C.ADDI x3,1
+    put16(ram, 6, 0xbfedU); // C.J -6
 }
 
 void build_mixed(std::vector<std::uint8_t>& ram) {
@@ -195,6 +208,14 @@ void reference_m(CpuState& s, std::uint64_t iterations) {
     s.x[0] = 0;
 }
 
+void reference_compressed(CpuState& s, std::uint64_t iterations) {
+    s.x[1] = iterations;
+    s.x[2] = iterations;
+    s.x[3] = iterations;
+    s.pc = base;
+    s.x[0] = 0;
+}
+
 void reference_region(CpuState& s, std::uint64_t iterations) {
     for (std::uint64_t i = 0; i < iterations; ++i) {
         ++s.x[1];
@@ -234,10 +255,11 @@ int main(int argc, char** argv) try {
     const auto requested_batch = argc > 3 ? std::stoull(argv[3]) : 250'000ULL;
     const std::string mode = argc > 4 ? argv[4] : "--integer";
     const bool mixed = mode == "--mixed";
+    const bool compressed = mode == "--compressed";
     const bool trace = mode == "--trace";
     const bool region = mode == "--region";
     const bool m_extension = mode == "--m";
-    if (mode != "--integer" && !mixed && !trace && !region && !m_extension)
+    if (mode != "--integer" && !mixed && !compressed && !trace && !region && !m_extension)
         throw std::invalid_argument("mode must be --integer, --mixed, --trace, --region, or --m");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
     const auto block_size = m_extension ? 15ULL : (mixed ? 16ULL : (trace ? 256ULL : (region ? 5ULL : 4ULL)));
@@ -249,6 +271,8 @@ int main(int argc, char** argv) try {
     std::vector<std::uint8_t> ram(4096);
     if (m_extension) {
         build_m(ram);
+    } else if (compressed) {
+        build_compressed(ram);
     } else if (mixed) {
         build_mixed(ram);
     } else if (region) {
@@ -298,6 +322,8 @@ int main(int argc, char** argv) try {
         initialize_m_inputs(expected);
         expected.x[18] = total / block_size;
         reference_m(expected, total / block_size);
+    } else if (compressed) {
+        reference_compressed(expected, total / block_size);
     } else if (mixed) {
         expected.x[31] = total / block_size;
         reference_mixed(expected, total / block_size);
@@ -317,7 +343,7 @@ int main(int argc, char** argv) try {
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
-              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop"))))
+              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop")))))
               << "\nwarmupInstructions=" << warm << "\nmeasuredInstructions=" << retired
               << "\nbatchInstructions=" << batch << "\nblockInstructions=" << block_size
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
