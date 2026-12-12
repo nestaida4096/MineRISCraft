@@ -269,7 +269,8 @@ struct Rv64Dbt::Impl {
             block.instructions.push_back(instruction);
             pc += 4;
             if (opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U
-                    || (opcode == 0x0fU && ((instruction >> 12) & 7U) == 1U)) {
+                    || (opcode == 0x0fU && (((instruction >> 12) & 7U) == 0U
+                    || ((instruction >> 12) & 7U) == 1U))) {
                 break;
             }
         }
@@ -686,8 +687,15 @@ struct Rv64Dbt::Impl {
                 } else if (opcode == 0x0fU) {
                     const unsigned fence_kind = (instruction >> 12) & 7U;
                     if (fence_kind == 0U) {
-                        // FENCE is an ordering point. This backend currently
-                        // accesses coherent RAM synchronously.
+                        // Return to the host for a sequentially consistent
+                        // memory-ordering point between generated regions.
+                        increment_executed(builder);
+                        builder.CreateStore(ci(guest_pc + 4), pc_slot);
+                        builder.CreateStore(llvm::ConstantInt::get(i32,
+                                static_cast<std::uint32_t>(ExitReason::Fence)),
+                                exit_reason_slot);
+                        builder.CreateBr(exit);
+                        terminated = true;
                     } else if (fence_kind == 1U) {
                         // Leave the JIT region before releasing translations.
                         increment_executed(builder);
@@ -934,6 +942,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
                 case ExitReason::GuestException: reason_name = "guest-exception"; break;
                 case ExitReason::CodeWrite: reason_name = "code-write"; break;
                 case ExitReason::FenceI: reason_name = "fence-i"; break;
+                case ExitReason::Fence: reason_name = "fence"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
@@ -961,6 +970,11 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
             invalidate_all();
+            state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+            continue;
+        }
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::Fence)) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             continue;
         }
