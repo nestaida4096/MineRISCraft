@@ -3,7 +3,6 @@ package net.nestaida.mineriscraft.vm;
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.api.memory.MemoryMap;
-import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5CPUWithNativeExecution;
 
 import java.util.Objects;
@@ -35,7 +34,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     @Override
     protected boolean tryStepNative() {
-        if (!isNativePhysicalExecutionAllowed()) {
+        if (!isNativePhysicalExecutionAllowed() || hasNativeExecutionBreakpoints()) {
             invalidateBeforeNextRun = true;
             return false;
         }
