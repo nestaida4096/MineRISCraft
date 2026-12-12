@@ -304,6 +304,33 @@ int main() try {
     require(ram[8]==0x13&&ram[9]==0x01&&ram[10]==0x70&&ram[11]==0x00,
             "self-modifying code updated guest RAM bytes");
 
+
+    // FENCE is accepted as an ordering point for the coherent RAM-only backend.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0ff0000fU); // FENCE with predecessor/successor masks
+    emit(ram,4,0x00100093U); // ADDI x1,x0,1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.x[1]==1&&s.pc==base+8,
+            "FENCE retires without changing architectural state");
+
+    // FENCE.I discards stale translations after an external code write.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,4,0x0000100fU); // FENCE.I
+    emit(ram,16,0x00100113U); // old ADDI x2,x0,1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base+16;
+    require(dbt.run(s,1)==1&&s.x[2]==1,"cache old instruction before FENCE.I");
+    emit(ram,16,0x00700113U); // host modifies instruction: ADDI x2,x0,7
+    s.pc=base+4;
+    require(dbt.run(s,1)==1&&s.pc==base+8,
+            "FENCE.I precise retirement and next PC");
+    require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::None),
+            "FENCE.I safe point is consumed internally");
+    s.pc=base+16;
+    require(dbt.run(s,1)==1&&s.x[2]==7,
+            "FENCE.I invalidates stale instruction translation");
+
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
