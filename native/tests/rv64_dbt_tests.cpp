@@ -575,6 +575,96 @@ int main() try {
                 "C.LDSP immediate bit mapping");
     }
 
+
+    // Exhaustively sweep every scaled offset of compact-register C.LW/C.SW
+    // and C.LD/C.SD, including all scattered immediate fields.
+    for (unsigned offset=0;offset<=124;offset+=4) {
+        const auto imm=static_cast<std::uint16_t>(
+                (((offset>>3U)&7U)<<10U) | (((offset>>2U)&1U)<<6U)
+                | (((offset>>6U)&1U)<<5U));
+        const auto load=static_cast<std::uint16_t>(0x4000U | imm
+                | (2U<<2U)); // C.LW x10,offset(x8)
+        const auto store=static_cast<std::uint16_t>(0xc000U | imm
+                | (1U<<2U)); // C.SW x9,offset(x8)
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,store);emit16(ram,2,load);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[8]=base+1024;s.x[9]=0x87654321U;
+        require(dbt.run(s,2)==2&&s.x[10]==0xffffffff87654321ULL
+                &&ram[1024+offset]==0x21&&ram[1027+offset]==0x87,
+                "C.SW/C.LW compact offset sweep");
+    }
+    for (unsigned offset=0;offset<=248;offset+=8) {
+        const auto imm=static_cast<std::uint16_t>(
+                (((offset>>3U)&7U)<<10U) | (((offset>>6U)&3U)<<5U));
+        const auto load=static_cast<std::uint16_t>(0x6000U | imm
+                | (2U<<2U)); // C.LD x10,offset(x8)
+        const auto store=static_cast<std::uint16_t>(0xe000U | imm
+                | (1U<<2U)); // C.SD x9,offset(x8)
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,store);emit16(ram,2,load);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[8]=base+1024;s.x[9]=0x123456789abcdef0ULL;
+        require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
+                &&ram[1024+offset]==0xf0&&ram[1031+offset]==0x12,
+                "C.SD/C.LD compact offset sweep");
+    }
+
+    // Sweep the stack-relative C.LWSP/C.SWSP and C.LDSP/C.SDSP layouts.
+    for (unsigned offset=0;offset<=252;offset+=4) {
+        const auto load=static_cast<std::uint16_t>(0x4002U | (10U<<7U)
+                | (((offset>>5U)&1U)<<12U) | (((offset>>2U)&7U)<<4U)
+                | (((offset>>6U)&3U)<<2U)); // C.LWSP x10,offset(sp)
+        const auto store=static_cast<std::uint16_t>(0xc002U | (9U<<2U)
+                | (((offset>>2U)&15U)<<9U) | (((offset>>6U)&3U)<<7U));
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,store);emit16(ram,2,load);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[2]=base+1024;s.x[9]=0x76543210U;
+        require(dbt.run(s,2)==2&&s.x[10]==0x76543210U
+                &&ram[1024+offset]==0x10&&ram[1027+offset]==0x76,
+                "C.SWSP/C.LWSP stack offset sweep");
+    }
+    for (unsigned offset=0;offset<=504;offset+=8) {
+        const auto load=static_cast<std::uint16_t>(0x6002U | (10U<<7U)
+                | (((offset>>5U)&1U)<<12U) | (((offset>>3U)&3U)<<5U)
+                | (((offset>>6U)&7U)<<2U)); // C.LDSP x10,offset(sp)
+        const auto store=static_cast<std::uint16_t>(0xe002U | (9U<<2U)
+                | (((offset>>3U)&7U)<<10U) | (((offset>>6U)&7U)<<7U));
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,store);emit16(ram,2,load);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        s.x[2]=base+1024;s.x[9]=0xfedcba9876543210ULL;
+        require(dbt.run(s,2)==2&&s.x[10]==s.x[9]
+                &&ram[1024+offset]==0x10&&ram[1031+offset]==0xfe,
+                "C.SDSP/C.LDSP stack offset sweep");
+    }
+
+    // All RV64 six-bit shift amounts are checked for C.SLLI, C.SRLI and
+    // C.SRAI, including shamt[5] and the zero-shift HINT encodings.
+    for (unsigned shamt=0;shamt<64;++shamt) {
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,static_cast<std::uint16_t>(0x0002U | (8U<<7U)
+                | ((shamt&0x20U)<<7U) | ((shamt&0x1fU)<<2U)));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=1;
+        require(dbt.run(s,1)==1&&s.x[8]==(std::uint64_t{1}<<shamt),
+                "C.SLLI six-bit shift sweep");
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,static_cast<std::uint16_t>(0x8001U | (shamt&0x20U ? 0x1000U:0U)
+                | (shamt&0x1fU)<<2U));
+        // Compact rd' is x8; the upper immediate bit is c[12].
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0x8000000000000001ULL;
+        require(dbt.run(s,1)==1&&s.x[8]==(0x8000000000000001ULL>>shamt),
+                "C.SRLI six-bit shift sweep");
+        dbt.invalidate_all();std::fill(ram.begin(),ram.end(),0);
+        emit16(ram,0,static_cast<std::uint16_t>(0x8401U | (shamt&0x20U ? 0x1000U:0U)
+                | (shamt&0x1fU)<<2U));
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=0x8000000000000001ULL;
+        const auto signed_value=static_cast<std::int64_t>(s.x[8]);
+        require(dbt.run(s,1)==1&&s.x[8]==static_cast<std::uint64_t>(signed_value>>shamt),
+                "C.SRAI six-bit shift sweep");
+    }
+
     // C.ADDI16SP and C.LUI expand to their RV64I operations.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
