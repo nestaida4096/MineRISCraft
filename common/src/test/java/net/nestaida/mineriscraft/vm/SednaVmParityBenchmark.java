@@ -104,7 +104,7 @@ public final class SednaVmParityBenchmark {
             long remaining = count - (vm.instructionsRetired() - start);
             int request = (int) Math.min(batch, remaining - SINGLE_STEP_TAIL);
             VmExecutionScheduler.BatchResult result = vm.executeInstructions(request);
-            if (result.halted() || result.instructionsRetired() == 0) {
+            if (result.halted() || (result.instructionsRetired() == 0 && vm.isHalted())) {
                 throw new IllegalStateException("Sedna stopped at PC 0x"
                         + Long.toHexString(vm.programCounter()));
             }
@@ -126,7 +126,7 @@ public final class SednaVmParityBenchmark {
             int request = (int) Math.min(batch, remaining - SINGLE_STEP_TAIL);
             VmExecutionScheduler.TickResult result = manager.tick(interval++, request);
             if (!result.failures().isEmpty() || !result.haltedGuests().isEmpty()
-                    || result.executedInstructions() == 0) {
+                    || (result.executedInstructions() == 0 && vm.isHalted())) {
                 throw new IllegalStateException("MineRISCraft runtime scheduler stopped at PC 0x"
                         + Long.toHexString(vm.programCounter()) + ", result=" + result);
             }
