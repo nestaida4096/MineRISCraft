@@ -218,8 +218,7 @@ int main() try {
         enc_r(1,23,1,6,25), // REM by zero
         enc_i(0x401,1,5,26,0x13), // SRAI x26,x1,1
         enc_i_word(0x401,1,5,27), // SRAIW x27,x1,1
-        0x80000e37U, // LUI x28,0x80000
-        enc_i(32,28,1,28,0x13), // SLLI x28,x28,32 => INT64_MIN
+        0x80000e37U, // LUI x28,0x80000 => sign-extended INT32_MIN
         enc_i(-1,0,0,30,0x13), // ADDI x30,x0,-1
         enc_r_word(1,30,28,4,29), // DIVW overflow INT32_MIN / -1
         enc_r_word(1,30,28,6,31)  // REMW overflow => 0
@@ -250,9 +249,10 @@ int main() try {
     require(s.x[26]==static_cast<std::uint64_t>(-4LL)
             &&s.x[27]==static_cast<std::uint64_t>(-4LL),
             "SRAI/SRAIW arithmetic right shifts");
-    require(s.x[28]==0x8000000000000000ULL
-            &&s.x[29]==static_cast<std::uint64_t>(-2147483648LL)&&s.x[31]==0,
-            "signed division overflow corner cases");
+    require(s.x[28]==static_cast<std::uint64_t>(-2147483648LL),
+            "LUI sign-extended INT32_MIN operand");
+    require(s.x[29]==static_cast<std::uint64_t>(-2147483648LL)&&s.x[31]==0,
+            "DIVW/REMW signed overflow corner cases");
 
     // Illegal instructions are returned as precise guest exception exits.
     dbt.invalidate_all();
