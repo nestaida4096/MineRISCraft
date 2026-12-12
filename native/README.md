@@ -68,7 +68,7 @@ CPU guest stores now leave the generated region at the exact instruction boundar
 
 ## Current ISA and platform boundaries
 
-Implemented translation subset: FENCE and FENCE.I (FENCE.I exits the JIT region and invalidates all cached translations), RV64I integer register/immediate ALU
+Implemented translation subset: FENCE (host sequentially consistent safe point) and FENCE.I (safe point that invalidates all cached translations), RV64I integer register/immediate ALU
 operations (including SLT/SLTU and immediate variants), 32-bit word operations
 (ADDIW, SLLIW, SRLIW, SRAIW, ADDW, SUBW, SLLW, SRLW, SRAW), RV64M multiply/
 divide/remainder operations (MUL, MULH, MULHSU, MULHU, DIV/DIVU, REM/REMU
