@@ -160,7 +160,7 @@ void build_m_div(std::vector<std::uint8_t>& ram) {
         enc_r(1, 4, 3, 4, 28) | 0x08U, // DIVW
         enc_r(1, 6, 5, 5, 29) | 0x08U, // DIVUW
         enc_i(0xfff, 18, 0, 18),
-        enc_b(-24, 0, 18, 1)
+        enc_b(-20, 0, 18, 1)
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
         put32(ram, i * 4, code[i]);
@@ -173,7 +173,7 @@ void build_m_rem(std::vector<std::uint8_t>& ram) {
         enc_r(1, 8, 7, 6, 30) | 0x08U, // REMW
         enc_r(1, 10, 9, 7, 31) | 0x08U,// REMUW
         enc_i(0xfff, 18, 0, 18),
-        enc_b(-24, 0, 18, 1)
+        enc_b(-20, 0, 18, 1)
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
         put32(ram, i * 4, code[i]);
