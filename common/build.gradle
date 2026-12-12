@@ -5,6 +5,10 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     modApi "dev.architectury:architectury:${rootProject.architectury_api_version}"
     implementation "li.cil.sedna:sedna:${rootProject.sedna_version}"
+    // Sedna exposes Ceres-annotated types in public APIs. Composite builds do
+    // not reliably expose Sedna's implementation dependencies to consumers'
+    // compile classpaths, so declare the matching API dependency explicitly.
+    implementation "li.cil.ceres:ceres:0.0.6"
     testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
