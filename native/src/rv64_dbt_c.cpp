@@ -36,8 +36,6 @@ void copy_in(mineriscraft::dbt::CpuState& destination, const mcrv64_cpu_state& s
     destination.fault_instruction = source.fault_instruction;
     destination.memory_write_address = source.memory_write_address;
     destination.memory_write_size = source.memory_write_size;
-    destination.memory_write_address = source.memory_write_address;
-    destination.memory_write_size = source.memory_write_size;
 }
 
 void copy_out(mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& destination) {
@@ -55,6 +53,8 @@ void copy_out(mineriscraft::dbt::CpuState& source, mcrv64_cpu_state& destination
     destination.fault_value = source.fault_value;
     destination.exception_cause = source.exception_cause;
     destination.fault_instruction = source.fault_instruction;
+    destination.memory_write_address = source.memory_write_address;
+    destination.memory_write_size = source.memory_write_size;
 }
 
 void write_error(char* destination, size_t capacity, const char* message) {
