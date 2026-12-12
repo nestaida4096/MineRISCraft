@@ -486,7 +486,7 @@ struct Rv64Dbt::Impl {
                                     builder.CreateAdd(offset, ci(byte)));
                             auto* loaded = builder.CreateLoad(i8, byte_address);
                             loaded->setAlignment(llvm::Align(1));
-                            auto* extended = builder.CreateZExt(loaded, i64);
+                            llvm::Value* extended = builder.CreateZExt(loaded, i64);
                             if (byte != 0) extended = builder.CreateShl(extended, ci(byte * 8U));
                             assembled = builder.CreateOr(assembled, extended);
                         }
