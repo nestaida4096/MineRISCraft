@@ -580,7 +580,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             throw new IllegalArgumentException("General register index must be between 0 and 31.");
         }
         if (index != 0) {
-            board.getCpu().getGeneralRegisters()[index] = value;
+            board.getCpu().getDebugInterface().getGeneralRegisters()[index] = value;
         }
     }
 
