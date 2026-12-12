@@ -42,35 +42,12 @@ std::uint32_t enc_j(int imm, unsigned rd = 0) {
             | (rd << 7U) | 0x6fU;
 }
 
-void run_exact(Rv64Dbt& dbt, CpuState& s, std::uint64_t count, std::uint64_t batch,
-        const char* phase, bool progress) {
+void run_exact(Rv64Dbt& dbt, CpuState& s, std::uint64_t count, std::uint64_t batch) {
     const auto start = s.retired;
-    std::uint64_t calls = 0;
     while (s.retired - start < count) {
         const auto remain = count - (s.retired - start);
         const auto request = remain < batch ? remain : batch;
-        if (progress) {
-            std::cerr << "phase=" << phase << " call=" << calls
-                      << " beforeRetired=" << s.retired
-                      << " pc=0x" << std::hex << s.pc << std::dec
-                      << " request=" << request << " cachedBlocks=" << dbt.cached_blocks()
-                      << " status=enter" << std::endl;
-        }
-        const auto call_start = std::chrono::steady_clock::now();
         const auto executed = dbt.run(s, request);
-        const auto call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - call_start).count();
-        ++calls;
-        if (progress) {
-            std::cerr << "phase=" << phase << " call=" << (calls - 1)
-                      << " executed=" << executed << " callElapsedMs="
-                      << std::fixed << std::setprecision(3)
-                      << static_cast<double>(call_ns) / 1.0e6
-                      << " afterRetired=" << s.retired
-                      << " pc=0x" << std::hex << s.pc << std::dec
-                      << " cachedBlocks=" << dbt.cached_blocks()
-                      << " status=leave" << std::endl;
-        }
         if (!executed && !s.halted) {
             throw std::runtime_error("DBT returned zero instructions during benchmark");
         }
@@ -298,18 +275,11 @@ int main(int argc, char** argv) try {
     } else if (mixed) state.x[31] = (warm + measure) / block_size;
     else if (region) state.x[31] = warm / block_size;
 
-    const bool progress = region;
-    if (progress) std::cerr << "phase=jit-init status=enter" << std::endl;
     Rv64Dbt dbt;
-    if (progress) std::cerr << "phase=jit-init status=leave" << std::endl;
-    if (progress) std::cerr << "phase=warmup status=enter instructions=" << warm << std::endl;
-    run_exact(dbt, state, warm, batch, "warmup", progress);
-    if (progress) std::cerr << "phase=warmup status=leave retired=" << state.retired << std::endl;
+    run_exact(dbt, state, warm, batch);
     const auto start = state.retired;
     const auto t0 = std::chrono::steady_clock::now();
-    if (progress) std::cerr << "phase=measure status=enter instructions=" << measure << std::endl;
-    run_exact(dbt, state, measure, batch, "measure", progress);
-    if (progress) std::cerr << "phase=measure status=leave retired=" << state.retired << std::endl;
+    run_exact(dbt, state, measure, batch);
     const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - t0).count();
     const auto retired = state.retired - start;
