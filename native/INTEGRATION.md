@@ -72,7 +72,7 @@ exception causes are documented in rv64_dbt_c.h.
 
 ## Memory ownership and cache coherency
 
-The C ABI does not own guest RAM. Calls sharing the same RAM pointer are serialized by a per-RAM execution lock, giving the current atomic-instruction implementation a single total order. This is not parallel multi-hart execution. LR/SC reservation state is carried in CpuState across calls, and ordinary CPU stores plus explicit range invalidations invalidate reservations for that RAM backing. The caller guarantees that the RAM pointer is
+The C ABI does not own guest RAM. Calls sharing the same RAM pointer are serialized by a per-RAM execution lock, giving the current atomic-instruction implementation a single total order. This is not parallel multi-hart execution. LR/SC reservation state is carried in CpuState across calls, and ordinary CPU stores plus explicit range or full invalidations invalidate reservations for that RAM backing. The caller guarantees that the RAM pointer is
 valid and stable during run. The DBT caches decoded instruction bytes and native code. Translated CPU stores
 are checked automatically after the JIT region returns; overlapping blocks are
 invalidated before execution resumes. External code writes must still call
