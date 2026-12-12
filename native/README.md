@@ -24,11 +24,17 @@ gradle :common:testNativeDbt -PllvmDir="$(llvm-config-18 --cmakedir)"
 
 ~~~bash
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000
+native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --compressed
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --mixed
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --trace
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --region
 native/build/rv64-dbt-benchmark 1000005 10000005 249990 --m
 ~~~
+
+The --compressed workload repeatedly executes three RV64C C.ADDI instructions
+and a compressed backward jump. Its final register state is checked against an
+independent scalar reference, providing a direct compressed-instruction throughput
+measurement alongside the 32-bit workloads.
 
 The --m workload repeatedly executes all 13 RV64M multiply/divide/remainder
 operations (including signed/unsigned high multiply and the W variants) in a
