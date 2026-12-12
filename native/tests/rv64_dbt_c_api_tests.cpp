@@ -1,8 +1,10 @@
 #include "mineriscraft/rv64_dbt_c.h"
 
 #include <cstdint>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -89,6 +91,29 @@ int main() try {
     status=mcrv64_dbt_run(dbt,&state,1,&executed,error,sizeof(error));
     require(status==0&&executed==1&&state.x[2]==11&&state.x[3]==0
             &&ram[32]==19,"C ABI SC.W succeeds across calls");
+    // A stop request delivered during an active run must not remain latched
+    // and unexpectedly stop the following run.
+    const std::uint32_t loop = 0x0000006fU; // JAL x0, 0
+    for (unsigned i = 0; i < 4; ++i) {
+        ram[i] = static_cast<std::uint8_t>(loop >> (i * 8));
+    }
+    state.pc = base;
+    state.retired = 0;
+    state.reservation_valid = 0;
+    mcrv64_dbt_invalidate_all(dbt);
+    std::thread stopper([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        mcrv64_dbt_request_stop(dbt);
+    });
+    status = mcrv64_dbt_run(dbt, &state, 100000000, &executed, error, sizeof(error));
+    stopper.join();
+    require(status == 0 && executed < 100000000
+            && state.exit_reason == 2 && state.stop_requested == 1,
+            "C ABI stop request interrupts an active run");
+    status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
+    require(status == 0 && executed == 1 && state.exit_reason == 1,
+            "C ABI active-run stop does not leak into the next run");
+
     mcrv64_dbt_destroy(dbt);
     std::cout << "rv64-dbt-c-api-tests: PASS\n";
     return 0;
