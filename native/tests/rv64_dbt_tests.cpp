@@ -562,6 +562,19 @@ int main() try {
             &&s.x[0]==0&&s.exception_cause==0,
             "C.LUI x0 HINT must not trap");
 
+    // Other standard RV64C HINT encodings execute without architectural changes.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    const std::uint16_t hints[] = {0x0081U, 0x4005U, 0x8006U, 0x9006U,
+            0x0006U, 0x8001U, 0x8401U};
+    for (std::size_t i=0;i<sizeof(hints)/sizeof(hints[0]);++i) emit16(ram,i*2,hints[i]);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=0x123456789abcdef0ULL;s.x[8]=0xfedcba9876543210ULL;
+    require(dbt.run(s,7)==7&&s.retired==7&&s.pc==base+14
+            &&s.x[0]==0&&s.x[1]==0x123456789abcdef0ULL
+            &&s.x[8]==0xfedcba9876543210ULL,
+            "RV64C HINT encodings preserve architectural state");
+
     // Compressed jump targets and link values use the original 2-byte length.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -647,7 +660,8 @@ int main() try {
 
     // Reserved compressed encodings remain illegal and report their raw bits.
     for(const std::uint16_t compressed : {std::uint16_t(0x0000U),
-            std::uint16_t(0x2001U),std::uint16_t(0x8002U)}) {
+            std::uint16_t(0x2001U),std::uint16_t(0x6001U),std::uint16_t(0x6101U),
+            std::uint16_t(0x4002U),std::uint16_t(0x6002U),std::uint16_t(0x8002U)}) {
         dbt.invalidate_all();
         std::fill(ram.begin(),ram.end(),0);
         emit16(ram,0,compressed);
