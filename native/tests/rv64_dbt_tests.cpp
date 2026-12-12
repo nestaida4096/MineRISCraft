@@ -272,8 +272,9 @@ int main() try {
     require(s.x[29]==static_cast<std::uint64_t>(-2147483648LL)&&s.x[31]==0,
             "DIVW/REMW signed overflow corner cases");
 
-    // RV64M division corner cases: signed 64-bit overflow and zero divisors
-    // for all signed/unsigned XLEN and W operations.
+    // Paired RV64M DIV/REM edge cases. Each quotient/remainder pair uses
+    // identical source registers so the optimizer sees the same pairing as
+    // the paired benchmark, including architectural exceptional operands.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     std::vector<std::uint32_t> m_edges = {
@@ -285,23 +286,42 @@ int main() try {
         enc_r(1,23,2,6,6),            // REM x6,x2,x23(0) => INT64_MIN
         enc_r(1,23,2,5,7),            // DIVU x7,x2,x23(0) => UINT64_MAX
         enc_r(1,23,2,7,8),            // REMU x8,x2,x23(0) => INT64_MIN
-        enc_r_word(1,23,28,5,9),      // DIVUW x9,INT32_MIN,0 => -1
-        enc_r_word(1,23,28,7,10)      // REMUW x10,INT32_MIN,0 => sign-extended INT32_MIN
+        enc_r(1,1,2,5,11),            // DIVU x11,INT64_MIN,UINT64_MAX => 0
+        enc_r(1,1,2,7,12),            // REMU x12,INT64_MIN,UINT64_MAX => INT64_MIN
+        enc_r_word(1,1,28,4,13),      // DIVW x13,INT32_MIN,-1 => INT32_MIN
+        enc_r_word(1,1,28,6,14),      // REMW x14,INT32_MIN,-1 => 0
+        enc_r_word(1,23,28,4,15),     // DIVW x15,INT32_MIN,0 => -1
+        enc_r_word(1,23,28,6,16),     // REMW x16,INT32_MIN,0 => sign-extended INT32_MIN
+        enc_r_word(1,1,28,5,17),      // DIVUW x17,0x80000000,UINT32_MAX => 0
+        enc_r_word(1,1,28,7,18),      // REMUW x18,0x80000000,UINT32_MAX => sign-extended 0x80000000
+        enc_r_word(1,23,28,5,19),     // DIVUW x19,INT32_MIN,0 => -1
+        enc_r_word(1,23,28,7,20)      // REMUW x20,INT32_MIN,0 => sign-extended INT32_MIN
     };
     for (std::size_t i=0;i<m_edges.size();++i) emit(ram,i*4,m_edges[i]);
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     s.x[23]=0;
     s.x[28]=static_cast<std::uint64_t>(-2147483648LL);
     require(dbt.run(s,m_edges.size())==m_edges.size()
-            &&s.retired==m_edges.size(),"RV64M division edge retired count");
+            &&s.retired==m_edges.size(),"RV64M paired division edge retired count");
     require(s.x[3]==static_cast<std::uint64_t>(-9223372036854775807LL-1)
             &&s.x[4]==0,"DIV/REM signed 64-bit overflow");
     require(s.x[5]==UINT64_MAX&&s.x[6]==static_cast<std::uint64_t>(-9223372036854775807LL-1)
             &&s.x[7]==UINT64_MAX&&s.x[8]==static_cast<std::uint64_t>(-9223372036854775807LL-1),
             "DIV/REM/DIVU/REMU by zero");
-    require(s.x[9]==UINT64_MAX
-            &&s.x[10]==static_cast<std::uint64_t>(-2147483648LL),
-            "DIVUW/REMUW by zero sign extension");
+    require(s.x[11]==0
+            &&s.x[12]==static_cast<std::uint64_t>(-9223372036854775807LL-1),
+            "DIVU/REMU nonzero paired operands");
+    require(s.x[13]==static_cast<std::uint64_t>(-2147483648LL)&&s.x[14]==0,
+            "DIVW/REMW signed overflow pair");
+    require(s.x[15]==UINT64_MAX
+            &&s.x[16]==static_cast<std::uint64_t>(-2147483648LL),
+            "DIVW/REMW by zero pair");
+    require(s.x[17]==0
+            &&s.x[18]==static_cast<std::uint64_t>(-2147483648LL),
+            "DIVUW/REMUW nonzero paired operands");
+    require(s.x[19]==UINT64_MAX
+            &&s.x[20]==static_cast<std::uint64_t>(-2147483648LL),
+            "DIVUW/REMUW by zero pair");
 
 
     // A guest store that overwrites translated instructions must stop at the
