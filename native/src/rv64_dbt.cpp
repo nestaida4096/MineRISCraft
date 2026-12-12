@@ -1149,7 +1149,9 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             continue;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
-            invalidate_all();
+            // FENCE.I invalidates instruction translations, not data reservations.
+            impl_->cache.clear();
+            impl_->clear_region();
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             continue;
         }
@@ -1205,6 +1207,10 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
 }
 
 void Rv64Dbt::invalidate_all() {
+    // Public full invalidation is also the notification path for external RAM writes.
+    if (impl_->ram_sync) {
+        impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
+    }
     impl_->cache.clear();
     impl_->clear_region();
 }
