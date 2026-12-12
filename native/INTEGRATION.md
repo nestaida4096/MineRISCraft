@@ -21,17 +21,21 @@ cached-block diagnostics. The JNI implementation calls the C ABI only; Java 21
 does not depend on LLVM headers or C++ object layout.
 
 CPU state currently crosses JNI as a fixed 46-element long array and is copied
-field-by-field into the C ABI POD. Guest RAM is a caller-owned writable direct
-ByteBuffer. JNI validates its direct address and capacity; the Java owner keeps
-a sliced view strongly reachable until close. The buffer must remain stable and
-must not be modified concurrently with native execution. The wrapper does not
-retain the RAM pointer beyond a run call.
+field-by-field into the C ABI POD. Guest RAM can be supplied either as a
+caller-owned writable direct ByteBuffer or as Sedna PhysicalMemory with a
+non-zero getHostAddress(). The latter path passes Sedna's existing native
+allocation directly to the DBT without copying; the Java owner retains the
+PhysicalMemory object so its allocation remains reachable. The DBT must be
+closed before that PhysicalMemory is closed. Both paths require stable RAM that
+is not modified concurrently with native execution. The native pointer is
+borrowed only for the duration of each run call.
 
 A manual Java-to-JNI smoke test is available through
 `./gradlew :common:testNativeDbtJni`. It checks bounded execution, register /
-PC state transfer, external code write invalidation and translated-block
-caching. This smoke test does not establish Sedna memory compatibility or
-architectural trap delivery.
+PC state transfer, external code write invalidation, translated-block caching,
+and direct execution over Sedna PhysicalMemory. This verifies the RAM pointer
+bridge only; it does not establish R5Board CPU integration or architectural
+trap delivery.
 
 The JNI adapter currently transfers the architectural state through a fixed
 46-element Java long array, converting it field-by-field to the C ABI POD.
@@ -49,6 +53,11 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
 ## Sedna integration sequence
 
 1. Add a Java NativeRv64Dbt owner and JNI adapter without changing SednaVm.
+   This now includes a zero-copy path over Sedna PhysicalMemory when its native
+   address is available. The Sedna fork
+   `nestaida4096/sedna`, branch
+   `feature/mineriscraft-cpu-factory-2.1.0`, also exposes an R5CPUFactory
+   constructor on R5Board while retaining the default Sedna CPU.
 2. Add a runtime capability probe. If the native library, CPU architecture,
    direct memory, or required ISA subset is unavailable, select Sedna.
 3. Introduce an execution-engine interface implemented by the current Sedna
@@ -67,10 +76,15 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
    misalignment, including fault PC, instruction/value and RISC-V cause code.
    The Java platform layer must convert these exits into architectural trap
    state. Privilege, page-table and data-access faults remain future work.
-7. Enable native execution only for instruction subsets whose semantics,
+7. Implement an R5CPU adapter and a memory-region bridge before attempting
+   to install the native engine into R5Board. The current DBT accepts one
+   contiguous RAM region only, while R5Board also uses firmware flash at
+   0x1000 and memory-mapped devices. A single PhysicalMemory pointer therefore
+   cannot currently represent the complete board address space.
+8. Enable native execution only for instruction subsets whose semantics,
    memory ordering, MMU mode and device behavior are implemented and tested.
    Unsupported instructions must fall back or exit to Sedna without state loss.
-8. Compare native and Sedna architectural state on deterministic instruction
+9. Compare native and Sedna architectural state on deterministic instruction
    traces before enabling native execution for firmware or Linux boot.
 
 ## Memory ownership and cache coherency
