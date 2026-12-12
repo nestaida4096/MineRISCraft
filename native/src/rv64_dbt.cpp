@@ -126,6 +126,10 @@ bool valid_encoding(std::uint32_t instruction) {
             if (funct3 == 0 || funct3 == 5) return funct7 == 0 || funct7 == 0x20U;
             if (funct3 == 1) return funct7 == 0;
             return false;
+        case 0x0fU:
+            if (((instruction >> 7) & 31U) != 0 || ((instruction >> 15) & 31U) != 0) return false;
+            if (funct3 == 0) return true; // FENCE
+            return funct3 == 1 && (instruction >> 20) == 0; // FENCE.I
         case 0x37U: case 0x17U: case 0x6fU: return true;
         case 0x67U: return funct3 == 0;
         case 0x63U:
@@ -264,7 +268,8 @@ struct Rv64Dbt::Impl {
             const auto opcode = instruction & 0x7fU;
             block.instructions.push_back(instruction);
             pc += 4;
-            if (opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U) {
+            if (opcode == 0x63U || opcode == 0x6fU || opcode == 0x67U
+                    || (opcode == 0x0fU && ((instruction >> 12) & 7U) == 1U)) {
                 break;
             }
         }
@@ -678,6 +683,23 @@ struct Rv64Dbt::Impl {
                     }
                     if (!result) throw std::runtime_error("unsupported OP-32 encoding");
                     store_register(builder, rd, builder.CreateSExt(result, i64));
+                } else if (opcode == 0x0fU) {
+                    const unsigned fence_kind = (instruction >> 12) & 7U;
+                    if (fence_kind == 0U) {
+                        // FENCE is an ordering point. This backend currently
+                        // accesses coherent RAM synchronously.
+                    } else if (fence_kind == 1U) {
+                        // Leave the JIT region before releasing translations.
+                        increment_executed(builder);
+                        builder.CreateStore(ci(guest_pc + 4), pc_slot);
+                        builder.CreateStore(llvm::ConstantInt::get(i32,
+                                static_cast<std::uint32_t>(ExitReason::FenceI)),
+                                exit_reason_slot);
+                        builder.CreateBr(exit);
+                        terminated = true;
+                    } else {
+                        throw std::runtime_error("unsupported FENCE encoding");
+                    }
                 } else if (opcode == 0x37U) {
                     const auto upper = static_cast<std::int32_t>(instruction & 0xfffff000U);
                     store_register(builder, rd, ci(static_cast<std::uint64_t>(static_cast<std::int64_t>(upper))));
@@ -911,6 +933,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
                 case ExitReason::UntranslatedTarget: reason_name = "untranslated"; break;
                 case ExitReason::GuestException: reason_name = "guest-exception"; break;
                 case ExitReason::CodeWrite: reason_name = "code-write"; break;
+                case ExitReason::FenceI: reason_name = "fence-i"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
@@ -933,6 +956,11 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             // The generated function has returned, so clearing its ORC resources
             // is safe. Data-only stores leave the current region intact.
             invalidate_range(state.memory_write_address, state.memory_write_size);
+            state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+            continue;
+        }
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
+            invalidate_all();
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             continue;
         }
