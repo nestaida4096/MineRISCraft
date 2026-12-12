@@ -613,6 +613,60 @@ int main() try {
             &&s.x[8]==0xfedcba9876543210ULL,
             "RV64C HINT encodings preserve architectural state");
 
+    // Exhaustively execute every standard RV64C HINT code point from the
+    // ratified C extension table. HINTs may use different canonical expansions,
+    // but must not modify any integer register.
+    std::vector<std::uint16_t> all_rv64c_hints;
+    auto ci_imm = [](int imm) {
+        const auto value = static_cast<unsigned>(imm) & 0x3fU;
+        return static_cast<std::uint16_t>(((value & 0x20U) << 7U)
+                | ((value & 0x1fU) << 2U));
+    };
+    // C.NOP encodings with non-zero immediate.
+    for (int imm=1;imm<64;++imm)
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x0001U | ci_imm(imm)));
+    // C.ADDI rd!=x0, imm=0.
+    for (unsigned rd=1;rd<32;++rd)
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x0001U | (rd<<7U)));
+    // C.LI rd=x0, all 64 immediate values.
+    for (int imm=-32;imm<32;++imm)
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x4001U | ci_imm(imm)));
+    // C.LUI rd=x0, non-zero immediate values.
+    for (int imm=-32;imm<32;++imm) if (imm)
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x6001U | ci_imm(imm)));
+    // C.MV/C.ADD rd=x0, rs2!=x0 (including Zihintntl code points).
+    for (unsigned rs2=1;rs2<32;++rs2) {
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x8002U | (rs2<<2U)));
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x9002U | (rs2<<2U)));
+    }
+    // RV64 C.SLLI: rd=x0 for every six-bit shift amount, plus
+    // rd!=x0 with shift amount zero.
+    for (unsigned shamt=0;shamt<64;++shamt)
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x0002U
+                | ((shamt & 0x20U)<<7U) | ((shamt & 0x1fU)<<2U)));
+    for (unsigned rd=1;rd<32;++rd)
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x0002U | (rd<<7U)));
+    // C.SRLI/C.SRAI with zero shift amount.
+    for (unsigned rd=8;rd<16;++rd) {
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x8001U | ((rd-8U)<<7U)));
+        all_rv64c_hints.push_back(static_cast<std::uint16_t>(0x8401U | ((rd-8U)<<7U)));
+    }
+    require(all_rv64c_hints.size()==394,"RV64C standard HINT table enumeration");
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    for (std::size_t i=0;i<all_rv64c_hints.size();++i)
+        emit16(ram,i*2,all_rv64c_hints[i]);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    for (unsigned reg=1;reg<32;++reg)
+        s.x[reg]=0x9e3779b97f4a7c15ULL * reg;
+    const auto original_registers=s.x;
+    require(dbt.run(s,all_rv64c_hints.size())==all_rv64c_hints.size()
+            &&s.retired==all_rv64c_hints.size()
+            &&s.pc==base+all_rv64c_hints.size()*2,
+            "all RV64C HINTs retire with two-byte PC advancement");
+    require(s.x==original_registers,
+            "all RV64C HINT code points preserve integer register state");
+
     // Compressed jump targets and link values use the original 2-byte length.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
