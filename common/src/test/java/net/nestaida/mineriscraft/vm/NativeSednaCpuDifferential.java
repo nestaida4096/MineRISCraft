@@ -115,7 +115,7 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
-    private static Snapshot snapshot(final R5Board board, final PhysicalMemory ram) {
+    private static Snapshot snapshot(final R5Board board, final PhysicalMemory ram) throws Exception {
         return new Snapshot(board.getCpu().getDebugInterface().getGeneralRegisters().clone(),
                 board.getCpu().getDebugInterface().getProgramCounter(),
                 board.getCpu().getInstructionsRetired(), ram.load(64, 3), null);
