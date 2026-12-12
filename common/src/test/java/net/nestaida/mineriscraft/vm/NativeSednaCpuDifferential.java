@@ -25,16 +25,41 @@ public final class NativeSednaCpuDifferential {
         final Snapshot reference = execute(false);
         final Snapshot accelerated = execute(true);
 
-        require(Arrays.equals(reference.registers(), accelerated.registers()),
-                "integer registers match Sedna reference");
-        require(reference.pc() == accelerated.pc(), "program counter matches");
-        require(reference.retired() == accelerated.retired(), "retired instruction count matches");
-        require(reference.dataWord() == accelerated.dataWord(), "RAM contents match");
+        requireRegistersEqual(reference.registers(), accelerated.registers(),
+                reference, accelerated);
+        require(reference.pc() == accelerated.pc(),
+                "program counter mismatch: reference=0x" + Long.toHexString(reference.pc())
+                        + " native=0x" + Long.toHexString(accelerated.pc()));
+        require(reference.retired() == accelerated.retired(),
+                "retired instruction count mismatch: reference=" + reference.retired()
+                        + " native=" + accelerated.retired());
+        require(reference.dataWord() == accelerated.dataWord(),
+                "RAM mismatch: reference=0x" + Long.toHexString(reference.dataWord())
+                        + " native=0x" + Long.toHexString(accelerated.dataWord()));
         require(accelerated.registers()[4] == 7, "external code rewrite is observed");
         require(accelerated.dataWord() == 0x55, "native store/load round-trip");
         require(accelerated.retired() == 6, "both engines retire exactly six instructions");
 
         System.out.println("Native Sedna CPU differential test: PASS");
+    }
+
+    private static void requireRegistersEqual(final long[] reference, final long[] accelerated,
+                                              final Snapshot referenceState,
+                                              final Snapshot acceleratedState) {
+        if (Arrays.equals(reference, accelerated)) return;
+        final StringBuilder message = new StringBuilder("integer register mismatch:");
+        for (int i = 0; i < Math.min(reference.length, accelerated.length); i++) {
+            if (reference[i] != accelerated[i]) {
+                message.append(" x").append(i)
+                        .append(" reference=0x").append(Long.toHexString(reference[i]))
+                        .append(" native=0x").append(Long.toHexString(accelerated[i]));
+            }
+        }
+        message.append("; reference PC=0x").append(Long.toHexString(referenceState.pc()))
+                .append(" retired=").append(referenceState.retired())
+                .append("; native PC=0x").append(Long.toHexString(acceleratedState.pc()))
+                .append(" retired=").append(acceleratedState.retired());
+        throw new AssertionError(message.toString());
     }
 
     private static Snapshot execute(final boolean nativeCpu) throws Exception {
