@@ -90,7 +90,7 @@ public final class SednaVmParityBenchmark {
             registers[31] = warmup / 5L;
         }
         for (int i = 1; i < registers.length; i++) {
-            vm.debugInterface().setGeneralRegister(i, registers[i]);
+            vm.debugInterface().getGeneralRegisters()[i] = registers[i];
         }
     }
 
