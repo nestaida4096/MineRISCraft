@@ -564,6 +564,28 @@ int main() try {
     require(dbt.run(s,1)==1&&s.x[2]==2&&s.pc==base+10,
             "compressed jump target execution");
 
+    // Compressed shifts, register-register ALU operations, and RV64 word forms.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x8005U); // C.SRLI x8,1
+    emit16(ram,2,0x8c05U); // C.SUB x8,x9
+    emit16(ram,4,0x8c25U); // C.XOR x8,x9
+    emit16(ram,6,0x8c45U); // C.OR x8,x9
+    emit16(ram,8,0x8c65U); // C.AND x8,x9
+    emit16(ram,10,0x9c05U); // C.SUBW x8,x9
+    emit16(ram,12,0x9c25U); // C.ADDW x8,x9
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[8]=20;s.x[9]=3;
+    require(dbt.run(s,7)==7&&s.x[8]==6&&s.pc==base+14,
+            "compressed shifts, ALU and word arithmetic");
+
+    // C.MV and C.ADD retain their distinct source-register semantics.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x8526U); // C.MV x10,x9
+    emit16(ram,2,0x9526U); // C.ADD x10,x10,x9
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[9]=7;
+    require(dbt.run(s,2)==2&&s.x[10]==14,"C.MV and C.ADD semantics");
+
     // C.BEQZ uses its own scattered immediate and keeps both paths halfword aligned.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -625,6 +647,16 @@ int main() try {
     require(dbt.run(s,4)==1&&s.retired==1&&s.pc==base+2
             &&s.exception_cause==1&&s.fault_pc==base+2,
             "instruction access fault after compressed instruction");
+
+    // A 32-bit instruction beginning at PC+2 faults if its upper halfword is absent.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x0001U);
+    ram[2]=0x93U;ram[3]=0x00U; // low halfword identifies a 32-bit instruction
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=4;s.pc=base;
+    require(dbt.run(s,4)==1&&s.retired==1&&s.pc==base+2
+            &&s.exception_cause==1&&s.fault_pc==base+2,
+            "cross-boundary 32-bit instruction fetch fault");
 
     // IALIGN=16 permits a JAL target at PC+2; an odd PC remains misaligned.
     dbt.invalidate_all();
