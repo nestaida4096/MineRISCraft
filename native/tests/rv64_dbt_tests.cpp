@@ -553,6 +553,15 @@ int main() try {
     require(dbt.run(s,2)==2&&s.x[2]==base+144&&s.x[3]==0x1000,
             "C.ADDI16SP and C.LUI semantics");
 
+    // C.LUI rd=x0 with a non-zero immediate is a legal HINT, not reserved.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit16(ram,0,0x6005U); // C.LUI x0,1 (HINT)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&s.retired==1&&s.pc==base+2
+            &&s.x[0]==0&&s.exception_cause==0,
+            "C.LUI x0 HINT must not trap");
+
     // Compressed jump targets and link values use the original 2-byte length.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -637,7 +646,7 @@ int main() try {
             "C.EBREAK precise breakpoint exception");
 
     // Reserved compressed encodings remain illegal and report their raw bits.
-    for(const std::uint16_t compressed : {std::uint16_t(0x0000U),std::uint16_t(0x6005U),
+    for(const std::uint16_t compressed : {std::uint16_t(0x0000U),
             std::uint16_t(0x2001U),std::uint16_t(0x8002U)}) {
         dbt.invalidate_all();
         std::fill(ram.begin(),ram.end(),0);
