@@ -76,6 +76,9 @@ public:
     void invalidate_all();
 
     [[nodiscard]] std::size_t cached_blocks() const noexcept;
+    // Diagnostics for bounded native-region reuse across non-aligned run budgets.
+    [[nodiscard]] std::size_t cached_region_count() const noexcept;
+    [[nodiscard]] std::uint64_t region_build_count() const noexcept;
     [[nodiscard]] const std::string& host_triple() const noexcept;
 private:
     std::uint64_t run_internal(CpuState& state, std::uint64_t instruction_count,
