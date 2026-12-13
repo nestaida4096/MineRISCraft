@@ -204,6 +204,8 @@ public final class NativeRv64Dbt implements AutoCloseable {
         ensureOpen();
         if (size < 0) throw new IllegalArgumentException("Invalidation size must not be negative.");
         nativeInvalidateRange(handle, address, size);
+        // Range invalidation advances the shared reservation epoch in the native engine.
+        clearReservationState();
     }
 
     /** Invalidates translated code only; an in-flight LR/SC reservation is preserved. */
@@ -216,6 +218,14 @@ public final class NativeRv64Dbt implements AutoCloseable {
     public synchronized void invalidateAllCode() {
         ensureOpen();
         nativeInvalidateAll(handle);
+        clearReservationState();
+    }
+
+    private void clearReservationState() {
+        state[RESERVATION_VALID] = 0;
+        state[RESERVATION_WIDTH] = 0;
+        state[RESERVATION_ADDRESS] = 0;
+        state[RESERVATION_EPOCH] = 0;
     }
 
     public synchronized long cachedBlockCount() {
