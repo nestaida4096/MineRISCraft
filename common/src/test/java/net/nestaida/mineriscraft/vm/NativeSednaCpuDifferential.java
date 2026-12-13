@@ -2,6 +2,8 @@ package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.Sedna;
 import li.cil.sedna.api.device.PhysicalMemory;
+import li.cil.sedna.api.device.MemoryMappedDevice;
+import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.device.memory.Memory;
 import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5Board;
@@ -67,11 +69,11 @@ public final class NativeSednaCpuDifferential {
         final long deviceBase = 0x10000000L;
         for (final boolean nativeCpu : new boolean[]{false, true}) {
             final PhysicalMemory ram = Memory.create(4096);
-            final PhysicalMemory deviceMemory = Memory.create(4096);
+            final ProbeMmioDevice device = new ProbeMmioDevice();
             final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
             try {
                 require(board.addDevice(RAM_BASE, ram), "map contiguous guest RAM");
-                require(board.addDevice(deviceBase, deviceMemory), "map non-contiguous guest memory");
+                require(board.addDevice(deviceBase, device), "map MMIO outside contiguous guest RAM");
                 final ByteBuffer code = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
                 code.putInt(0x100000b7); // lui x1, 0x10000
                 code.putInt(0x05a00113); // addi x2, x0, 0x5a
@@ -90,8 +92,8 @@ public final class NativeSednaCpuDifferential {
                 require(registers[3] == 0x5a,
                         "non-contiguous mapped-memory load is handled by Sedna (nativeCpu="
                                 + nativeCpu + ", x3=0x" + Long.toHexString(registers[3]) + ")");
-                require(deviceMemory.load(0, 3) == 0x5a,
-                        "non-contiguous mapped-memory store is handled by Sedna");
+                require(device.value() == 0x5a,
+                        "MMIO store is handled by Sedna");
                 if (nativeCpu) {
                     require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
                             "Native engine remains available after memory fallback");
@@ -100,9 +102,38 @@ public final class NativeSednaCpuDifferential {
                 if (board.getCpu() instanceof NativeR5Cpu cpu) {
                     cpu.close();
                 }
-                deviceMemory.close();
                 ram.close();
             }
+        }
+    }
+
+    private static final class ProbeMmioDevice implements MemoryMappedDevice {
+        private long value;
+
+        @Override
+        public int getLength() {
+            return 4096;
+        }
+
+        @Override
+        public long load(final int offset, final int sizeLog2) throws MemoryAccessException {
+            if (offset != 0 || sizeLog2 != 3) {
+                throw new MemoryAccessException();
+            }
+            return value;
+        }
+
+        @Override
+        public void store(final int offset, final long nextValue, final int sizeLog2)
+                throws MemoryAccessException {
+            if (offset != 0 || sizeLog2 != 3) {
+                throw new MemoryAccessException();
+            }
+            value = nextValue;
+        }
+
+        long value() {
+            return value;
         }
     }
 
