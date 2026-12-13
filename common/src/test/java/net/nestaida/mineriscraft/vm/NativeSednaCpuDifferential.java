@@ -115,7 +115,7 @@ public final class NativeSednaCpuDifferential {
         try {
             require(board.addDevice(RAM_BASE, ram), "map breakpoint test RAM");
             final ByteBuffer code = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
-            code.putInt(0x00100093); // addi x1, x0, 1
+            code.putInt(0x0040006f); // jal x0, +4 (end the native block)
             code.putInt(0x00300193); // addi x3, x0, 3
             code.putInt(0x00200113); // addi x2, x0, 2
             code.putInt(0x0000006f); // jal x0, 0
@@ -130,7 +130,9 @@ public final class NativeSednaCpuDifferential {
             final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
             require(cpu.isNativeEngineAvailable(), "native engine initialized before breakpoint is added");
             final NativeRv64Dbt engine = readNativeEngine(cpu);
-            require(engine.instructionsRetired() == 1, "native engine retires the setup instruction");
+            require(engine.instructionsRetired() == 1, "native engine retires the setup control-flow instruction");
+            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 4,
+                    "native setup block yields at the interpreter continuation");
 
             final int[] breakpointHits = {0};
             board.getCpu().getDebugInterface().addBreakpointListener(address -> {
@@ -145,7 +147,6 @@ public final class NativeSednaCpuDifferential {
             require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 8,
                     "breakpoint leaves the PC on the unexecuted instruction");
             final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
-            require(registers[1] == 1, "native instruction before the breakpoint remains committed");
             require(registers[3] == 3, "instruction before the breakpoint executes through the interpreter");
             require(registers[2] == 0, "breakpoint instruction is not executed");
             require(board.getCpu().getInstructionsRetired() == 2,
