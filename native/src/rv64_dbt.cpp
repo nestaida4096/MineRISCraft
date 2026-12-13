@@ -543,6 +543,28 @@ struct Rv64Dbt::Impl {
                         static_cast<unsigned long long>(guest_pc));
             }
         }
+        // The generated region uses a conservative envelope around every cached
+        // translation. Stores outside this envelope cannot modify translated code
+        // and therefore do not need to leave JIT code. Exact overlap is still
+        // checked by invalidate_range() on the rare code-write exit.
+        std::uint64_t translated_code_begin = std::numeric_limits<std::uint64_t>::max();
+        std::uint64_t translated_code_end = 0;
+        for (const auto& cached : cache) {
+            const auto begin = cached.first;
+            const auto length = cached.second.fault
+                    ? (cached.second.fault_pc >= begin
+                        ? cached.second.fault_pc - begin + 4U : 0U)
+                    : cached.second.byte_size;
+            const auto end = length > std::numeric_limits<std::uint64_t>::max() - begin
+                    ? std::numeric_limits<std::uint64_t>::max() : begin + length;
+            translated_code_begin = std::min(translated_code_begin, begin);
+            translated_code_end = std::max(translated_code_end, end);
+        }
+        if (translated_code_begin == std::numeric_limits<std::uint64_t>::max()) {
+            translated_code_begin = entry_pc;
+            translated_code_end = entry_pc;
+        }
+
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -776,8 +798,33 @@ struct Rv64Dbt::Impl {
                             auto* destination = builder.CreateStore(stored, byte_address);
                             destination->setAlignment(llvm::Align(1));
                         }
-                        // Stop at every guest store so the host can invalidate
-                        // overlapping decoded code only after this JIT region returns.
+                        // Every guest store invalidates LR/SC reservations through
+                        // the shared epoch, but ordinary data stores stay inside JIT.
+                        auto* epoch_pointer = load_integer(builder, state, i8, pointer,
+                                offsetof(CpuState, reservation_epoch_source));
+                        auto* epoch_address = builder.CreateBitCast(epoch_pointer,
+                                llvm::PointerType::getUnqual(i64));
+                        builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, epoch_address,
+                                ci(1), llvm::MaybeAlign(alignof(std::uint64_t)),
+                                llvm::AtomicOrdering::AcquireRelease);
+
+                        // Only stores that may overlap any cached translation need a
+                        // host safe point. The conservative envelope avoids embedding a
+                        // potentially large list of translated ranges in every store.
+                        auto* store_end = builder.CreateAdd(address, ci(width));
+                        auto* starts_before_code_end = builder.CreateICmpULT(
+                                address, ci(translated_code_end));
+                        auto* ends_after_code_start = builder.CreateICmpUGT(
+                                store_end, ci(translated_code_begin));
+                        auto* may_modify_code = builder.CreateAnd(
+                                starts_before_code_end, ends_after_code_start);
+                        auto* code_write = llvm::BasicBlock::Create(context,
+                                "memory.code_write." + std::to_string(guest_pc), function);
+                        auto* ordinary_store = llvm::BasicBlock::Create(context,
+                                "memory.store_continue." + std::to_string(guest_pc), function);
+                        builder.CreateCondBr(may_modify_code, code_write, ordinary_store);
+
+                        builder.SetInsertPoint(code_write);
                         store_integer(builder, state, i8, i64,
                                 offsetof(CpuState, memory_write_address), address);
                         store_integer(builder, state, i8, i64,
@@ -788,7 +835,8 @@ struct Rv64Dbt::Impl {
                                 static_cast<std::uint32_t>(ExitReason::CodeWrite)),
                                 exit_reason_slot);
                         builder.CreateBr(exit);
-                        terminated = true;
+
+                        builder.SetInsertPoint(ordinary_store);
                     }
                 } else if (opcode == 0x13U) {
                     const auto immediate = static_cast<std::uint64_t>(imm_i(instruction));
@@ -1208,6 +1256,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
     impl_->ram_sync = ram_sync_for(state.ram);
+    state.reservation_epoch_source = &impl_->ram_sync->reservation_epoch;
     // Coarse-grained serialization is stronger than aq/rl and prevents races
     // between ordinary RAM accesses and atomic instructions on this backing.
     std::unique_lock<std::mutex> ram_execution_lock(impl_->ram_sync->execution);
