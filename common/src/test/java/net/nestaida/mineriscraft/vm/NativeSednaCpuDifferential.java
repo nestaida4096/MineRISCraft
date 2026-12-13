@@ -52,6 +52,7 @@ public final class NativeSednaCpuDifferential {
         verifyBreakpointFallsBackToInterpreter();
         verifyGuestExceptionFallsBackToInterpreter();
         verifyIllegalInstructionAndFetchBoundaryFallback();
+        verifyLegalUnsupportedInstructionFallsBack();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
 
         System.out.println("Native Sedna CPU differential test: PASS");
@@ -296,6 +297,59 @@ public final class NativeSednaCpuDifferential {
                     setupRetired,
                     blockRetired,
                     finalRetired);
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    private static void verifyLegalUnsupportedInstructionFallsBack() throws Exception {
+        final long reference = executeLegalUnsupportedInstruction(false);
+        final long accelerated = executeLegalUnsupportedInstruction(true);
+        require(reference == 0x40000000L,
+                "Sedna interpreter executes the legal F/D instruction sequence: x10=0x"
+                        + Long.toHexString(reference));
+        require(accelerated == reference,
+                "Native falls back for legal unsupported F/D instructions: reference=0x"
+                        + Long.toHexString(reference) + " native=0x"
+                        + Long.toHexString(accelerated));
+    }
+
+    private static long executeLegalUnsupportedInstruction(final boolean nativeCpu) throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map legal-unsupported instruction RAM");
+            final ByteBuffer code = ByteBuffer.allocate(0x30).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0, encodeCsrrw(0x300, 5)); // Enable FS=Initial in mstatus.
+            code.putInt(0x20, 0x0000a007); // flw f0, 0(x1)
+            code.putInt(0x24, 0x000000d3); // fadd.s f1, f0, f0
+            code.putInt(0x28, 0xe0008553); // fmv.x.w x10, f1
+            code.putInt(0x2c, 0x0000006f); // jal x0, 0
+            code.flip();
+            ram.store(0, code);
+            final ByteBuffer floatValue = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+            floatValue.putInt(0x3f800000); // IEEE-754 single-precision 1.0
+            floatValue.flip();
+            ram.store(0x200, floatValue);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[1] = RAM_BASE + 0x200;
+            registers[5] = 0x2000; // mstatus.FS = Initial
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.getCpu().getDebugInterface().step(); // configure mstatus via Sedna
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
+            board.step(8);
+
+            if (nativeCpu) {
+                require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                        "Native engine initialized before legal unsupported instruction fallback");
+            }
+            return registers[10];
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
