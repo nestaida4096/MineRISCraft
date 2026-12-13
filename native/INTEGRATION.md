@@ -12,8 +12,21 @@ the location with -PsednaDir=/path/to/sedna when needed.
 
 This adapter is deliberately restricted to RV64 M-mode with MPRV clear and a
 single contiguous PhysicalMemory region beginning at 0x80000000. S/U mode,
-including Sv39, remains entirely on Sedna. The native path is experimental and
-must not yet be selected for normal Linux boot workloads.
+including Sv39, remains entirely on Sedna. M-mode with MPRV set also remains
+on Sedna because data accesses then use MPP's effective privilege and may
+require page translation and permission checks. The native path is experimental
+and must not yet be selected for normal Linux boot workloads.
+
+SYSTEM instructions are not partially emulated by the DBT. CSR accesses,
+ECALL/EBREAK, WFI, MRET/SRET, SFENCE.VMA, and other privileged encodings are
+handed back to Sedna at the faulting instruction boundary; Sedna alone decides
+whether each encoding is legal in the current privilege mode, performs CSR
+side effects, changes privilege, updates trap state, and flushes its translation
+caches. The adapter re-executes the instruction through Sedna after the native
+prefix has been synchronized. This conservative boundary prevents a legal CSR
+instruction from being mistaken for a completed Native operation and prevents
+the DBT from inventing an architectural trap based only on its incomplete CSR
+model.
 
 A C ABI shared library is now built as mineriscraft_rv64_dbt. The exported
 header is native/include/mineriscraft/rv64_dbt_c.h. It deliberately avoids
@@ -122,9 +135,17 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
    accesses. Run the differential harness with
    `./gradlew :common:testNativeSednaCpu`.
 10. Sv39 is not implemented in the native engine. The adapter explicitly
-    leaves S/U mode to Sedna; page-table translation, access permissions,
-    A/D-bit updates, page faults and SFENCE.VMA integration are still required
-    before native execution can be used for Linux S-mode workloads.
+    leaves S/U mode and MPRV data accesses to Sedna; page-table translation,
+    access permissions, A/D-bit updates, page faults and SFENCE.VMA semantics
+    remain owned by Sedna. The Phase 4 integration regression now constructs
+    three-level Sv39 page tables, maps distinct S-mode and U-mode executable
+    pages, performs an MPRV S-mode load, executes MRET and SRET, delivers a
+    U-mode ECALL to an M-mode trap handler, and compares the full integer
+    register state, PC, retired count, mcycle, cycle debt, SATP and mcause
+    between the default interpreter and NativeR5Cpu. It also requires Native
+    to execute a safe M-mode prefix and then report interpreter handoffs for
+    the privileged/MMU-sensitive path. This validates the integration boundary;
+    it does not claim Native Sv39 translation.
 
 The opt-in VM exposes Native diagnostics through
 `SednaVm.nativeExecutionMetrics()` and `VmRuntimeManager.GuestInfo`: engine
@@ -143,6 +164,44 @@ properties. The Native task builds the JNI library and launches the benchmark
 with the opt-in property and native library path configured. This exercises
 MineRISCraft's runtime-manager scheduler path; it is a deterministic guest CPU
 workload, not a claim of full Minecraft gameplay coverage.
+
+
+## Phase 4 — privileged architecture and MMU boundary
+
+The current implementation decision is to keep privileged execution in Sedna
+rather than introduce an incomplete CSR/MMU model into the DBT. The Native
+engine's architectural state does not yet include the complete CSR file,
+privilege stack, interrupt delegation state, SATP/TLB state, or page-walk
+permission/A-D update machinery. Translating a CSR or return instruction
+without all of those side effects would be unsafe.
+
+The adapter's eligibility check is therefore a hard architectural gate:
+- RV64 M-mode, MPRV=0: Native physical-RAM subset may run.
+- M-mode with MPRV=1: interpreter only; effective MPP privilege can require
+  virtual translation and access checks.
+- S-mode and U-mode: interpreter only, whether SATP is Bare or Sv39.
+- CSR instructions, ECALL, WFI, MRET, SRET, SFENCE.VMA, and other SYSTEM
+  instructions: yield to Sedna, which validates privilege and encoding and
+  performs the complete architectural operation.
+- Interrupts, synchronous traps, page faults, MMIO, and unsupported memory
+  regions remain platform/interpreter responsibilities.
+
+The Phase 4 differential scenario uses a real three-level Sv39 page table in
+guest RAM. It verifies an S-mode executable mapping, a U-mode executable
+mapping, an MPRV load using MPP=S, MRET into S-mode, SRET into U-mode, a U-mode
+ECALL, M-mode trap handling, and MRET back to U-mode. It compares all integer
+registers and scheduler-visible architectural counters/state against the
+default Sedna interpreter. Run it as part of:
+
+```sh
+./gradlew :common:testNativeSednaCpu
+```
+
+Native Sv39, native CSR execution, supervisor/user interrupt delivery inside a
+Native region, and translated virtual-address loads/stores are intentionally
+not enabled by this phase's conservative policy. They require a larger native
+CPU-state ABI and differential coverage of page walks, permissions, A/D bits,
+SFENCE.VMA, ASIDs, traps, and interrupt boundaries before enabling them.
 
 ## Memory ownership and cache coherency
 
