@@ -2,7 +2,6 @@ package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.memory.MappedMemoryRange;
-import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.api.memory.MemoryMap;
 import li.cil.sedna.riscv.R5CPUWithNativeExecution;
 
@@ -159,19 +158,6 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             // retain Sedna as fallback instead of failing guest VM construction/execution.
             nativeUnavailable = true;
             return false;
-        }
-    }
-
-    @Override
-    protected synchronized int storeDebugMemory(final long address, final byte[] data)
-            throws MemoryAccessException {
-        try {
-            return super.storeDebugMemory(address, data);
-        } finally {
-            // Debugger writes bypass guest instruction stores. Serialize them with
-            // tryStepNative() and invalidate Sedna caches, translated code and reservations.
-            super.invalidateCaches();
-            invalidateReservation();
         }
     }
 
