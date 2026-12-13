@@ -136,10 +136,14 @@ public final class NativeSednaCpuDifferential {
                 final NativeR5Cpu.NativeExecutionMetrics metrics = vm.nativeExecutionMetrics();
                 require(metrics.optInEnabled() && metrics.engineAvailable(),
                         "opt-in MineRISCraft VM exposes an available Native engine");
-                require(metrics.nativeRunCount() > 0 && metrics.nativeInstructionsRetired() > 0,
-                        "MineRISCraft VM reports Native run and retired-instruction counters");
-                require(metrics.interpreterFallbackCount() > 0,
-                        "MineRISCraft VM reports MMIO interpreter fallback");
+                require(metrics.nativeHookCount() > 0 && metrics.nativeRunCount() > 0
+                                && metrics.nativeInstructionsRetired() > 0,
+                        "MineRISCraft VM reports Native hook, run, and retired-instruction counters");
+                require(metrics.interpreterFallbackCount() > 0
+                                && metrics.fallbackRate() > 0.0 && metrics.fallbackRate() <= 1.0,
+                        "MineRISCraft VM reports MMIO interpreter fallback rate");
+                require(metrics.peakCachedBlockCount() >= metrics.cachedBlockCount(),
+                        "Native translation cache peak is not below its current size");
                 require(vm.generalRegisters()[3] == 7,
                         "Native execution resumes after MMIO interpreter fallback");
             }
