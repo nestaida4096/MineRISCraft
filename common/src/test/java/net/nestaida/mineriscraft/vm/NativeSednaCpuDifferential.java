@@ -580,9 +580,12 @@ public final class NativeSednaCpuDifferential {
                 final NativeRv64Dbt engine = readNativeEngine(cpu);
                 require(engine.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED,
                         "Native DBT observes the asynchronous MSIP stop request");
-                require(engine.instructionsRetired() > 0
-                                && engine.instructionsRetired() < instructionCount,
-                        "Native yields after partial straight-line progress at an instruction boundary");
+                // The C++ host-thread regression separately proves a stop during guest
+                // execution preserves partial architectural progress. At this Java boundary,
+                // also accept a request that wins the final JNI-entry race and is consumed
+                // before the first guest instruction; both cases must return precisely.
+                require(engine.instructionsRetired() < instructionCount,
+                        "Native stop request prevents the straight-line block from running to completion");
                 // Save the exact committed instruction boundary. The following scheduler
                 // entry pays cycleDebt before arbitrating the pending interrupt.
                 inFlightInterruptPc = board.getCpu().getDebugInterface().getProgramCounter();
