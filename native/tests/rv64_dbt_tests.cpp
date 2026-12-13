@@ -33,6 +33,26 @@ std::uint16_t encode_cb(bool nonzero, std::int32_t offset) {
             | (((v>>5)&1U)<<2));
 }
 void require(bool v,const char* what){if(!v)throw std::runtime_error(what);}
+std::uint32_t enc_i(std::int32_t immediate,unsigned rs1,unsigned funct3,unsigned rd) {
+    return ((static_cast<std::uint32_t>(immediate)&0xfffU)<<20U)
+            | (rs1<<15U) | (funct3<<12U) | (rd<<7U) | 0x13U;
+}
+std::uint32_t enc_s(std::int32_t immediate,unsigned rs2,unsigned rs1,unsigned funct3) {
+    const auto value=static_cast<std::uint32_t>(immediate)&0xfffU;
+    return (((value>>5U)&0x7fU)<<25U) | (rs2<<20U) | (rs1<<15U)
+            | (funct3<<12U) | ((value&0x1fU)<<7U) | 0x23U;
+}
+std::uint32_t enc_r(unsigned funct7,unsigned rs2,unsigned rs1,
+        unsigned funct3,unsigned rd,unsigned opcode=0x33U) {
+    return (funct7<<25U) | (rs2<<20U) | (rs1<<15U)
+            | (funct3<<12U) | (rd<<7U) | opcode;
+}
+std::uint32_t enc_b(std::int32_t offset,unsigned rs2,unsigned rs1,unsigned funct3) {
+    const auto value=static_cast<std::uint32_t>(offset)&0x1fffU;
+    return (((value>>12U)&1U)<<31U) | (((value>>5U)&0x3fU)<<25U)
+            | (rs2<<20U) | (rs1<<15U) | (funct3<<12U)
+            | (((value>>1U)&0xfU)<<8U) | (((value>>11U)&1U)<<7U) | 0x63U;
+}
 }
 int main() try {
     std::vector<std::uint8_t> ram(4096);
@@ -556,6 +576,81 @@ int main() try {
             &&s.exit_reason==static_cast<std::uint32_t>(
                     mineriscraft::dbt::ExitReason::BudgetExhausted),
             "ordinary data stores stay in JIT and commit final RAM value");
+
+    // A native budget can expire at any instruction in a guest basic block.
+    // Repeatedly resume all possible loop phases with a deliberately non-aligned
+    // 16,384-instruction budget. Each phase must reuse its compiled ORC region
+    // rather than rebuilding it on every subsequent call.
+    auto run_budget_phase_regression = [&](const std::vector<std::uint32_t>& program,
+            std::uint64_t expected_phases, unsigned workload_kind) {
+        dbt.invalidate_all();
+        std::fill(ram.begin(),ram.end(),0);
+        for (std::size_t index=0; index<program.size(); ++index)
+            emit(ram,index*4U,program[index]);
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+        if (workload_kind==1U) {
+            s.x[2]=base+0x800U;
+        } else if (workload_kind==2U) {
+            s.x[1]=0xf123456789abcdefULL;
+            s.x[2]=0x0123456789abcdefULL;
+        }
+
+        constexpr std::uint64_t budget=16'384U;
+        constexpr unsigned phase_discovery_runs=45U;
+        constexpr unsigned reuse_runs=45U;
+        constexpr std::uint64_t total_runs=phase_discovery_runs+reuse_runs;
+        const auto builds_before=dbt.region_build_count();
+        for (unsigned run=0;run<phase_discovery_runs;++run) {
+            require(dbt.run(s,budget)==budget,
+                    "non-aligned budget phase discovery retires exact count");
+        }
+        const auto builds_after_discovery=dbt.region_build_count();
+        require(builds_after_discovery-builds_before==expected_phases,
+                "each reachable budget phase compiles exactly one reusable region");
+        require(dbt.cached_region_count()==expected_phases,
+                "resident region count matches the distinct budget phases");
+        require(dbt.cached_blocks()==expected_phases,
+                "decoded block cache stops growing after all budget phases are discovered");
+        for (unsigned run=0;run<reuse_runs;++run) {
+            require(dbt.run(s,budget)==budget,
+                    "non-aligned budget region reuse retires exact count");
+            require(dbt.region_build_count()==builds_after_discovery,
+                    "revisiting known budget phases does not rebuild ORC regions");
+        }
+        const auto retired=budget*total_runs;
+        require(s.retired==retired&&s.pc==base,
+                "budget-phase loop preserves exact retired count and final PC");
+        const auto loops=retired/program.size();
+        if (workload_kind==0U) {
+            require(s.x[1]==loops&&s.x[2]==loops&&s.x[3]==loops&&s.x[4]==loops,
+                    "five-instruction budget-phase loop register state");
+        } else if (workload_kind==1U) {
+            require(s.x[1]==loops&&s.x[3]==loops&&s.x[4]==loops+1U
+                    &&s.x[5]==loops,
+                    "six-instruction RAM budget-phase loop register state");
+            std::uint64_t word=0;
+            for(unsigned byte=0;byte<8;++byte)
+                word|=std::uint64_t(ram[0x800U+byte])<<(byte*8U);
+            require(word==loops,
+                    "six-instruction RAM budget-phase loop memory state");
+        } else {
+            require(s.x[10]==loops,
+                    "nine-instruction RV64M budget-phase loop register state");
+        }
+    };
+
+    run_budget_phase_regression({
+            enc_i(1,1,0,1), enc_i(1,2,0,2), enc_i(1,3,0,3),
+            enc_i(1,4,0,4), enc_b(-16,0,0,0)}, 5U, 0U);
+    run_budget_phase_regression({
+            enc_i(1,1,0,1), enc_s(0,1,2,3), enc_i(0,2,3,3),
+            enc_i(1,3,0,4), enc_i(1,5,0,5), enc_b(-20,0,0,0)}, 3U, 1U);
+    run_budget_phase_regression({
+            enc_r(1,2,1,1,3), enc_r(1,2,1,0,4),
+            enc_r(1,2,1,2,5), enc_r(1,2,1,0,6),
+            enc_r(1,2,1,3,7), enc_r(1,2,1,0,8),
+            enc_r(1,2,1,0,9,0x3bU), enc_i(1,10,0,10),
+            enc_b(-32,0,0,0)}, 9U, 2U);
 
     // A native data store invalidates an LR/SC reservation even when it does
     // not overlap the reserved word or translated instruction bytes.
