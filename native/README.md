@@ -34,8 +34,8 @@ ctest --test-dir native/build -C Release --output-on-failure
 .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$llvmDir" -PsednaDir=..\sedna
 
 # Identical interpreter and Native workloads; compare statisticsMedianMips.
-.\gradlew.bat :common:benchmarkVmParity -PbenchmarkPath=--sedna -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7
-.\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$llvmDir" -PbenchmarkPath=--sedna -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384
+.\gradlew.bat :common:benchmarkVmParity -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7
+.\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$llvmDir" -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384
 ~~~
 
 Visual Studio multi-configuration builds place the JNI and C ABI DLLs in
