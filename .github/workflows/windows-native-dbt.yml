@@ -41,7 +41,7 @@ jobs:
             throw "LLVMConfig.cmake was not found at $llvmDir"
           }
           "LLVM_DIR=$llvmDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          & (Join-Path $env:ProgramFiles "LLVM\bin\llvm-config.exe") --version
+          Write-Host "Using LLVM from $llvmDir"
 
       - name: Configure Windows x64 Native DBT
         shell: pwsh
