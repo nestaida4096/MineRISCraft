@@ -947,7 +947,8 @@ struct Rv64Dbt::Impl {
                     const auto target = guest_pc + imm_j(instruction);
                     builder.CreateStore(ci(target), pc_slot);
                     const auto found = guest_blocks.find(target);
-                    builder.CreateBr(found == guest_blocks.end() ? exit : found->second);
+                    builder.CreateBr(scheduler_block || found == guest_blocks.end()
+                            ? exit : found->second);
                     terminated = true;
                 } else if (opcode == 0x67U) {
                     if (funct3 != 0) throw std::runtime_error("unsupported JALR funct3");
@@ -957,10 +958,14 @@ struct Rv64Dbt::Impl {
                             builder.CreateAdd(lhs, ci(static_cast<std::uint64_t>(imm_i(instruction)))),
                             ci(~std::uint64_t{1}));
                     builder.CreateStore(target, pc_slot);
-                    auto* dispatch = builder.CreateSwitch(target, exit,
-                            static_cast<unsigned>(guest_blocks.size()));
-                    for (const auto& known : guest_blocks) {
-                        dispatch->addCase(ci(known.first), known.second);
+                    if (!scheduler_block) {
+                        auto* dispatch = builder.CreateSwitch(target, exit,
+                                static_cast<unsigned>(guest_blocks.size()));
+                        for (const auto& known : guest_blocks) {
+                            dispatch->addCase(ci(known.first), known.second);
+                        }
+                    } else {
+                        builder.CreateBr(exit);
                     }
                     terminated = true;
                 } else if (opcode == 0x63U) {
@@ -981,9 +986,13 @@ struct Rv64Dbt::Impl {
                     builder.CreateStore(selected_pc, pc_slot);
                     const auto taken = guest_blocks.find(target);
                     const auto not_taken = guest_blocks.find(fallthrough);
-                    builder.CreateCondBr(condition,
-                            taken == guest_blocks.end() ? exit : taken->second,
-                            not_taken == guest_blocks.end() ? exit : not_taken->second);
+                    if (scheduler_block) {
+                        builder.CreateBr(exit);
+                    } else {
+                        builder.CreateCondBr(condition,
+                                taken == guest_blocks.end() ? exit : taken->second,
+                                not_taken == guest_blocks.end() ? exit : not_taken->second);
+                    }
                     terminated = true;
                 } else {
                     throw std::runtime_error("internal decoder/translator opcode mismatch");
@@ -1026,7 +1035,8 @@ struct Rv64Dbt::Impl {
                 const auto successor = guest_start + block.byte_size;
                 builder.CreateStore(constant(builder, successor), pc_slot);
                 const auto found = guest_blocks.find(successor);
-                builder.CreateBr(found == guest_blocks.end() ? exit : found->second);
+                builder.CreateBr(scheduler_block || found == guest_blocks.end()
+                        ? exit : found->second);
             }
         }
 
