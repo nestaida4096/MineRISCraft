@@ -51,6 +51,7 @@ public final class NativeSednaCpuDifferential {
         verifyPendingInterruptDeliveryMatchesInterpreter();
         verifyBreakpointFallsBackToInterpreter();
         verifyGuestExceptionFallsBackToInterpreter();
+        verifyIllegalInstructionAndFetchBoundaryFallback();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
 
         System.out.println("Native Sedna CPU differential test: PASS");
@@ -295,6 +296,119 @@ public final class NativeSednaCpuDifferential {
                     setupRetired,
                     blockRetired,
                     finalRetired);
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    private static void verifyIllegalInstructionAndFetchBoundaryFallback() throws Exception {
+        for (final boolean fetchBoundary : new boolean[]{false, true}) {
+            final ExceptionSnapshot reference = executeIllegalFallbackScenario(false, fetchBoundary);
+            final ExceptionSnapshot accelerated = executeIllegalFallbackScenario(true, fetchBoundary);
+            final String scenario = fetchBoundary ? "cross-RAM-boundary instruction fetch"
+                    : "unsupported 32-bit instruction";
+            require(Arrays.equals(reference.registers(), accelerated.registers()),
+                    scenario + " integer/CSR state differs: reference="
+                            + Arrays.toString(reference.registers()) + " native="
+                            + Arrays.toString(accelerated.registers()));
+            require(reference.pc() == accelerated.pc(),
+                    scenario + " handler PC mismatch: reference=0x"
+                            + Long.toHexString(reference.pc()) + " native=0x"
+                            + Long.toHexString(accelerated.pc()));
+            require(reference.retired() == accelerated.retired(),
+                    scenario + " minstret mismatch: reference=" + reference.retired()
+                            + " native=" + accelerated.retired());
+            require(reference.mcycle() == accelerated.mcycle(),
+                    scenario + " mcycle mismatch: reference=" + reference.mcycle()
+                            + " native=" + accelerated.mcycle());
+            require(reference.cycleDebt() == accelerated.cycleDebt(),
+                    scenario + " cycleDebt mismatch: reference=" + reference.cycleDebt()
+                            + " native=" + accelerated.cycleDebt());
+            require(accelerated.registers()[10] == (fetchBoundary ? 1 : 2),
+                    scenario + " trap handler observes the expected mcause");
+            require(accelerated.registers()[11] == (fetchBoundary ? RAM_BASE + 4094 : 0xffffffffL),
+                    scenario + " trap handler observes the expected mtval");
+            require(accelerated.registers()[12] == (fetchBoundary ? RAM_BASE + 4094 : RAM_BASE + 0x20),
+                    scenario + " trap handler observes the exact mepc");
+            require(accelerated.registers()[13] == 1,
+                    scenario + " interpreter continues in the trap handler");
+        }
+    }
+
+    private static ExceptionSnapshot executeIllegalFallbackScenario(final boolean nativeCpu,
+                                                                     final boolean fetchBoundary)
+            throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map illegal/fetch fallback RAM");
+            final ByteBuffer code = ByteBuffer.allocate(0x114).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
+            if (!fetchBoundary) {
+                code.putInt(0x20, 0xffffffff); // unsupported/illegal 32-bit encoding
+            }
+            code.putInt(0x100, encodeCsrrs(10, 0x342)); // read mcause
+            code.putInt(0x104, encodeCsrrs(11, 0x343)); // read mtval
+            code.putInt(0x108, encodeCsrrs(12, 0x341)); // read mepc
+            code.putInt(0x10c, 0x00100693); // addi x13, x0, 1
+            code.putInt(0x110, 0x0000006f); // jal x0, 0
+            code.position(0);
+            code.limit(code.capacity());
+            ram.store(0, code);
+            if (fetchBoundary) {
+                final ByteBuffer tail = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+                tail.putShort((short) 0x0003); // 32-bit instruction prefix; upper halfword is unmapped
+                tail.flip();
+                ram.store(4094, tail);
+            }
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[5] = RAM_BASE + 0x100;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.getCpu().getDebugInterface().step(); // configure mtvec through the interpreter
+
+            final long faultPc = fetchBoundary ? RAM_BASE + 4094 : RAM_BASE + 0x20;
+            board.getCpu().getDebugInterface().setProgramCounter(faultPc);
+            if (nativeCpu) {
+                board.step(1); // Native decode must yield to Sedna for precise trap delivery.
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                require(cpu.isNativeEngineAvailable(),
+                        "Native engine initialized before illegal/fetch fallback");
+                final NativeRv64Dbt.GuestException fault = readNativeEngine(cpu).guestException();
+                require(fault != null, "Native decoder reports unsupported/fetch-boundary fault");
+                require(fault.pc() == faultPc,
+                        "Native decoder retains exact illegal/fetch fault PC");
+                require(fault.cause() == (fetchBoundary ? 1 : 2),
+                        "Native decoder reports expected fetch/illegal cause");
+                require(fault.value() == (fetchBoundary ? faultPc : 0xffffffffL),
+                        "Native decoder retains expected mtval candidate");
+            } else {
+                board.getCpu().getDebugInterface().step();
+            }
+
+            for (int i = 0; i < 5 && registers[13] != 1; i++) {
+                board.getCpu().getDebugInterface().step();
+            }
+            require(registers[13] == 1,
+                    "interpreter trap handler completes after unsupported/fetch fault");
+            require(registers[10] == (fetchBoundary ? 1 : 2),
+                    "interpreter delivers the expected instruction fault cause");
+            require(registers[11] == (fetchBoundary ? faultPc : 0xffffffffL),
+                    "interpreter delivers the expected instruction fault value");
+            require(registers[12] == faultPc,
+                    "interpreter delivers the exact instruction fault PC");
+
+            return new ExceptionSnapshot(registers.clone(),
+                    board.getCpu().getDebugInterface().getProgramCounter(),
+                    board.getCpu().getInstructionsRetired(),
+                    readLongField("mcycle", board.getCpu()),
+                    readIntField("cycleDebt", board.getCpu()), 1, 1,
+                    board.getCpu().getInstructionsRetired());
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
