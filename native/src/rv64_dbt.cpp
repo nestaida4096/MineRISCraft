@@ -411,6 +411,7 @@ struct Rv64Dbt::Impl {
     std::uint64_t region_id{};
     std::uint64_t active_region_id{};
     bool trace_regions{};
+    bool region_scheduler_block{};
     RegionFn region{};
     llvm::orc::ResourceTrackerSP region_tracker;
 
@@ -485,12 +486,13 @@ struct Rv64Dbt::Impl {
         return block;
     }
 
-    void rebuild_region(std::uint64_t entry_pc) {
+    void rebuild_region(std::uint64_t entry_pc, bool scheduler_block) {
         // Build a bounded reachable region. Large guest programs are split into
         // native regions instead of recompiling the entire cache.
         std::unordered_set<std::uint64_t> selected_blocks;
         std::deque<std::uint64_t> pending{entry_pc};
-        while (!pending.empty() && selected_blocks.size() < max_region_blocks) {
+        while (!pending.empty() && selected_blocks.size()
+                < (scheduler_block ? std::size_t{1} : max_region_blocks)) {
             const auto guest_pc = pending.front();
             pending.pop_front();
             const auto found = cache.find(guest_pc);
@@ -1120,10 +1122,12 @@ struct Rv64Dbt::Impl {
         region_tracker = std::move(tracker);
         region_blocks = std::move(selected_blocks);
         region = new_region;
+        region_scheduler_block = scheduler_block;
     }
 
     void clear_region() {
         region = nullptr;
+        region_scheduler_block = false;
         region_blocks.clear();
         if (region_tracker) {
             if (auto error = region_tracker->remove()) {
@@ -1140,6 +1144,15 @@ Rv64Dbt::Rv64Dbt(Rv64Dbt&&) noexcept = default;
 Rv64Dbt& Rv64Dbt::operator=(Rv64Dbt&&) noexcept = default;
 
 std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
+    return run_internal(state, instruction_count, false);
+}
+
+std::uint64_t Rv64Dbt::run_scheduler_block(CpuState& state, std::uint64_t instruction_count) {
+    return run_internal(state, instruction_count, true);
+}
+
+std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_count,
+        bool scheduler_block) {
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
     impl_->ram_sync = ram_sync_for(state.ram);
@@ -1165,8 +1178,9 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             auto decoded = impl_->decode(state);
             impl_->cache.emplace(state.pc, std::move(decoded));
         }
-        if (!impl_->region || !impl_->region_blocks.contains(state.pc)) {
-            impl_->rebuild_region(state.pc);
+        if (!impl_->region || !impl_->region_blocks.contains(state.pc)
+                || impl_->region_scheduler_block != scheduler_block) {
+            impl_->rebuild_region(state.pc, scheduler_block);
         }
         if (!impl_->region) throw std::runtime_error("native region is not available");
 
@@ -1210,6 +1224,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
                 invalidate_range(state.memory_write_address, state.memory_write_size);
                 state.memory_write_size = 0;
             }
+            if (scheduler_block) break;
             continue;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::CodeWrite)) {
@@ -1217,6 +1232,7 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             // is safe. Data-only stores leave the current region intact.
             invalidate_range(state.memory_write_address, state.memory_write_size);
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+            if (scheduler_block) break;
             continue;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
@@ -1224,13 +1240,16 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
             impl_->cache.clear();
             impl_->clear_region();
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+            if (scheduler_block) break;
             continue;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::Fence)) {
             std::atomic_thread_fence(std::memory_order_seq_cst);
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
+            if (scheduler_block) break;
             continue;
         }
+        if (scheduler_block && executed) break;
         if (!executed) {
             if (std::atomic_ref<std::uint8_t>(state.stop_requested)
                     .load(std::memory_order_acquire) != 0 || state.halted) break;
