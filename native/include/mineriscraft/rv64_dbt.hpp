@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -41,6 +42,8 @@ struct CpuState {
     std::uint64_t reservation_address{};
     std::uint64_t reservation_epoch{};
     std::uint8_t* reservation_ram{};
+    // Internal shared epoch source; set by run_internal and never crosses the C/JNI ABI.
+    std::atomic<std::uint64_t>* reservation_epoch_source{};
 };
 
 class Rv64Dbt final {
