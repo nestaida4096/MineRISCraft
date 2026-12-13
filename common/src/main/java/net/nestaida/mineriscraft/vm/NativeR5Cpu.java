@@ -17,7 +17,18 @@ import java.util.Objects;
  */
 public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoCloseable {
     private static final long RAM_BASE = 0x80000000L;
-    private static final long MAX_NATIVE_BATCH = 256L;
+    // Bound each JNI transition without throttling Native to tiny 256-instruction slices.
+    // Sedna's scheduler window remains the hard upper bound, and the DBT checks asynchronous
+    // stop requests at every guest instruction boundary.
+    private static final long MAX_NATIVE_BATCH = nativeBatchLimit();
+
+    private static long nativeBatchLimit() {
+        final long configured = Long.getLong("mineriscraft.nativeBatch", 16_384L);
+        if (configured <= 0 || configured > 1_048_576L) {
+            throw new IllegalArgumentException("mineriscraft.nativeBatch must be in 1..1048576");
+        }
+        return configured;
+    }
 
     private final MemoryMap physicalMemory;
     private final long[] nativeRegisters = new long[32];
