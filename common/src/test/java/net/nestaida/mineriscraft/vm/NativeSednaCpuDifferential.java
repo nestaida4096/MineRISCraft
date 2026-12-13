@@ -71,6 +71,8 @@ public final class NativeSednaCpuDifferential {
         verifyOutOfRangeRamLoadFallsBackToInterpreter();
         verifyNonContiguousMemoryFallback();
         verifySednaVmOptInDiagnostics();
+        verifyMineRiscraftRuntimeWorkloadParity();
+        verifyNativeRuntimeLifecycle();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -601,6 +603,175 @@ public final class NativeSednaCpuDifferential {
             } else {
                 System.setProperty("mineriscraft.nativeDbt", previous);
             }
+        }
+    }
+
+    /**
+     * Compares a platform-facing guest workload through the real MineRISCraft
+     * runtime-manager scheduler with Native disabled and enabled. The program
+     * performs RAM stores/loads and an MMIO UART read, forcing a precise
+     * Native-to-Interpreter handoff before reaching WFI.
+     */
+    private static void verifyMineRiscraftRuntimeWorkloadParity() throws Exception {
+        final RuntimeWorkloadSnapshot reference = runMineRiscraftRuntimeWorkload(false);
+        final RuntimeWorkloadSnapshot accelerated = runMineRiscraftRuntimeWorkload(true);
+        require(Arrays.equals(reference.registers(), accelerated.registers()),
+                "MineRISCraft runtime workload integer registers differ");
+        require(reference.pc() == accelerated.pc(),
+                "MineRISCraft runtime workload PC differs: reference=0x"
+                        + Long.toHexString(reference.pc()) + " native=0x"
+                        + Long.toHexString(accelerated.pc()));
+        require(reference.retired() == accelerated.retired(),
+                "MineRISCraft runtime workload retired count differs");
+        require(reference.ramWord() == accelerated.ramWord() && accelerated.ramWord() == 0x55L,
+                "MineRISCraft runtime workload RAM store/load result differs");
+        require(!reference.nativeMetrics().optInEnabled()
+                        && reference.nativeMetrics().nativeRunCount() == 0,
+                "reference runtime workload remains on the default interpreter");
+        require(accelerated.nativeMetrics().optInEnabled()
+                        && accelerated.nativeMetrics().nativeRunCount() > 0
+                        && accelerated.nativeMetrics().interpreterFallbackCount() > 0,
+                "Native runtime workload records execution and MMIO fallback");
+        require(accelerated.nativeMetrics().peakCachedBlockCount() > 0,
+                "Native runtime workload records translated-block cache growth");
+    }
+
+    private static RuntimeWorkloadSnapshot runMineRiscraftRuntimeWorkload(boolean nativeEnabled)
+            throws Exception {
+        final String previous = System.getProperty("mineriscraft.nativeDbt");
+        try {
+            System.setProperty("mineriscraft.nativeDbt", Boolean.toString(nativeEnabled));
+            final VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64,
+                    100_000, 4096, 4096);
+            try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+                final UUID guestId = manager.create(UUID.randomUUID(), 16).orElseThrow().id();
+                final SednaVm vm = manager.getVm(guestId).orElseThrow();
+                vm.writePhysicalMemory(RAM_BASE, wordsForVm(
+                        0x800002b7, // lui x5, 0x80000 (guest RAM)
+                        0x05500093, // addi x1, x0, 85
+                        0x0412b023, // sd x1, 64(x5)
+                        0x0402b103, // ld x2, 64(x5)
+                        0x10000337, // lui x6, 0x10000 (16550A UART)
+                        0x00030183, // lb x3, 0(x6), MMIO fallback in Native mode
+                        0x00710213, // addi x4, x2, 7
+                        0x10500073  // wfi
+                ));
+                vm.debugInterface().setProgramCounter(RAM_BASE);
+                for (long interval = 1; interval <= 8 && !vm.isHalted(); interval++) {
+                    final VmExecutionScheduler.TickResult tick = manager.tick(interval, 64);
+                    require(tick.failures().isEmpty() && tick.haltedGuests().isEmpty(),
+                            "MineRISCraft runtime workload remains registered");
+                }
+                final VmRuntimeManager.GuestInfo info = manager.getGuestInfo(guestId).orElseThrow();
+                final byte[] stored = vm.debugInterface().loadDebug(RAM_BASE + 64, Long.BYTES);
+                final long word = ByteBuffer.wrap(stored).order(ByteOrder.LITTLE_ENDIAN).getLong();
+                return new RuntimeWorkloadSnapshot(vm.generalRegisters(), vm.programCounter(),
+                        vm.instructionsRetired(), word, info.nativeExecutionMetrics());
+            }
+        } finally {
+            if (previous == null) {
+                System.clearProperty("mineriscraft.nativeDbt");
+            } else {
+                System.setProperty("mineriscraft.nativeDbt", previous);
+            }
+        }
+    }
+
+    /**
+     * Exercises the runtime-manager lifecycle against a long-running Native
+     * guest: many scheduler ticks, pause/resume, hard reset and recovery after
+     * Sedna delivers a guest breakpoint exception.
+     */
+    private static void verifyNativeRuntimeLifecycle() throws Exception {
+        final String previous = System.getProperty("mineriscraft.nativeDbt");
+        try {
+            System.setProperty("mineriscraft.nativeDbt", "true");
+            final VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64,
+                    100_000, 4096, 4096);
+            try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+                final UUID guestId = manager.create(UUID.randomUUID(), 16).orElseThrow().id();
+                final SednaVm vm = manager.getVm(guestId).orElseThrow();
+                vm.writePhysicalMemory(RAM_BASE, wordsForVm(
+                        0x00108093, // addi x1, x1, 1
+                        0xffdff06f  // jal x0, -4
+                ));
+                vm.debugInterface().setProgramCounter(RAM_BASE);
+
+                for (long interval = 1; interval <= 128; interval++) {
+                    final VmExecutionScheduler.TickResult tick = manager.tick(interval, 64);
+                    require(tick.failures().isEmpty() && tick.haltedGuests().isEmpty()
+                                    && tick.executedInstructions() > 0,
+                            "long-running Native guest survives scheduler tick " + interval);
+                }
+                final VmRuntimeManager.GuestInfo running = manager.getGuestInfo(guestId).orElseThrow();
+                require(running.nativeExecutionMetrics().nativeRunCount() > 0
+                                && running.nativeExecutionMetrics().nativeInstructionsRetired() > 0,
+                        "long-running runtime guest records Native execution");
+
+                final long beforePause = vm.instructionsRetired();
+                require(manager.pauseGuest(guestId), "runtime manager pauses an active guest");
+                final VmExecutionScheduler.TickResult pausedTick = manager.tick(129, 64);
+                require(pausedTick.executedInstructions() == 0
+                                && vm.instructionsRetired() == beforePause
+                                && manager.getGuestInfo(guestId).orElseThrow().paused(),
+                        "paused guest remains registered without retiring instructions");
+                require(manager.resumeGuest(guestId), "runtime manager resumes a paused guest");
+                final VmExecutionScheduler.TickResult resumedTick = manager.tick(130, 64);
+                require(resumedTick.executedInstructions() > 0
+                                && vm.instructionsRetired() > beforePause,
+                        "guest resumes Native execution after pause");
+
+                require(manager.resetGuest(guestId), "runtime manager resets the active guest");
+                final VmRuntimeManager.GuestInfo reset = manager.getGuestInfo(guestId).orElseThrow();
+                require(reset.resetCount() == 1 && !reset.paused()
+                                && reset.instructionsRetired() == 0
+                                && vm.generalRegisters()[1] == 0,
+                        "hard reset clears CPU state and preserves guest registration");
+                final byte[] resetProgram = vm.debugInterface().loadDebug(RAM_BASE, 8);
+                require(resetProgram.length == 8,
+                        "hard reset preserves guest RAM and its loaded program");
+
+                // Exercise a guest exception, then let the debugger redirect to a
+                // known continuation point so the scheduler can resume the same VM.
+                vm.writePhysicalMemory(RAM_BASE, wordsForVm(
+                        0x02a00093, // addi x1, x0, 42
+                        0x00100073, // ebreak
+                        0x00700113, // addi x2, x0, 7
+                        0x0000006f  // jal x0, 0
+                ));
+                vm.debugInterface().setProgramCounter(RAM_BASE);
+                vm.debugInterface().step();
+                vm.debugInterface().step();
+                vm.debugInterface().setProgramCounter(RAM_BASE + 8);
+                final VmExecutionScheduler.TickResult recovered = manager.tick(131, 64);
+                require(recovered.failures().isEmpty() && recovered.haltedGuests().isEmpty()
+                                && vm.generalRegisters()[1] == 42 && vm.generalRegisters()[2] == 7,
+                        "runtime guest resumes at a debugger-selected continuation after exception delivery");
+                final VmRuntimeManager.GuestInfo afterRecovery =
+                        manager.getGuestInfo(guestId).orElseThrow();
+                require(afterRecovery.nativeExecutionMetrics().nativeRunCount() > 0
+                                && afterRecovery.resetCount() == 1,
+                        "Native execution and lifecycle diagnostics remain available after recovery");
+            }
+        } finally {
+            if (previous == null) {
+                System.clearProperty("mineriscraft.nativeDbt");
+            } else {
+                System.setProperty("mineriscraft.nativeDbt", previous);
+            }
+        }
+    }
+
+    private record RuntimeWorkloadSnapshot(long[] registers, long pc, long retired,
+                                           long ramWord,
+                                           NativeR5Cpu.NativeExecutionMetrics nativeMetrics) {
+        private RuntimeWorkloadSnapshot {
+            registers = registers.clone();
+        }
+
+        @Override
+        public long[] registers() {
+            return registers.clone();
         }
     }
 
