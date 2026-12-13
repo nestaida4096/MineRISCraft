@@ -200,6 +200,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         try {
             writer.run();
         } finally {
+            super.invalidateCaches();
             invalidateReservation();
         }
     }
