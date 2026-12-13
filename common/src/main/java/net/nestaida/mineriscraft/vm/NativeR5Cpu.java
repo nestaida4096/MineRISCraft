@@ -176,6 +176,14 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     @Override
+    protected synchronized void onInterpreterMemoryWrite() {
+        // Interpreter stores can occur while Native is bypassed (e.g. breakpoint,
+        // unsupported instruction or privilege fallback). They still modify the
+        // same backing RAM and must invalidate Native code and LR/SC state.
+        invalidateReservation();
+    }
+
+    @Override
     public synchronized void invalidateReservation() {
         super.invalidateReservation();
         if (dbt != null) {
