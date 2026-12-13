@@ -23,7 +23,9 @@ handed back to Sedna at the faulting instruction boundary; Sedna alone decides
 whether each encoding is legal in the current privilege mode, performs CSR
 side effects, changes privilege, updates trap state, and flushes its translation
 caches. The adapter re-executes the instruction through Sedna after the native
-prefix has been synchronized. This conservative boundary prevents a legal CSR
+prefix has been synchronized. The native decoder stops before SYSTEM opcodes
+other than EBREAK, retains the exact PC, and returns this dedicated exit to
+both C ABI and JNI callers. This conservative boundary prevents a legal CSR
 instruction from being mistaken for a completed Native operation and prevents
 the DBT from inventing an architectural trap based only on its incomplete CSR
 model.
@@ -199,7 +201,9 @@ default Sedna interpreter. Run it as part of:
 
 Native Sv39, native CSR execution, supervisor/user interrupt delivery inside a
 Native region, and translated virtual-address loads/stores are intentionally
-not enabled by this phase's conservative policy. They require a larger native
+not enabled by this phase's conservative policy. C++ and C ABI regression
+tests distinguish the new interpreter-required exit from EBREAK and from
+architectural guest exceptions. They require a larger native
 CPU-state ABI and differential coverage of page walks, permissions, A/D bits,
 SFENCE.VMA, ASIDs, traps, and interrupt boundaries before enabling them.
 
