@@ -49,6 +49,7 @@ public final class NativeSednaCpuDifferential {
                 "native retires exactly one patched instruction");
 
         verifyStopRequestDoesNotPoisonNextNativeRun();
+        verifyPendingInterruptDeliveryMatchesInterpreter();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -92,6 +93,140 @@ public final class NativeSednaCpuDifferential {
             }
             ram.close();
         }
+    }
+
+    private static void verifyPendingInterruptDeliveryMatchesInterpreter() throws Exception {
+        final InterruptSnapshot referenceDelivered = executeInterruptScenario(false, true);
+        final InterruptSnapshot nativeDelivered = executeInterruptScenario(true, true);
+        requireInterruptSnapshotsEqual(referenceDelivered, nativeDelivered, "deliverable MSIP");
+        require(nativeDelivered.registers()[10] == 1,
+                "deliverable MSIP reaches the machine trap handler");
+        require(nativeDelivered.registers()[11] == (R5.interrupt(R5.XLEN_64) | R5.MSIP_SHIFT),
+                "machine trap handler observes the MSIP mcause");
+        require(nativeDelivered.registers()[12] == RAM_BASE + 12,
+                "machine trap handler observes the interrupted PC in mepc");
+
+        final InterruptSnapshot referenceBlocked = executeInterruptScenario(false, false);
+        final InterruptSnapshot nativeBlocked = executeInterruptScenario(true, false);
+        requireInterruptSnapshotsEqual(referenceBlocked, nativeBlocked, "non-deliverable MSIP");
+        require(nativeBlocked.pc() == RAM_BASE + 12,
+                "non-deliverable pending MSIP does not redirect the PC");
+        require(nativeBlocked.registers()[10] == 0,
+                "non-deliverable pending MSIP does not enter the trap handler");
+        require(nativeBlocked.pending() == R5.MSIP_MASK,
+                "non-deliverable pending MSIP remains pending until lowered");
+    }
+
+    private static InterruptSnapshot executeInterruptScenario(final boolean nativeCpu,
+                                                               final boolean deliverable) throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map interrupt differential test RAM");
+
+            final ByteBuffer code = ByteBuffer.allocate(0x110).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
+            code.putInt(4, encodeCsrrw(0x304, 6)); // csrrw x0, mie, x6
+            code.putInt(8, encodeCsrrw(0x300, 7)); // csrrw x0, mstatus, x7
+            code.putInt(12, 0x0000006f); // jal x0, 0
+            code.putInt(0x100, encodeCsrrs(11, 0x342)); // csrrs x11, mcause, x0
+            code.putInt(0x104, encodeCsrrs(12, 0x341)); // csrrs x12, mepc, x0
+            code.putInt(0x108, 0x00100513); // addi x10, x0, 1
+            code.putInt(0x10c, 0x0000006f); // jal x0, 0
+            code.position(0);
+            code.limit(code.capacity());
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[5] = RAM_BASE + 0x100;
+            registers[6] = deliverable ? R5.MSIP_MASK : 0;
+            registers[7] = deliverable ? R5.STATUS_MIE_MASK : 0;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+
+            // This first scheduler step also initializes the native engine. The CSR instruction
+            // is deliberately unsupported by DBT, so both CPUs execute it through Sedna.
+            board.step(1);
+            if (nativeCpu) {
+                require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                        "native engine initialized before interrupt injection");
+            }
+
+            // Program the CSRs through guest instructions, not reflection or private-field writes.
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().step();
+
+            final long loopPc = RAM_BASE + 12;
+            board.getCpu().getDebugInterface().setProgramCounter(loopPc);
+            board.getCpu().raiseInterrupts(R5.MSIP_MASK);
+            board.step(1);
+
+            if (deliverable) {
+                final long handlerStart = RAM_BASE + 0x100;
+                final long handlerEnd = handlerStart + 16;
+                final long handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
+                require(handlerPc >= handlerStart && handlerPc < handlerEnd,
+                        "deliverable MSIP redirects execution to the machine trap handler: PC=0x"
+                                + Long.toHexString(handlerPc));
+                for (int i = 0; i < 4 && registers[10] != 1; i++) {
+                    board.getCpu().getDebugInterface().step();
+                }
+                require(registers[10] == 1, "machine trap handler completed");
+            } else {
+                require(board.getCpu().getDebugInterface().getProgramCounter() == loopPc,
+                        "disabled MSIP leaves execution at the interrupted loop");
+                require(registers[10] == 0, "disabled MSIP did not execute the trap handler");
+            }
+
+            final InterruptSnapshot snapshot = new InterruptSnapshot(
+                    registers.clone(),
+                    board.getCpu().getDebugInterface().getProgramCounter(),
+                    board.getCpu().getInstructionsRetired(),
+                    readLongField("mcycle", board.getCpu()),
+                    readIntField("cycleDebt", board.getCpu()),
+                    board.getCpu().getRaisedInterrupts());
+            board.getCpu().lowerInterrupts(R5.MSIP_MASK);
+            return snapshot;
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    private static int encodeCsrrw(final int csr, final int rs1) {
+        return (csr << 20) | (rs1 << 15) | (1 << 12) | 0x73;
+    }
+
+    private static int encodeCsrrs(final int rd, final int csr) {
+        return (csr << 20) | (2 << 12) | (rd << 7) | 0x73;
+    }
+
+    private static void requireInterruptSnapshotsEqual(final InterruptSnapshot reference,
+                                                       final InterruptSnapshot accelerated,
+                                                       final String scenario) {
+        require(Arrays.equals(reference.registers(), accelerated.registers()),
+                scenario + " integer registers differ: reference=" + Arrays.toString(reference.registers())
+                        + " native=" + Arrays.toString(accelerated.registers()));
+        require(reference.pc() == accelerated.pc(),
+                scenario + " PC mismatch: reference=0x" + Long.toHexString(reference.pc())
+                        + " native=0x" + Long.toHexString(accelerated.pc()));
+        require(reference.retired() == accelerated.retired(),
+                scenario + " minstret mismatch: reference=" + reference.retired()
+                        + " native=" + accelerated.retired());
+        require(reference.mcycle() == accelerated.mcycle(),
+                scenario + " mcycle mismatch: reference=" + reference.mcycle()
+                        + " native=" + accelerated.mcycle());
+        require(reference.cycleDebt() == accelerated.cycleDebt(),
+                scenario + " cycleDebt mismatch: reference=" + reference.cycleDebt()
+                        + " native=" + accelerated.cycleDebt());
+        require(reference.pending() == accelerated.pending(),
+                scenario + " mip mismatch: reference=0x" + Integer.toHexString(reference.pending())
+                        + " native=0x" + Integer.toHexString(accelerated.pending()));
     }
 
     private static NativeRv64Dbt readNativeEngine(final NativeR5Cpu cpu) throws Exception {
@@ -217,6 +352,10 @@ public final class NativeSednaCpuDifferential {
         } catch (final ReflectiveOperationException error) {
             throw new AssertionError("Unable to inspect Sedna " + name, error);
         }
+    }
+
+    private record InterruptSnapshot(long[] registers, long pc, long retired,
+                                     long mcycle, int cycleDebt, int pending) {
     }
 
     private record Snapshot(long[] registers, long pc, long retired, long dataWord,
