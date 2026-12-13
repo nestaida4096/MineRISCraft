@@ -74,6 +74,7 @@ public final class NativeSednaCpuDifferential {
         verifySednaVmOptInDiagnostics();
         verifyMineRiscraftRuntimeWorkloadParity();
         verifyNativeRuntimeLifecycle();
+        verifyPrivilegeAndSv39InterpreterHandoff();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -613,6 +614,152 @@ public final class NativeSednaCpuDifferential {
      * performs RAM stores/loads and an MMIO UART read, forcing a precise
      * Native-to-Interpreter handoff before reaching WFI.
      */
+
+    /**
+     * Exercises MPRV, SATP/SFENCE.VMA, MRET, SRET, Sv39 S/U mappings and a U-mode
+     * ECALL trap through Sedna while the Native adapter is enabled. Native must
+     * execute only the initial M-mode physical-RAM prefix, then yield every
+     * privileged/MMU-sensitive boundary to the reference interpreter.
+     */
+    private static void verifyPrivilegeAndSv39InterpreterHandoff() throws Exception {
+        final PrivilegeSnapshot reference = runPrivilegeAndSv39Scenario(false);
+        final PrivilegeSnapshot accelerated = runPrivilegeAndSv39Scenario(true);
+        requireRegistersEqual(reference.registers(), accelerated.registers(),
+                "Sv39 S/U privilege-transition architectural registers");
+        require(reference.pc() == accelerated.pc(),
+                "Sv39 privilege-transition PC differs: reference=0x"
+                        + Long.toHexString(reference.pc()) + " native=0x"
+                        + Long.toHexString(accelerated.pc()));
+        require(reference.retired() == accelerated.retired(),
+                "Sv39 privilege-transition retired count differs");
+        require(reference.mcycle() == accelerated.mcycle(),
+                "Sv39 privilege-transition mcycle differs");
+        require(reference.cycleDebt() == accelerated.cycleDebt(),
+                "Sv39 privilege-transition cycle debt differs");
+        require(reference.privilege() == 0 && accelerated.privilege() == 0,
+                "U-mode ECALL must return to U-mode after the M-mode trap handler");
+        require(reference.satp() == accelerated.satp()
+                        && (accelerated.satp() >>> 60) == 8,
+                "both engines must retain the same Sv39 SATP state");
+        require(reference.mcause() == 8 && accelerated.mcause() == 8,
+                "U-mode ECALL must be delivered as machine cause 8");
+        require(accelerated.registers()[5] == 42 && accelerated.registers()[7] == 99
+                        && accelerated.registers()[9] == 1 && accelerated.registers()[11] == 77,
+                "S-mode, U-mode, and M-mode trap-handler code must all complete");
+        require(accelerated.registers()[12] == 0x4000133702a00293L,
+                "MPRV S-mode load must translate through Sv39 to the mapped physical code page");
+        require(accelerated.nativeRuns() > 0 && accelerated.nativeRetired() > 0,
+                "Native must execute the initial safe M-mode physical-RAM prefix");
+        require(accelerated.fallbacks() > 0,
+                "CSR, SFENCE.VMA, MRET/SRET, MPRV, S/U-mode, and trap boundaries must fall back");
+    }
+
+    private static PrivilegeSnapshot runPrivilegeAndSv39Scenario(final boolean nativeCpu) throws Exception {
+        final PhysicalMemory ram = Memory.create(0x10000);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map privilege/Sv39 test RAM");
+            board.getCpu().setXLEN(R5.XLEN_64);
+
+            // Three-level Sv39 page tables:
+            // VA 0x40000000 -> supervisor RX page at PA 0x80004000 (U=0).
+            // VA 0x40001000 -> user RX page at PA 0x80005000 (U=1).
+            final ByteBuffer pte = ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            pte.putLong((0x80002L << 10) | 0x1L).flip();
+            ram.store(0x1008, pte);
+            pte.clear();
+            pte.putLong((0x80003L << 10) | 0x1L).flip();
+            ram.store(0x2000, pte);
+            pte.clear();
+            pte.putLong((0x80004L << 10) | 0xcfL).flip();
+            ram.store(0x3000, pte);
+            pte.clear();
+            pte.putLong((0x80005L << 10) | 0xdfL).flip();
+            ram.store(0x3008, pte);
+
+            final ByteBuffer boot = ByteBuffer.allocate(0x100).order(ByteOrder.LITTLE_ENDIAN);
+            boot.putInt(0x80000137); // lui x2,0x80000
+            boot.putInt(0x02011113); // slli x2,x2,32 -> SATP Sv39 mode bit
+            boot.putInt(0x000801b7); // lui x3,0x80 -> PPN high bits
+            boot.putInt(0x00118193); // addi x3,x3,1 -> root PPN 0x80001
+            boot.putInt(encodeR(0, 3, 2, 6, 2, 0x33)); // or x2,x2,x3
+            boot.putInt(encodeCsrrw(0x180, 2)); // csrw satp,x2
+            boot.putInt(0x12000073); // sfence.vma x0,x0
+            boot.putInt(0x00000417); // auipc x8,0 at PC 0x8000001c
+            boot.putInt(0x000064b7); // lui x9,6
+            boot.putInt(encodeI(-28, 9, 0, 9, 0x13)); // addi x9,x9,-28
+            boot.putInt(encodeR(0, 9, 8, 0, 8, 0x33)); // add x8,x8,x9 -> PA 0x80006000
+            boot.putInt(encodeCsrrw(0x305, 8)); // csrw mtvec,x8
+            boot.putInt(0x40000237); // lui x4,0x40000 -> virtual S-mode entry
+            boot.putInt(encodeCsrrw(0x341, 4)); // csrw mepc,x4
+            boot.putInt(0x000210b7); // lui x1,0x21
+            boot.putInt(encodeI(-2048, 1, 0, 1, 0x13)); // x1=MPP(S)|MPRV
+            boot.putInt(encodeCsrrw(0x300, 1)); // csrw mstatus,x1
+            boot.putInt(encodeI(0, 4, 3, 12, 0x03)); // ld x12,0(x4), MPRV S-mode translation
+            boot.putInt(0x30200073); // mret -> S-mode Sv39 virtual address
+            boot.flip();
+            ram.store(0, boot);
+
+            final ByteBuffer supervisor = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            supervisor.putInt(encodeI(42, 0, 0, 5, 0x13)); // addi x5,x0,42
+            supervisor.putInt(0x40001337); // lui x6,0x40001 -> U-mode entry
+            supervisor.putInt(encodeCsrrw(0x141, 6)); // csrw sepc,x6
+            supervisor.putInt(0x10200073); // sret -> U-mode
+            supervisor.flip();
+            ram.store(0x4000, supervisor);
+
+            final ByteBuffer user = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            user.putInt(encodeI(99, 0, 0, 7, 0x13)); // addi x7,x0,99
+            user.putInt(0x00000073); // ecall -> M-mode trap
+            user.putInt(encodeI(77, 0, 0, 11, 0x13)); // addi x11,x0,77 after mret
+            user.putInt(0x0000006f); // jal x0,0
+            user.flip();
+            ram.store(0x5000, user);
+
+            final ByteBuffer trap = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+            trap.putInt(encodeCsrrs(8, 0x342)); // csrrs x8,mcause,x0
+            trap.putInt(encodeI(1, 0, 0, 9, 0x13)); // addi x9,x0,1
+            trap.putInt(encodeCsrrs(10, 0x341)); // csrrs x10,mepc,x0
+            trap.putInt(encodeI(4, 10, 0, 10, 0x13)); // addi x10,x10,4
+            trap.putInt(encodeCsrrw(0x341, 10)); // csrw mepc,x10
+            trap.putInt(0x30200073); // mret -> resume U-mode after ecall
+            trap.flip();
+            ram.store(0x6000, trap);
+
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.step(256);
+
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters().clone();
+            final int privilege = readIntField("priv", board.getCpu());
+            final long satp = readLongField("satp", board.getCpu());
+            final long mcause = readLongField("mcause", board.getCpu());
+            if (!nativeCpu) {
+                return new PrivilegeSnapshot(registers,
+                        board.getCpu().getDebugInterface().getProgramCounter(),
+                        board.getCpu().getInstructionsRetired(),
+                        readLongField("mcycle", board.getCpu()),
+                        readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
+                        0, 0, 0);
+            }
+
+            final NativeR5Cpu.NativeExecutionMetrics metrics =
+                    ((NativeR5Cpu) board.getCpu()).executionMetrics();
+            return new PrivilegeSnapshot(registers,
+                    board.getCpu().getDebugInterface().getProgramCounter(),
+                    board.getCpu().getInstructionsRetired(),
+                    readLongField("mcycle", board.getCpu()),
+                    readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
+                    metrics.nativeRunCount(), metrics.nativeInstructionsRetired(),
+                    metrics.interpreterFallbackCount());
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
     private static void verifyMineRiscraftRuntimeWorkloadParity() throws Exception {
         final RuntimeWorkloadSnapshot reference = runMineRiscraftRuntimeWorkload(false);
         final RuntimeWorkloadSnapshot accelerated = runMineRiscraftRuntimeWorkload(true);
@@ -2110,6 +2257,11 @@ public final class NativeSednaCpuDifferential {
         } catch (final ReflectiveOperationException error) {
             throw new AssertionError("Unable to inspect Sedna " + name, error);
         }
+    }
+
+    private record PrivilegeSnapshot(long[] registers, long pc, long retired, long mcycle,
+                                     int cycleDebt, int privilege, long satp, long mcause,
+                                     long nativeRuns, long nativeRetired, long fallbacks) {
     }
 
     private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt,
