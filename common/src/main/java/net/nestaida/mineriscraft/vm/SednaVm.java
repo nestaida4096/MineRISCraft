@@ -61,6 +61,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private FirmwareFlashDevice firmwareVariables;
     private boolean firmwareInstalled;
     private boolean bootStarted;
+    private volatile boolean executionPaused;
+    private long executionResetCount;
     private boolean closed;
     private long executionBatches;
     private long executionNanos;
@@ -395,6 +397,49 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return virtioBlock != null;
     }
 
+    /**
+     * Pauses scheduler-driven execution at the next completed instruction batch.
+     * The guest remains registered and can be resumed without rebuilding its devices.
+     */
+    public synchronized void pauseExecution() {
+        ensureOpen();
+        executionPaused = true;
+    }
+
+    /** Resumes a guest paused through {@link #pauseExecution()}. */
+    public synchronized void resumeExecution() {
+        ensureOpen();
+        executionPaused = false;
+    }
+
+    public synchronized boolean isExecutionPaused() {
+        ensureOpen();
+        return executionPaused;
+    }
+
+    /**
+     * Performs a board-level hard CPU/device reset while preserving mapped RAM and
+     * attached platform devices. The normal Sedna boot trampoline and DTB are rebuilt.
+     */
+    public synchronized void resetExecution() {
+        ensureOpen();
+        try {
+            board.reset();
+            board.initialize(RAM_BASE);
+            board.setRunning(true);
+            bootStarted = false;
+            executionPaused = false;
+            executionResetCount = Math.addExact(executionResetCount, 1L);
+        } catch (MemoryAccessException | RuntimeException exception) {
+            throw new IllegalStateException("Could not reset the guest virtual platform.", exception);
+        }
+    }
+
+    public synchronized long executionResetCount() {
+        ensureOpen();
+        return executionResetCount;
+    }
+
     @Override
     public synchronized VmExecutionScheduler.BatchResult executeInstructions(int maximumInstructions) {
         if (maximumInstructions < 1) {
@@ -402,6 +447,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         }
         if (closed || !board.isRunning()) {
             return new VmExecutionScheduler.BatchResult(0, true);
+        }
+        if (executionPaused) {
+            return new VmExecutionScheduler.BatchResult(0, false);
         }
 
         bootStarted = true;
