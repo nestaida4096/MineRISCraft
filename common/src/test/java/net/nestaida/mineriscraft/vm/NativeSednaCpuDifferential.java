@@ -75,6 +75,7 @@ public final class NativeSednaCpuDifferential {
         verifyMineRiscraftRuntimeWorkloadParity();
         verifyNativeRuntimeLifecycle();
         verifyPrivilegeAndSv39InterpreterHandoff();
+        verifyNativePrivilegeGate();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -767,6 +768,59 @@ public final class NativeSednaCpuDifferential {
                     readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
                     dataPte, metrics.nativeRunCount(), metrics.nativeInstructionsRetired(),
                     metrics.interpreterFallbackCount(), metrics.lastExitReason());
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+
+    /** Native eligibility must reject S/U mode and MPRV, but not a dormant SATP in M-mode. */
+    private static void verifyNativePrivilegeGate() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map privilege-gate RAM");
+            final ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0x00500093); // addi x1,x0,5
+            code.putInt(0xffdff06f); // jal x0,-4
+            code.flip();
+            ram.store(0, code);
+
+            final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+            cpu.setXLEN(R5.XLEN_64);
+            cpu.getDebugInterface().setProgramCounter(RAM_BASE);
+            writeIntField("priv", cpu, R5.PRIVILEGE_M);
+            writeLongField("mstatus", cpu, 0);
+            writeLongField("cycleLimit", cpu, 1);
+            require(cpu.tryStepNative(),
+                    "RV64 M-mode with MPRV clear enters the Native physical-RAM subset");
+            require(cpu.getDebugInterface().getGeneralRegisters()[1] == 5,
+                    "Native M-mode prefix commits the expected register result");
+
+            // SATP is ignored by M-mode instruction/data accesses while MPRV is clear.
+            writeLongField("satp", cpu, 0x8000000000080001L);
+            cpu.getDebugInterface().setProgramCounter(RAM_BASE + 4);
+            writeLongField("cycleLimit", cpu, 2);
+            require(cpu.tryStepNative(),
+                    "M-mode remains physical when SATP contains an Sv39 root");
+            final long nativeRunsBeforeFallback = cpu.executionMetrics().nativeRunCount();
+
+            writeIntField("priv", cpu, R5.PRIVILEGE_S);
+            require(!cpu.tryStepNative(), "S-mode must always use Sedna's interpreter");
+            writeIntField("priv", cpu, R5.PRIVILEGE_U);
+            require(!cpu.tryStepNative(), "U-mode must always use Sedna's interpreter");
+            writeIntField("priv", cpu, R5.PRIVILEGE_M);
+            writeLongField("mstatus", cpu, 1L << 17); // MPRV=1
+            require(!cpu.tryStepNative(), "M-mode with MPRV set must use Sedna's interpreter");
+
+            final NativeR5Cpu.NativeExecutionMetrics metrics = cpu.executionMetrics();
+            require(metrics.nativeRunCount() == nativeRunsBeforeFallback,
+                    "S/U and MPRV rejection must not invoke the Native engine");
+            require(metrics.interpreterFallbackCount() >= 3,
+                    "S/U and MPRV rejection must be visible in fallback diagnostics");
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
@@ -2259,6 +2313,16 @@ public final class NativeSednaCpuDifferential {
             final Field field = R5CPUBase.class.getDeclaredField(name);
             field.setAccessible(true);
             field.setInt(target, value);
+        } catch (final ReflectiveOperationException error) {
+            throw new AssertionError("Unable to update Sedna " + name, error);
+        }
+    }
+
+    private static void writeLongField(final String name, final Object target, final long value) {
+        try {
+            final Field field = R5CPUBase.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setLong(target, value);
         } catch (final ReflectiveOperationException error) {
             throw new AssertionError("Unable to update Sedna " + name, error);
         }
