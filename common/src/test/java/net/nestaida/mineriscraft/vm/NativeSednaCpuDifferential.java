@@ -383,8 +383,16 @@ public final class NativeSednaCpuDifferential {
                             + " native=" + accelerated.cycleDebt());
             require(accelerated.registers()[10] == (fetchBoundary ? 1 : 2),
                     scenario + " trap handler observes the expected mcause");
-            require(accelerated.registers()[11] == (fetchBoundary ? RAM_BASE + 4094 : 0xffffffffL),
-                    scenario + " trap handler observes the expected mtval");
+            // RISC-V permits mtval to be zero for illegal-instruction exceptions.
+            // Sedna's interpreter uses zero for that case; instruction access faults
+            // still report the faulting address.
+            final long expectedInterpreterMtval = fetchBoundary ? RAM_BASE + 4094 : 0;
+            require(reference.registers()[11] == expectedInterpreterMtval,
+                    scenario + " interpreter trap handler observes the expected mtval: 0x"
+                            + Long.toHexString(reference.registers()[11]));
+            require(accelerated.registers()[11] == expectedInterpreterMtval,
+                    scenario + " native fallback trap handler observes the interpreter mtval: 0x"
+                            + Long.toHexString(accelerated.registers()[11]));
             require(accelerated.registers()[12] == (fetchBoundary ? RAM_BASE + 4094 : RAM_BASE + 0x20),
                     scenario + " trap handler observes the exact mepc");
             require(accelerated.registers()[13] == 1,
@@ -452,8 +460,10 @@ public final class NativeSednaCpuDifferential {
                     "interpreter trap handler completes after unsupported/fetch fault");
             require(registers[10] == (fetchBoundary ? 1 : 2),
                     "interpreter delivers the expected instruction fault cause");
-            require(registers[11] == (fetchBoundary ? faultPc : 0xffffffffL),
-                    "interpreter delivers the expected instruction fault value");
+            final long expectedInterpreterMtval = fetchBoundary ? faultPc : 0;
+            require(registers[11] == expectedInterpreterMtval,
+                    "interpreter delivers the expected instruction fault value: 0x"
+                            + Long.toHexString(registers[11]));
             require(registers[12] == faultPc,
                     "interpreter delivers the exact instruction fault PC");
 
