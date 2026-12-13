@@ -465,11 +465,12 @@ public final class NativeSednaCpuDifferential {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.isNativeEngineAvailable(),
                         "Native engine initialized before RAM-end data fallback");
-                final NativeRv64Dbt.GuestException fault = readNativeEngine(cpu).guestException();
+                final NativeRv64Dbt.GuestException fault = cpu.lastNativeGuestException();
                 require(fault != null && fault.cause() == 5,
-                        "Native reports a precise load access fault at the RAM boundary");
+                        "Native reports a precise load access fault at the RAM boundary"
+                                + " (exit=" + cpu.lastNativeExitReason() + ", fault=" + fault + ")");
                 require(fault.pc() == RAM_BASE + 0x20 && fault.value() == RAM_BASE + 4092,
-                        "Native retains the original load PC and effective address");
+                        "Native retains the original load PC and effective address: " + fault);
             } else {
                 board.getCpu().getDebugInterface().step();
             }
