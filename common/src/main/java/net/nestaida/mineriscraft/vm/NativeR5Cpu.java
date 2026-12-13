@@ -79,10 +79,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         // The native engine consumes stop requests atomically at each run
         // boundary; do not clear the flag here, as that could erase a concurrent request.
-        // Sedna's interpreter may retire an entire trace past cycleLimit and carry
-        // the excess as cycleDebt. Do not clamp the native instruction budget to
-        // the remaining scheduler cycles: that would force an artificial exact-budget
-        // exit and make Native/interpreter scheduler progress diverge.
+        // Keep multi-block execution inside Sedna's current scheduler window. This preserves
+        // interrupt arbitration and cycleDebt semantics while still avoiding a JNI re-entry
+        // at every guest branch/jump.
+        final long nativeBudget = Math.min(MAX_NATIVE_BATCH, remaining);
         final long executed;
         nativeExecutionActive = true;
         try {
@@ -91,7 +91,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             // re-enters JNI once per iteration. run() still checks the atomic stop request
             // at every guest instruction, and exits on budget exhaustion, guest exceptions,
             // code writes, FENCE.I, atomics, or other precise DBT boundaries.
-            executed = dbt.run(MAX_NATIVE_BATCH);
+            executed = dbt.run(nativeBudget);
         } finally {
             nativeExecutionActive = false;
         }
