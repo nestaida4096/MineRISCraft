@@ -277,6 +277,51 @@ entire interpreter trace while Native deliberately yields at each basic block.
 Do not compare `cycleDebt` as if it were architectural state; validate its
 payment/overshoot accounting instead.
 
+## MineRISCraft runtime integration and lifecycle
+
+MineRISCraft's `VmRuntimeManager` exposes scheduler-boundary lifecycle operations:
+`pauseGuest`, `resumeGuest` and `resetGuest`. Pause leaves the guest registered and
+returns zero retired instructions for subsequent scheduler slices until resumed.
+Reset is serialized against the scheduler, performs Sedna's hard CPU/device reset,
+rebuilds the boot trampoline and DTB, and preserves the VM identity, RAM allocation
+and attached platform devices. NativeR5Cpu invalidates translated code and
+reservation state when Sedna resets the CPU.
+
+`GuestInfo` reports whether a guest is paused, how many runtime resets have
+occurred, and the current Native execution snapshot. The snapshot includes opt-in
+state, engine availability, hook/run counts, Native retired instructions,
+interpreter fallback count/rate, current/peak translated blocks, the last Native
+exit reason and precise last guest-fault PC/value/cause (or -1 when there is no
+captured fault). These are observational diagnostics and do not change guest
+architectural state.
+
+The `testNativeSednaCpu` integration harness now also drives a platform-facing
+guest workload through `VmRuntimeManager.tick` in both default Interpreter and
+opt-in Native configurations. The workload performs RAM store/load operations,
+accesses the 16550A UART MMIO window (requiring Native fallback), and reaches WFI.
+It compares all integer registers, PC, retired count and RAM side effects, and
+checks Native execution/fallback/cache diagnostics. A separate Native lifecycle
+scenario spans 128 scheduler intervals, then verifies pause, resume, hard reset,
+and continued execution after Sedna delivers a guest breakpoint exception and
+the debugger redirects execution to a known continuation.
+
+This is a MineRISCraft platform/runtime integration workload, not a claim that a
+complete Minecraft gameplay session or arbitrary guest OS has been validated.
+The interpreter remains the default when `mineriscraft.nativeDbt` is absent or
+false; Native remains opt-in.
+
+For a reproducible sibling composite checkout, run from the MineRISCraft root:
+
+```bash
+./gradlew --no-daemon clean :common:verifySednaCompositeBuild \
+  :common:compileJava :fabric:compileJava :neoforge:compileJava
+```
+
+The explicit composite check verifies that `-PsednaDir` (default `../sedna`)
+contains a Git checkout on `feature/mineriscraft-cpu-factory-2.1.0` and that
+`settings.gradle` substitutes `li.cil.sedna:sedna` with the local included build.
+The Native integration harness additionally runs through `:common:testNativeSednaCpu`.
+
 ## Native packaging
 
 The CMake target emits libmineriscraft_rv64_dbt.so on Linux and the matching
