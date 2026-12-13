@@ -114,6 +114,13 @@ tasks.register("benchmarkVmTraceProfile", JavaExec) {
 }
 
 /*
+ * Visual Studio generators place DLLs under the selected configuration folder;
+ * single-configuration generators place them directly in native/build.
+ */
+def nativeRuntimeDirectory = new File(rootProject.projectDir,
+        "native/build" + (System.getProperty("os.name").toLowerCase().contains("windows") ? "/Release" : ""))
+
+/*
  * Native DBT is opt-in. Ordinary Minecraft/Java builds and the Sedna fallback
  * must not require CMake, LLVM, or a native compiler.
  */
@@ -134,7 +141,7 @@ tasks.register("buildNativeDbt", Exec) {
     description = "Builds the opt-in native RV64 DBT and its C ABI shared library."
     dependsOn tasks.named("configureNativeDbt")
     workingDir rootProject.projectDir
-    commandLine "cmake", "--build", "native/build", "--parallel"
+    commandLine "cmake", "--build", "native/build", "--config", "Release", "--parallel"
 }
 
 tasks.register("testNativeDbt", Exec) {
@@ -142,7 +149,7 @@ tasks.register("testNativeDbt", Exec) {
     description = "Runs the native DBT CTest suite."
     dependsOn tasks.named("buildNativeDbt")
     workingDir rootProject.projectDir
-    commandLine "ctest", "--test-dir", "native/build", "--output-on-failure"
+    commandLine "ctest", "--test-dir", "native/build", "-C", "Release", "--output-on-failure"
 }
 
 
@@ -168,7 +175,7 @@ tasks.register("benchmarkVmParityNative", JavaExec) {
     mainClass = "net.nestaida.mineriscraft.vm.SednaVmParityBenchmark"
     jvmArgs "-Dmineriscraft.nativeDbt=true",
             "-Dmineriscraft.nativeBatch=${providers.gradleProperty('nativeBatch').getOrElse('16384')}",
-            "-Djava.library.path=${rootProject.projectDir}/native/build"
+            "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
     args providers.gradleProperty("benchmarkPath").getOrElse("--sedna"),
             providers.gradleProperty("benchmarkWorkload").getOrElse("--integer"),
             providers.gradleProperty("benchmarkWarmup").getOrElse("1000000"),
