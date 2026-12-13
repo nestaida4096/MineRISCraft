@@ -9,6 +9,37 @@ find_package(Threads REQUIRED)
 # The JNI bridge only needs the JNI headers. Requiring the AWT component
 # unnecessarily rejects headless JDK installations used by CI/servers.
 find_package(JNI REQUIRED COMPONENTS JVM)
+
+# Some Windows LLVM binary packages retain a build-time absolute DIA SDK
+# dependency in an imported target. Resolve the installed Visual Studio DIA
+# library and repair only that stale imported-target entry.
+if(WIN32)
+    if(NOT DIA_SDK_LIB_DIR)
+        message(FATAL_ERROR "DIA_SDK_LIB_DIR must point to the installed Visual Studio DIA SDK lib/amd64 directory.")
+    endif()
+    find_library(MINERISCRAFT_DIA_GUIDS_LIBRARY
+        NAMES diaguids
+        PATHS "${DIA_SDK_LIB_DIR}"
+        NO_DEFAULT_PATH)
+    if(NOT MINERISCRAFT_DIA_GUIDS_LIBRARY)
+        message(FATAL_ERROR "diaguids.lib was not found under DIA_SDK_LIB_DIR='${DIA_SDK_LIB_DIR}'.")
+    endif()
+    get_property(_llvm_imported_targets DIRECTORY PROPERTY IMPORTED_TARGETS)
+    foreach(_llvm_target IN LISTS _llvm_imported_targets)
+        get_target_property(_llvm_links ${_llvm_target} INTERFACE_LINK_LIBRARIES)
+        if(_llvm_links)
+            string(REPLACE "\\DIA SDK\\lib\\amd64\\diaguids.lib"
+                "${MINERISCRAFT_DIA_GUIDS_LIBRARY}" _llvm_links_fixed "${_llvm_links}")
+            string(REPLACE "/DIA SDK/lib/amd64/diaguids.lib"
+                "${MINERISCRAFT_DIA_GUIDS_LIBRARY}" _llvm_links_fixed "${_llvm_links_fixed}")
+            if(NOT _llvm_links_fixed STREQUAL _llvm_links)
+                set_property(TARGET ${_llvm_target} PROPERTY
+                    INTERFACE_LINK_LIBRARIES "${_llvm_links_fixed}")
+                message(STATUS "Repaired stale DIA SDK dependency on ${_llvm_target}: ${MINERISCRAFT_DIA_GUIDS_LIBRARY}")
+            endif()
+        endif()
+    endforeach()
+endif()
 if(LLVM_PACKAGE_VERSION VERSION_LESS 18)
     message(FATAL_ERROR "MineRISCraft native DBT requires LLVM 18 or newer.")
 endif()
