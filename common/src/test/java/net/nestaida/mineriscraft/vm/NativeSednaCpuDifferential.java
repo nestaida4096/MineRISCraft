@@ -383,10 +383,10 @@ public final class NativeSednaCpuDifferential {
                             + " native=" + accelerated.cycleDebt());
             require(accelerated.registers()[10] == (fetchBoundary ? 1 : 2),
                     scenario + " trap handler observes the expected mcause");
-            // RISC-V permits mtval to be zero for illegal-instruction exceptions.
-            // Sedna's interpreter uses zero for that case; instruction access faults
-            // still report the faulting address.
-            final long expectedInterpreterMtval = fetchBoundary ? RAM_BASE + 4094 : 0;
+            // Sedna's RV64 interpreter records the illegal instruction bits in mtval.
+            // The 32-bit 0xffffffff encoding is sign-extended to the XLEN-wide CSR;
+            // instruction access faults report the faulting address.
+            final long expectedInterpreterMtval = fetchBoundary ? RAM_BASE + 4094 : -1L;
             require(reference.registers()[11] == expectedInterpreterMtval,
                     scenario + " interpreter trap handler observes the expected mtval: 0x"
                             + Long.toHexString(reference.registers()[11]));
@@ -460,7 +460,9 @@ public final class NativeSednaCpuDifferential {
                     "interpreter trap handler completes after unsupported/fetch fault");
             require(registers[10] == (fetchBoundary ? 1 : 2),
                     "interpreter delivers the expected instruction fault cause");
-            final long expectedInterpreterMtval = fetchBoundary ? faultPc : 0;
+            // Sedna's RV64 interpreter sign-extends the illegal 32-bit instruction
+            // value when writing the XLEN-wide mtval CSR.
+            final long expectedInterpreterMtval = fetchBoundary ? faultPc : -1L;
             require(registers[11] == expectedInterpreterMtval,
                     "interpreter delivers the expected instruction fault value: 0x"
                             + Long.toHexString(registers[11]));
