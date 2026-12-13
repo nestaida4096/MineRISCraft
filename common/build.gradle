@@ -167,12 +167,14 @@ tasks.register("benchmarkVmParityNative", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.SednaVmParityBenchmark"
     jvmArgs "-Dmineriscraft.nativeDbt=true",
+            "-Dmineriscraft.nativeBatch=${providers.gradleProperty('nativeBatch').getOrElse('16384')}",
             "-Djava.library.path=${rootProject.projectDir}/native/build"
     args providers.gradleProperty("benchmarkPath").getOrElse("--sedna"),
             providers.gradleProperty("benchmarkWorkload").getOrElse("--integer"),
             providers.gradleProperty("benchmarkWarmup").getOrElse("1000000"),
             providers.gradleProperty("benchmarkInstructions").getOrElse("10000000"),
-            providers.gradleProperty("benchmarkBatch").getOrElse("250000")
+            providers.gradleProperty("benchmarkBatch").getOrElse("250000"),
+            providers.gradleProperty("benchmarkSamples").getOrElse("7")
 }
 
 
