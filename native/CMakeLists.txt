@@ -20,8 +20,15 @@ add_definitions(${LLVM_DEFINITIONS})
 add_library(mineriscraft_rv64_dbt STATIC src/rv64_dbt.cpp)
 target_compile_features(mineriscraft_rv64_dbt PUBLIC cxx_std_20)
 target_include_directories(mineriscraft_rv64_dbt PUBLIC include)
-llvm_map_components_to_libnames(LLVM_LIBS Core OrcJIT ExecutionEngine RuntimeDyld native Passes Support)
-target_link_libraries(mineriscraft_rv64_dbt PRIVATE ${LLVM_LIBS})
+# Prefer LLVM's monolithic shared library when the package exports it.
+# This avoids leaking static LLVM's platform-specific DIA SDK link dependency
+# into every consumer (including the JNI DLL and native tests) on Windows.
+if(TARGET LLVM)
+    target_link_libraries(mineriscraft_rv64_dbt PRIVATE LLVM)
+else()
+    llvm_map_components_to_libnames(LLVM_LIBS Core OrcJIT ExecutionEngine RuntimeDyld native Passes Support)
+    target_link_libraries(mineriscraft_rv64_dbt PRIVATE ${LLVM_LIBS})
+endif()
 set_target_properties(mineriscraft_rv64_dbt PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     OUTPUT_NAME mineriscraft_rv64_dbt_core)
