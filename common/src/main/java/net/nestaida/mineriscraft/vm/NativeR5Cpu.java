@@ -48,7 +48,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         // scheduler boundary: invalidate translations so RAM writes/DMA from the previous
         // device phase cannot leave stale translated code behind.
         if (lastCycleLimit != cycleLimit) {
-            dbt.invalidateAllCode();
+            dbt.invalidateCodeTranslations();
             lastCycleLimit = cycleLimit;
         }
         if (invalidateBeforeNextRun) {
