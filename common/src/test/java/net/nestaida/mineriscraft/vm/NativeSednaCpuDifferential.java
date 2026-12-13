@@ -503,7 +503,10 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
-    private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt) {\n    }\n\n    private record InterruptSnapshot(long[] registers, long pc, long retired,
+    private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt) {
+    }
+
+    private record InterruptSnapshot(long[] registers, long pc, long retired,
                                      long mcycle, int cycleDebt, int pending) {
     }
 
