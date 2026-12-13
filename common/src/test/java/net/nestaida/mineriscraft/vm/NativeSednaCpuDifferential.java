@@ -645,8 +645,8 @@ public final class NativeSednaCpuDifferential {
         require(reference.mcause() == 8 && accelerated.mcause() == 8,
                 "U-mode ECALL must be delivered as machine cause 8");
         require(reference.dataPte() == accelerated.dataPte()
-                        && (accelerated.dataPte() & 0x80L) != 0,
-                "U-mode store must set the Sv39 leaf PTE dirty bit identically");
+                        && (accelerated.dataPte() & 0xc0L) == 0xc0L,
+                "U-mode store must set both Sv39 leaf PTE accessed and dirty bits identically");
         require(accelerated.registers()[5] == 42 && accelerated.registers()[7] == 99
                         && accelerated.registers()[9] == 1 && accelerated.registers()[11] == 77,
                 "S-mode, U-mode, and M-mode trap-handler code must all complete");
@@ -685,7 +685,7 @@ public final class NativeSednaCpuDifferential {
             pte.putLong((0x80005L << 10) | 0x5bL).flip();
             ram.store(0x3008, pte);
             pte.clear();
-            pte.putLong((0x80007L << 10) | 0x57L).flip(); // U-mode RW data page, D initially clear.
+            pte.putLong((0x80007L << 10) | 0x17L).flip(); // U-mode RW data page, A/D initially clear.
             ram.store(0x3010, pte);
 
             final ByteBuffer boot = ByteBuffer.allocate(0x100).order(ByteOrder.LITTLE_ENDIAN);
