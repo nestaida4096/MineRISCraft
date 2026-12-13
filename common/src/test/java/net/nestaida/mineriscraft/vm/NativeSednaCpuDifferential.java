@@ -746,13 +746,14 @@ public final class NativeSednaCpuDifferential {
                 vm.debugInterface().step();
                 vm.debugInterface().step();
                 vm.debugInterface().setProgramCounter(RAM_BASE + 8);
+                final long nativeRunsBeforeRecovery = vm.nativeExecutionMetrics().nativeRunCount();
                 final VmExecutionScheduler.TickResult recovered = manager.tick(131, 64);
                 require(recovered.failures().isEmpty() && recovered.haltedGuests().isEmpty()
                                 && vm.generalRegisters()[1] == 42 && vm.generalRegisters()[2] == 7,
                         "runtime guest resumes at a debugger-selected continuation after exception delivery");
                 final VmRuntimeManager.GuestInfo afterRecovery =
                         manager.getGuestInfo(guestId).orElseThrow();
-                require(afterRecovery.nativeExecutionMetrics().nativeRunCount() > 0
+                require(afterRecovery.nativeExecutionMetrics().nativeRunCount() > nativeRunsBeforeRecovery
                                 && afterRecovery.resetCount() == 1,
                         "Native execution and lifecycle diagnostics remain available after recovery");
             }
