@@ -43,6 +43,15 @@ int main() try {
         mcrv64_dbt_destroy(dbt);
         throw std::runtime_error(error);
     }
+    // The scheduler-specific C entry point yields after a single JAL block,
+    // while the general C entry point above retains its budgeted multi-block run.
+    state.pc = base + 4;
+    state.retired = 0;
+    status = mcrv64_dbt_run_scheduler_block(dbt, &state, 256, &executed, error, sizeof(error));
+    require(status == 0 && executed == 1 && state.retired == 1
+            && state.pc == base, "C ABI scheduler block yield");
+    state.pc = base;
+    state.retired = 0;
     require(executed == 2 && state.retired == 2, "C ABI exact retired count");
     require(state.x[1] == 7 && state.pc == base, "C ABI architectural state");
     require(mcrv64_dbt_cached_blocks(dbt) == 1, "C ABI translation cache");
