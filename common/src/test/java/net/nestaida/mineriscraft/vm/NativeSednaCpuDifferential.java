@@ -657,6 +657,8 @@ public final class NativeSednaCpuDifferential {
                 "Native must execute the initial safe M-mode physical-RAM prefix");
         require(accelerated.fallbacks() > 0,
                 "CSR, SFENCE.VMA, MRET/SRET, MPRV, S/U-mode, and trap boundaries must fall back");
+        require("INTERPRETER_REQUIRED".equals(accelerated.lastExitReason()),
+                "privileged SYSTEM instructions must produce an explicit interpreter-required exit");
     }
 
     private static PrivilegeSnapshot runPrivilegeAndSv39Scenario(final boolean nativeCpu) throws Exception {
@@ -753,7 +755,7 @@ public final class NativeSednaCpuDifferential {
                         board.getCpu().getInstructionsRetired(),
                         readLongField("mcycle", board.getCpu()),
                         readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
-                        dataPte, 0, 0, 0);
+                        dataPte, 0, 0, 0, "DISABLED");
             }
 
             final NativeR5Cpu.NativeExecutionMetrics metrics =
@@ -764,7 +766,7 @@ public final class NativeSednaCpuDifferential {
                     readLongField("mcycle", board.getCpu()),
                     readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
                     dataPte, metrics.nativeRunCount(), metrics.nativeInstructionsRetired(),
-                    metrics.interpreterFallbackCount());
+                    metrics.interpreterFallbackCount(), metrics.lastExitReason());
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
@@ -2274,7 +2276,8 @@ public final class NativeSednaCpuDifferential {
 
     private record PrivilegeSnapshot(long[] registers, long pc, long retired, long mcycle,
                                      int cycleDebt, int privilege, long satp, long mcause,
-                                     long dataPte, long nativeRuns, long nativeRetired, long fallbacks) {
+                                     long dataPte, long nativeRuns, long nativeRetired, long fallbacks,
+                                     String lastExitReason) {
     }
 
     private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt,
