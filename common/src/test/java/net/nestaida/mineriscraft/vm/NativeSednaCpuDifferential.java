@@ -48,7 +48,56 @@ public final class NativeSednaCpuDifferential {
         require(accelerated.retired() - accelerated.beforePatch().retired() == 1,
                 "native retires exactly one patched instruction");
 
+        verifyStopRequestDoesNotPoisonNextNativeRun();
+
         System.out.println("Native Sedna CPU differential test: PASS");
+    }
+
+    private static void verifyStopRequestDoesNotPoisonNextNativeRun() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map stop-request test RAM");
+            final ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0x00000013); // nop
+            code.putInt(0x0000006f); // jal x0, 0
+            code.flip();
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+
+            board.step(1);
+            final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+            require(cpu.isNativeEngineAvailable(), "native engine initialized before stop request");
+            final NativeRv64Dbt engine = readNativeEngine(cpu);
+            require(engine.instructionsRetired() == 1,
+                    "initial native run retires one instruction");
+
+            // No interrupt is enabled, so Sedna must fall back for the current boundary.
+            // The request still reaches the active DBT and must not remain latched forever.
+            cpu.raiseInterrupts(1);
+            board.step(1);
+            cpu.lowerInterrupts(1);
+
+            board.step(1);
+            require(engine.instructionsRetired() == 2,
+                    "native execution resumes after the stop-request fallback");
+            require(engine.exitReason() == NativeRv64Dbt.ExitReason.BUDGET_EXHAUSTED,
+                    "resumed native run exits on its instruction budget");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    private static NativeRv64Dbt readNativeEngine(final NativeR5Cpu cpu) throws Exception {
+        final Field field = NativeR5Cpu.class.getDeclaredField("dbt");
+        field.setAccessible(true);
+        return (NativeRv64Dbt) field.get(cpu);
     }
 
     private static void requireRegistersEqual(final long[] reference, final long[] accelerated,
