@@ -30,19 +30,25 @@ public final class SednaVmParityBenchmark {
         int warmup = integerArgument(args, 2, DEFAULT_WARMUP);
         int measure = integerArgument(args, 3, DEFAULT_MEASURE);
         int batch = integerArgument(args, 4, DEFAULT_BATCH);
+        int samples = integerArgument(args, 5, 7);
+        if (samples <= 0 || samples > 31) throw new IllegalArgumentException("samples must be 1..31");
         int blockSize = blockSize(workload);
         validateCounts(warmup, measure, batch, blockSize);
 
-        if ("--sedna".equals(path)) {
-            runSedna(workload, warmup, measure, batch);
-        } else if ("--mod-runtime".equals(path)) {
-            runModRuntime(workload, warmup, measure, batch);
-        } else {
+        if (!"--sedna".equals(path) && !"--mod-runtime".equals(path)) {
             throw new IllegalArgumentException("path must be --sedna or --mod-runtime");
         }
+        double[] samplesMips = new double[samples];
+        for (int i = 0; i < samples; i++) {
+            System.out.printf("sampleIndex=%d/%d%n", i + 1, samples);
+            samplesMips[i] = "--sedna".equals(path)
+                    ? runSedna(workload, warmup, measure, batch)
+                    : runModRuntime(workload, warmup, measure, batch);
+        }
+        reportStatistics(samplesMips);
     }
 
-    private static void runSedna(String workload, int warmup, int measure, int batch) {
+    private static double runSedna(String workload, int warmup, int measure, int batch) {
         VmResourceLimits limits = benchmarkLimits();
         try (SednaVm vm = new SednaVm(16, limits)) {
             prepare(vm, workload, warmup, measure);
@@ -51,12 +57,12 @@ public final class SednaVmParityBenchmark {
             long started = System.nanoTime();
             runDirect(vm, measure, batch);
             long elapsed = System.nanoTime() - started;
-            report("sedna-direct", workload, warmup, measure,
+            return report("sedna-direct", workload, warmup, measure,
                     vm.instructionsRetired() - before, elapsed, vm);
         }
     }
 
-    private static void runModRuntime(String workload, int warmup, int measure, int batch) {
+    private static double runModRuntime(String workload, int warmup, int measure, int batch) {
         VmResourceLimits limits = benchmarkLimits();
         try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
             UUID owner = UUID.randomUUID();
@@ -73,7 +79,7 @@ public final class SednaVmParityBenchmark {
             long started = System.nanoTime();
             runThroughRuntimeManager(manager, guestId, measure, batch, nextInterval);
             long elapsed = System.nanoTime() - started;
-            report("mineriscraft-runtime-manager", workload, warmup, measure,
+            return report("mineriscraft-runtime-manager", workload, warmup, measure,
                     vm.instructionsRetired() - before, elapsed, vm);
         }
     }
@@ -143,7 +149,7 @@ public final class SednaVmParityBenchmark {
         return interval;
     }
 
-    private static void report(String path, String workload, int warmup, int requested,
+    private static double report(String path, String workload, int warmup, int requested,
                                long measured, long elapsedNanos, SednaVm vm) {
         long[] actual = vm.generalRegisters();
         long total = (long) warmup + requested;
@@ -235,6 +241,28 @@ public final class SednaVmParityBenchmark {
                 nativeMetrics.peakCachedBlockCount(), nativeMetrics.lastExitReason(),
                 nativeMetrics.lastFaultPc(), nativeMetrics.lastFaultValue(),
                 nativeMetrics.lastFaultCause());
+        return mips;
+    }
+
+    private static void reportStatistics(double[] values) {
+        double[] sorted = values.clone();
+        java.util.Arrays.sort(sorted);
+        double sum = 0.0;
+        for (double value : values) sum += value;
+        double mean = sum / values.length;
+        double squared = 0.0;
+        for (double value : values) {
+            double delta = value - mean;
+            squared += delta * delta;
+        }
+        double median = values.length % 2 == 0
+                ? (sorted[values.length / 2 - 1] + sorted[values.length / 2]) / 2.0
+                : sorted[values.length / 2];
+        System.out.printf("statisticsSamples=%d%nstatisticsMeanMips=%.3f%n"
+                        + "statisticsMedianMips=%.3f%nstatisticsStdDevMips=%.3f%n"
+                        + "statisticsMinMips=%.3f%nstatisticsMaxMips=%.3f%n",
+                values.length, mean, median, Math.sqrt(squared / values.length),
+                sorted[0], sorted[sorted.length - 1]);
     }
 
     private static void verifyMixed(long[] actual, long iterations) {
