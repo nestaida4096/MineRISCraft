@@ -145,16 +145,8 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             board.setRunning(true);
 
-            // This first scheduler step also initializes the native engine. The CSR instruction
-            // is deliberately unsupported by DBT, so both CPUs execute it through Sedna.
-            board.step(1);
-            if (nativeCpu) {
-                require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
-                        "native engine initialized before interrupt injection");
-            }
-
             // Program the CSRs through guest instructions, not reflection or private-field writes.
-            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            // Use debugger single-step only for setup: it does not create scheduler cycleDebt.
             board.getCpu().getDebugInterface().step();
             board.getCpu().getDebugInterface().step();
             board.getCpu().getDebugInterface().step();
@@ -162,7 +154,13 @@ public final class NativeSednaCpuDifferential {
             final long loopPc = RAM_BASE + 12;
             board.getCpu().getDebugInterface().setProgramCounter(loopPc);
             board.getCpu().raiseInterrupts(R5.MSIP_MASK);
+            // This is the first scheduler step. In particular, there is no prior scheduler
+            // slice whose cycleDebt could consume this one-cycle budget before arbitration.
             board.step(1);
+            if (nativeCpu) {
+                require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                        "native engine initialized at the interrupt boundary");
+            }
 
             if (deliverable) {
                 final long handlerStart = RAM_BASE + 0x100;
