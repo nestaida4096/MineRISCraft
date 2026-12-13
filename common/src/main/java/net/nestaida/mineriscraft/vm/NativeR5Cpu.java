@@ -124,6 +124,12 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             return true;
         }
 
+        if (dbt.exitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED) {
+            interpreterFallbackCount++;
+            invalidateBeforeNextRun = true;
+            return false;
+        }
+
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
             interpreterFallbackCount++;
             // The Sedna hook contract permits true only after architectural progress. Let
