@@ -625,7 +625,17 @@ public final class NativeSednaCpuDifferential {
         require(reference.retired() == accelerated.retired(),
                 "MineRISCraft runtime workload retired count differs");
         require(reference.ramWord() == accelerated.ramWord() && accelerated.ramWord() == 0x55L,
-                "MineRISCraft runtime workload RAM store/load result differs");
+                "MineRISCraft runtime workload RAM store/load result differs: reference=0x"
+                        + Long.toHexString(reference.ramWord()) + " native=0x"
+                        + Long.toHexString(accelerated.ramWord())
+                        + " referenceX1=0x" + Long.toHexString(reference.registers()[1])
+                        + " referenceX2=0x" + Long.toHexString(reference.registers()[2])
+                        + " nativeX1=0x" + Long.toHexString(accelerated.registers()[1])
+                        + " nativeX2=0x" + Long.toHexString(accelerated.registers()[2])
+                        + " referencePC=0x" + Long.toHexString(reference.pc())
+                        + " nativePC=0x" + Long.toHexString(accelerated.pc())
+                        + " referenceRetired=" + reference.retired()
+                        + " nativeRetired=" + accelerated.retired());
         require(!reference.nativeMetrics().optInEnabled()
                         && reference.nativeMetrics().nativeRunCount() == 0,
                 "reference runtime workload remains on the default interpreter");
