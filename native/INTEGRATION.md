@@ -40,9 +40,20 @@ borrowed only for the duration of each run call.
 A manual Java-to-JNI smoke test is available through
 `./gradlew :common:testNativeDbtJni`. It checks bounded execution, register /
 PC state transfer, external code write invalidation, translated-block caching,
-and direct execution over Sedna PhysicalMemory. This verifies the RAM pointer
-bridge only; it does not establish R5Board CPU integration or architectural
-trap delivery.
+and direct execution over Sedna PhysicalMemory. It also exercises a sliced
+direct ByteBuffer and rejects heap, read-only, empty, and guest-address-overflow
+buffers before native execution. This verifies the RAM pointer bridge only; it
+does not establish R5Board CPU integration or architectural trap delivery.
+
+The JNI boundary validates both address spaces independently. Guest
+`ram_base + ram_size` is checked as an unsigned 64-bit range; the borrowed
+host pointer plus capacity is checked against `uintptr_t` and `size_t`
+before it is dereferenced. Direct-buffer capacity must be positive, and
+`GetDirectBufferAddress` must return a usable pointer. The PhysicalMemory
+constructor retains the backing object and validates the guest range before
+creating the native handle. A sliced ByteBuffer intentionally exposes only its
+remaining region because the Java owner stores a slice and uses that slice's
+capacity.
 
 The JNI adapter currently transfers the architectural state through a fixed
 46-element Java long array, converting it field-by-field to the C ABI POD.
