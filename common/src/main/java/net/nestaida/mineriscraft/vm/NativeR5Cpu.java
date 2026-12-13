@@ -25,6 +25,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private volatile NativeRv64Dbt dbt;
     private boolean nativeUnavailable;
     private boolean invalidateBeforeNextRun;
+    private volatile boolean nativeExecutionActive;
     private long lastCycleLimit = Long.MIN_VALUE;
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
@@ -73,7 +74,13 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         // the excess as cycleDebt. Do not clamp the native instruction budget to
         // the remaining scheduler cycles: that would force an artificial exact-budget
         // exit and make Native/interpreter scheduler progress diverge.
-        final long executed = dbt.runSchedulerBlock(MAX_NATIVE_BATCH);
+        final long executed;
+        nativeExecutionActive = true;
+        try {
+            executed = dbt.runSchedulerBlock(MAX_NATIVE_BATCH);
+        } finally {
+            nativeExecutionActive = false;
+        }
         for (int i = 1; i < nativeRegisters.length; i++) {
             nativeRegisters[i] = dbt.register(i);
         }
@@ -151,6 +158,11 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     public boolean isNativeEngineAvailable() {
         return dbt != null;
+    }
+
+    /** Visible to the package-local concurrency regression while JNI execution is in flight. */
+    boolean isNativeExecutionActive() {
+        return nativeExecutionActive;
     }
 
     @Override
