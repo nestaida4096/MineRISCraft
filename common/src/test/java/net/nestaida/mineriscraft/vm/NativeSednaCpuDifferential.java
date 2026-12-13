@@ -328,7 +328,10 @@ public final class NativeSednaCpuDifferential {
             code.putInt(0x24, 0x000000d3); // fadd.s f1, f0, f0
             code.putInt(0x28, 0xe0008553); // fmv.x.w x10, f1
             code.putInt(0x2c, 0x0000006f); // jal x0, 0
-            code.flip();
+            // The instructions above use absolute puts, which do not advance position().
+            // flip() would therefore set limit to zero and store no program bytes.
+            code.position(0);
+            code.limit(code.capacity());
             ram.store(0, code);
             final ByteBuffer floatValue = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
             floatValue.putInt(0x3f800000); // IEEE-754 single-precision 1.0
