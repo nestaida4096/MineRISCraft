@@ -2,6 +2,7 @@ package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.Sedna;
 import li.cil.sedna.devicetree.DeviceTreeRegistry;
+import net.nestaida.mineriscraft.MineRISCraft;
 import net.nestaida.mineriscraft.firmware.FirmwareFlashDevice;
 import net.nestaida.mineriscraft.firmware.FirmwareFlashDeviceProvider;
 import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
@@ -93,9 +94,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(GuestPcmAudioDevice.class, new GuestPcmAudioDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
         // Native DBT remains opt-in; the default VM continues to use Sedna's reference CPU.
-        board = Boolean.getBoolean("mineriscraft.nativeDbt")
-                ? new R5Board(NativeR5Cpu::new)
-                : new R5Board();
+        final boolean nativeDbtRequested = Boolean.getBoolean("mineriscraft.nativeDbt");
+        board = nativeDbtRequested ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        MineRISCraft.LOGGER.info("MineRISCraft VM CPU selected: mode={}, nativeDbtProperty={}",
+                nativeDbtRequested ? "NativeR5Cpu" : "SednaInterpreter", nativeDbtRequested);
         ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpu());
         uart = new UART16550A();
 
