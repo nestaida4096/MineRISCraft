@@ -69,7 +69,11 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         // The native engine consumes stop requests atomically at each run
         // boundary; do not clear the flag here, as that could erase a concurrent request.
-        final long executed = dbt.run(Math.min(remaining, MAX_NATIVE_BATCH));
+        // Sedna's interpreter may retire an entire trace past cycleLimit and carry
+        // the excess as cycleDebt. Do not clamp the native instruction budget to
+        // the remaining scheduler cycles: that would force an artificial exact-budget
+        // exit and make Native/interpreter scheduler progress diverge.
+        final long executed = dbt.run(MAX_NATIVE_BATCH);
         for (int i = 1; i < nativeRegisters.length; i++) {
             nativeRegisters[i] = dbt.register(i);
         }
