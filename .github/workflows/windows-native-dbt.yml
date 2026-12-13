@@ -40,134 +40,20 @@ jobs:
           cache-environment: true
           create-args: >-
             -c conda-forge
-            llvmdev=20.1.8
+            llvmdev=22.1.8
 
       - name: Locate LLVM development package
         shell: pwsh
         run: |
-          # The upstream Windows LLVM installer is toolchain-only and does not
-          # provide the LLVM CMake package or linkable development libraries.
-          $envList = micromamba env list --json | ConvertFrom-Json
-          $llvmPrefix = $envList.envs | Where-Object { $_ -match '[\\/]llvm-dev
-      - name: Configure Windows x64 Native DBT
-        shell: pwsh
-        run: |
-          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build Native DLLs and C++ tests
-        shell: pwsh
-        run: |
-          cmake --build native/build --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $dlls = Get-ChildItem native/build/Release -Filter "mineriscraft_rv64_dbt*.dll"
-          if ($dlls.Count -lt 2) {
-            throw "Expected both the C ABI and JNI DLLs in native/build/Release."
-          }
-          $dlls | ForEach-Object { Write-Host $_.FullName }
-
-      - name: Run native CTest suite
-        shell: pwsh
-        run: |
-          ctest --test-dir native/build -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Run Java-to-JNI smoke and Sedna differential tests
-        shell: pwsh
-        run: |
-          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Benchmark Interpreter with fixed workload
-        shell: pwsh
-        run: |
-          .\gradlew.bat :common:benchmarkVmParity "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 --no-daemon --console=plain 2>&1 | Tee-Object -FilePath benchmark-interpreter.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Benchmark Native with identical workload
-        shell: pwsh
-        run: |
-          .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384 --no-daemon --console=plain 2>&1 | Tee-Object -FilePath benchmark-native.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Select-String -Path benchmark-native.log -Pattern '^nativeRuns=[1-9][0-9]*$')) {
-            throw "Native benchmark completed without any Native DBT runs."
-          }
-          if (!(Select-String -Path benchmark-native.log -Pattern '^nativeInstructionsRetired=[1-9][0-9]*$')) {
-            throw "Native benchmark did not retire any instructions in the Native engine."
-          }
-
-      - name: Compare benchmark medians
-        shell: pwsh
-        run: |
-          $baselineText = Get-Content benchmark-interpreter.log -Raw
-          $nativeText = Get-Content benchmark-native.log -Raw
-          $baselineMatch = [regex]::Match($baselineText, 'statisticsMedianMips=([0-9]+(?:\.[0-9]+)?)')
-          $nativeMatch = [regex]::Match($nativeText, 'statisticsMedianMips=([0-9]+(?:\.[0-9]+)?)')
-          if (!$baselineMatch.Success -or !$nativeMatch.Success) {
-            throw "Could not extract both benchmark medians."
-          }
-          $baseline = [double]::Parse($baselineMatch.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
-          $native = [double]::Parse($nativeMatch.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
-          $ratio = $native / $baseline
-          "interpreterMedianMips=$baseline" | Out-File benchmark-comparison.txt -Encoding utf8
-          "nativeMedianMips=$native" | Out-File benchmark-comparison.txt -Append -Encoding utf8
-          "nativeSpeedup=$ratio" | Out-File benchmark-comparison.txt -Append -Encoding utf8
-          Write-Host "Interpreter median: $baseline MIPS"
-          Write-Host "Native median: $native MIPS"
-          Write-Host "Speedup: $ratio x"
-          if ($native -le $baseline) {
-            throw "Native DBT did not improve the median MIPS on this runner."
-          }
-
-      - name: Stage Windows x64 JNI runtime
-        if: always()
-        shell: pwsh
-        run: |
-          $stage = "native-dbt-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $release = "native/build/Release"
-          if (Test-Path $release) {
-            Get-ChildItem $release -Filter "mineriscraft_rv64_dbt*.dll" | Copy-Item -Destination $stage -Force
-            Get-ChildItem $release -Filter "rv64-dbt-benchmark.exe" | Copy-Item -Destination $stage -Force
-          }
-          $llvmBin = Join-Path $env:ProgramFiles "LLVM\bin"
-          if (Test-Path $llvmBin) {
-            Get-ChildItem $llvmBin -Filter "LLVM*.dll" | Copy-Item -Destination $stage -Force
-          }
-          if (Test-Path benchmark-interpreter.log) { Copy-Item benchmark-interpreter.log $stage -Force }
-          if (Test-Path benchmark-native.log) { Copy-Item benchmark-native.log $stage -Force }
-          if (Test-Path benchmark-comparison.txt) { Copy-Item benchmark-comparison.txt $stage -Force }
-          @(
-            "MineRISCraft branch: $env:GITHUB_REF_NAME"
-            "MineRISCraft commit: $env:GITHUB_SHA"
-            "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
-            "LLVM: $env:LLVM_VERSION"
-            "Architecture: Windows x64"
-            "Native JNI library: mineriscraft_rv64_dbt_jni.dll"
-            "Native C ABI library: mineriscraft_rv64_dbt.dll"
-            "Copy all staged DLLs beside each other and set java.library.path to this directory."
-          ) | Out-File (Join-Path $stage "BUILD-MANIFEST.txt") -Encoding utf8
-
-      - name: Upload Windows DLLs and verification logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mineriscraft-native-dbt-windows-x64
-          path: |
-            native-dbt-windows-x64/**
-            benchmark-interpreter.log
-            benchmark-native.log
-            benchmark-comparison.txt
-            native/build/Testing/Temporary/LastTest.log
-          if-no-files-found: warn
-          retention-days: 14
- } | Select-Object -First 1
-          if (!$llvmPrefix) {
-            throw "Could not locate the micromamba llvm-dev environment."
+          # The upstream Windows LLVM installer is toolchain-only. Use the
+          # conda-forge development package, which includes headers and libs.
+          $llvmPrefix = $env:CONDA_PREFIX
+          if (!$llvmPrefix -or !(Test-Path $llvmPrefix)) {
+            throw "The micromamba llvm-dev environment is not active."
           }
           $llvmConfig = Get-ChildItem -Path (Join-Path $llvmPrefix "Library") -Filter LLVMConfig.cmake -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$llvmConfig) {
-            throw "llvmdev=20.1.8 installed, but LLVMConfig.cmake is missing from $llvmPrefix."
+            throw "llvmdev=22.1.8 installed, but LLVMConfig.cmake is missing from $llvmPrefix."
           }
           $llvmDir = $llvmConfig.DirectoryName
           $versionLine = Select-String -Path $llvmConfig.FullName -Pattern '^set\(LLVM_PACKAGE_VERSION'
@@ -175,7 +61,7 @@ jobs:
           if (!$llvmVersion -or [version]$llvmVersion -lt [version]"18.0") {
             throw "LLVM 18 or newer is required; detected '$llvmVersion' at $llvmDir."
           }
-          $llvmBin = Join-Path $llvmPrefix "Library\\bin"
+          $llvmBin = Join-Path $llvmPrefix "Library\bin"
           "LLVM_PREFIX=$llvmPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "LLVM_DIR=$llvmDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "LLVM_VERSION=$llvmVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -263,9 +149,9 @@ jobs:
             Get-ChildItem $release -Filter "mineriscraft_rv64_dbt*.dll" | Copy-Item -Destination $stage -Force
             Get-ChildItem $release -Filter "rv64-dbt-benchmark.exe" | Copy-Item -Destination $stage -Force
           }
-          $llvmBin = Join-Path $env:ProgramFiles "LLVM\bin"
+          $llvmBin = Join-Path $env:LLVM_PREFIX "Library\bin"
           if (Test-Path $llvmBin) {
-            Get-ChildItem $llvmBin -Filter "LLVM*.dll" | Copy-Item -Destination $stage -Force
+            Get-ChildItem $llvmBin -Filter "*.dll" | Copy-Item -Destination $stage -Force
           }
           if (Test-Path benchmark-interpreter.log) { Copy-Item benchmark-interpreter.log $stage -Force }
           if (Test-Path benchmark-native.log) { Copy-Item benchmark-native.log $stage -Force }
