@@ -204,11 +204,23 @@ public final class NativeSednaCpuDifferential {
             // Configure mtvec through the interpreter before comparing the faulting run.
             board.getCpu().getDebugInterface().step();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
-            // Debug single-step exactly the ADDI and C.EBREAK. board.step(2) advances
-            // machine cycles and may continue through the trap handler into the next
-            // unmapped/zero-filled instruction, overwriting the original trap CSRs.
-            board.getCpu().getDebugInterface().step();
-            board.getCpu().getDebugInterface().step();
+            if (nativeCpu) {
+                // DebugInterface.step() always invokes Sedna's interpreter directly; it never
+                // calls tryStepNative(). Use one-cycle scheduler slices so the DBT executes the
+                // ADDI, then encounters C.EBREAK at the next architectural boundary. A single
+                // board.step(2) can continue beyond trap delivery and overwrite the trap CSRs.
+                board.step(1);
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
+                require(registers[1] == 42, "native ADDI commits before the guest exception");
+                require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x24,
+                        "native execution stops at the C.EBREAK instruction boundary");
+                board.step(1);
+            } else {
+                // The reference case uses debugger single-step to execute exactly ADDI + C.EBREAK.
+                board.getCpu().getDebugInterface().step();
+                board.getCpu().getDebugInterface().step();
+            }
 
             NativeRv64Dbt.GuestException nativeFault = null;
             if (nativeCpu) {
