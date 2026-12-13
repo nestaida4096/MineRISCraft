@@ -867,6 +867,10 @@ public final class NativeSednaCpuDifferential {
                             && finalRegisters[14] == -128 && finalRegisters[15] == 0xffffff80L,
                     "generated RV64I load sign/zero extension boundaries execute for seed 0x"
                             + Integer.toHexString(seed));
+            require(finalRegisters[16] == 0 && finalRegisters[17] == 1
+                            && finalRegisters[19] == 4,
+                    "generated RV64I shift boundaries and taken/not-taken branches execute for seed 0x"
+                            + Integer.toHexString(seed));
             require(finalRegisters[18] == 4 && finalRegisters[24] == 1,
                     "generated RV64C and failed LR/SC paths execute for seed 0x"
                             + Integer.toHexString(seed));
@@ -939,6 +943,23 @@ public final class NativeSednaCpuDifferential {
                 }
             }
         }
+
+        // RV64I shift-immediate boundaries and both conditional-branch outcomes.
+        emitGeneratedPair(code, encodeI(1, 0, 0, 16, 0x13)); // x16 = 1
+        emitGeneratedPair(code, encodeI(0, 16, 1, 16, 0x13)); // SLLI by zero
+        emitGeneratedPair(code, encodeI(63, 16, 1, 16, 0x13)); // SLLI by 63 -> INT64_MIN
+        emitGeneratedPair(code, encodeI(63, 16, 5, 16, 0x13)); // SRLI by 63 -> 1
+        emitGeneratedPair(code, encodeI(0x43f, 16, 5, 16, 0x13)); // SRAI by 63 -> 0
+
+        emitGeneratedPair(code, encodeI(0, 0, 0, 19, 0x13)); // x19 = 0
+        emitGeneratedPair(code, encodeI(0, 0, 0, 17, 0x13)); // x17 = 0
+        code.putInt(encodeB(8, 0, 17, 0)); // BEQ x17,x0,+8: taken
+        code.putInt(encodeI(1, 0, 0, 19, 0x13)); // skipped on taken branch
+        code.putInt(encodeI(2, 0, 0, 19, 0x13)); // taken target
+        emitGeneratedPair(code, encodeI(1, 0, 0, 17, 0x13)); // x17 = 1
+        code.putInt(encodeB(8, 0, 17, 0)); // BEQ x17,x0,+8: not taken
+        code.putInt(encodeI(3, 0, 0, 19, 0x13)); // fallthrough
+        code.putInt(encodeI(4, 0, 0, 19, 0x13)); // next sequential instruction
 
         // RV64M corner cases: division by zero and signed overflow. These are
         // architecturally defined results and are particularly useful for catching
