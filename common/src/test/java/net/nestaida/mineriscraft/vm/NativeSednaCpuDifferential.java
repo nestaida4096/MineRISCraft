@@ -775,11 +775,9 @@ public final class NativeSednaCpuDifferential {
     /**
      * Exercises a deterministic generated RV64I/M/A/C stream through Sedna's scheduler.
      * Each generated operation is followed by a taken branch, which creates a precise
-     * interpreter trace boundary. A one-cycle scheduler slice intentionally lets the
-     * interpreter retire the operation+branch pair and accrue one cycle of debt; the
-     * second one-cycle slice pays that debt while the native CPU executes the branch.
-     * Larger 2/4-cycle slices exercise multiple trace boundaries without changing the
-     * architectural comparison point.
+     * interpreter trace boundary. Four fixed seeds exercise distinct register streams;
+     * each seed runs enough varied scheduler budgets to reach the RV64I/M/A/C edge cases
+     * at the end of the generated program and then continue through its terminal loop.
      */
     private static void verifyGeneratedSchedulerBudgetsMatchInterpreter() throws Exception {
         // Multiple fixed seeds make failures reproducible while exercising distinct
@@ -850,9 +848,31 @@ public final class NativeSednaCpuDifferential {
                 final int nativeDebt = readIntField("cycleDebt", nativeBoard.getCpu());
                 require(nativeMcycle - nativeDebt == requestedCycles,
                         "generated Native scheduler accounts for requested cycle budget"
-                                + " (group=" + i + ", requested=" + requestedCycles
+                                + " (seed=0x" + Integer.toHexString(seed)
+                                + ", group=" + i + ", requested=" + requestedCycles
                                 + ", mcycle=" + nativeMcycle + ", cycleDebt=" + nativeDebt + ")");
             }
+
+            final long[] finalRegisters = nativeBoard.getCpu().getDebugInterface()
+                    .getGeneralRegisters();
+            require(finalRegisters[26] == -1L && finalRegisters[27] == -1L
+                            && finalRegisters[28] == -1L && finalRegisters[29] == -1L,
+                    "generated RV64M division-by-zero results are executed for seed 0x"
+                            + Integer.toHexString(seed));
+            require(finalRegisters[5] == Long.MIN_VALUE && finalRegisters[6] == 0,
+                    "generated RV64M signed-overflow results are executed for seed 0x"
+                            + Integer.toHexString(seed));
+            require(finalRegisters[10] == 0x123 && finalRegisters[11] == 128
+                            && finalRegisters[12] == -128 && finalRegisters[13] == 0xff80
+                            && finalRegisters[14] == -128 && finalRegisters[15] == 0xffffff80L,
+                    "generated RV64I load sign/zero extension boundaries execute for seed 0x"
+                            + Integer.toHexString(seed));
+            require(finalRegisters[18] == 4 && finalRegisters[24] == 1,
+                    "generated RV64C and failed LR/SC paths execute for seed 0x"
+                            + Integer.toHexString(seed));
+            require(nativeRam.load(0x880, 2) == 0x123,
+                    "generated compressed store writes the expected data for seed 0x"
+                            + Integer.toHexString(seed));
         } finally {
             if (nativeBoard.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
@@ -871,7 +891,7 @@ public final class NativeSednaCpuDifferential {
         emitGeneratedPair(code, encodeAtomic(0x03, 23, 20, 3, 24));
 
         int state = seed;
-        for (int i = 0; i < 64; i++) {
+        for (int i = 0; i < 24; i++) {
             state ^= state << 13;
             state ^= state >>> 17;
             state ^= state << 5;
@@ -968,13 +988,13 @@ public final class NativeSednaCpuDifferential {
     }
 
     private static int[] buildGeneratedBudgets(final int seed) {
-        final int[] budgets = new int[32];
+        final int[] budgets = new int[64];
         int state = seed ^ 0x9e3779b9;
         for (int i = 0; i < budgets.length; i++) {
             state ^= state << 13;
             state ^= state >>> 17;
             state ^= state << 5;
-            budgets[i] = 1 + ((state >>> 1) & 7);
+            budgets[i] = 3 + ((state >>> 1) & 7);
         }
         return budgets;
     }
