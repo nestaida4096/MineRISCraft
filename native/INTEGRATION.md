@@ -224,13 +224,17 @@ was called:
   accumulated requested cycle budget. Debt is scheduler bookkeeping, not an
   architectural CPU register; two engines need not have equal debt at an
   arbitrary instruction boundary.
-- The Native adapter must not clamp its instruction budget to the remaining
-  scheduler cycles: Native yields at a guest block boundary and may legitimately
-  overshoot the cycle limit; Sedna carries that overshoot as `cycleDebt`.
-- Native Sedna mode deliberately yields after the current guest basic block.
-  The ordinary DBT `run()` API may chain multiple blocks, but the adapter uses
-  `run_scheduler_block()` so Sedna can regain control between blocks for
-  scheduler and interrupt arbitration.
+- The Native adapter computes the remaining scheduler window as
+  `cycleLimit - mcycle` and passes `min(MAX_NATIVE_BATCH, remaining)` to
+  the ordinary multi-block `run()` API. A Native call therefore cannot retire
+  more instructions than the remaining Sedna scheduler budget, so this path
+  does not create new positive `cycleDebt` through batch overshoot.
+- The adapter uses multi-block `run()`, not `run_scheduler_block()`, to avoid
+  a JNI re-entry at every guest branch. The instruction budget remains bounded
+  by the current scheduler window; Sedna regains control when that window is
+  exhausted, on a stop request, an exception, an untranslated target, or
+  another precise DBT exit boundary. Interrupt requests still request a Native
+  stop and Sedna retains architectural interrupt arbitration and trap delivery.
 
 Differential tests should compare architectural state at a common instruction
 boundary: PC, all integer registers, `mcycle`, `minstret`, relevant CSRs,
