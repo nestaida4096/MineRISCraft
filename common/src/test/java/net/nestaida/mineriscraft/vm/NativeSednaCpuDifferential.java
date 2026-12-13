@@ -1009,7 +1009,17 @@ public final class NativeSednaCpuDifferential {
                         + " native=0x" + Long.toHexString(accelerated.pc()));
         require(reference.retired() == accelerated.retired(),
                 scenario + " minstret mismatch: reference=" + reference.retired()
-                        + " native=" + accelerated.retired());
+                        + " native=" + accelerated.retired()
+                        + "; reference[pc=0x" + Long.toHexString(reference.pc())
+                        + ",mcycle=" + reference.mcycle()
+                        + ",cycleDebt=" + reference.cycleDebt()
+                        + ",mcause=0x" + Long.toHexString(reference.registers()[11])
+                        + ",mepc=0x" + Long.toHexString(reference.registers()[12])
+                        + "]; native[pc=0x" + Long.toHexString(accelerated.pc())
+                        + ",mcycle=" + accelerated.mcycle()
+                        + ",cycleDebt=" + accelerated.cycleDebt()
+                        + ",mcause=0x" + Long.toHexString(accelerated.registers()[11])
+                        + ",mepc=0x" + Long.toHexString(accelerated.registers()[12]) + "]");
         require(reference.mcycle() == accelerated.mcycle(),
                 scenario + " mcycle mismatch: reference=" + reference.mcycle()
                         + " native=" + accelerated.mcycle());
