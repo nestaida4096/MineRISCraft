@@ -188,9 +188,12 @@ Differential tests should compare architectural state at a common instruction
 boundary: PC, all integer registers, `mcycle`, `minstret`, relevant CSRs,
 and memory side effects. The generated Sedna differential harness runs four
 fixed-seed RV64I/M/A/C streams with varied scheduler budgets. It includes
-division-by-zero and signed-overflow cases, signed/unsigned load extension,
-LR/SC success and reservation-failure paths, compressed arithmetic and
-compressed memory operations, branches, and repeated scheduler slices.
+shift-immediate boundary values (0 and 63), taken and not-taken conditional
+branches, division-by-zero and signed-overflow cases, signed/unsigned load
+extension, LR/SC success and deterministic reservation-failure paths (the
+failed SC uses an address different from the preceding LR; it does not assume
+that a same-hart ordinary store must invalidate Sedna's reservation), compressed
+arithmetic and compressed memory operations, and repeated scheduler slices.
 For Native, each slice checks `mcycle - cycleDebt` against the accumulated
 requested cycle budget. The interpreter reference is single-stepped to the
 same retired-instruction boundary, because one `board.step(n)` can retire an
