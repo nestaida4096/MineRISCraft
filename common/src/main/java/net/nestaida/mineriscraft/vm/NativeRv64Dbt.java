@@ -102,9 +102,21 @@ public final class NativeRv64Dbt implements AutoCloseable {
             throw new IllegalArgumentException("Instruction budget must not be negative.");
         }
         if (ram != null) {
-            return nativeRun(handle, state, ram, ramBase, instructionBudget);
+            return nativeRun(handle, state, ram, ramBase, instructionBudget, false);
         }
-        return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase, instructionBudget);
+        return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase, instructionBudget, false);
+    }
+
+    /** Executes one decoded guest basic block for Sedna scheduler parity. */
+    public synchronized long runSchedulerBlock(long instructionBudget) {
+        ensureOpen();
+        if (instructionBudget < 0) {
+            throw new IllegalArgumentException("Instruction budget must not be negative.");
+        }
+        if (ram != null) {
+            return nativeRun(handle, state, ram, ramBase, instructionBudget, true);
+        }
+        return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase, instructionBudget, true);
     }
 
     public synchronized void setProgramCounter(long value) {
@@ -210,9 +222,9 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private static native long nativeCreate();
     private static native void nativeDestroy(long handle);
     private static native long nativeRun(long handle, long[] state, ByteBuffer ram,
-                                         long ramBase, long instructionBudget);
+                                         long ramBase, long instructionBudget, boolean schedulerBlock);
     private static native long nativeRunAddress(long handle, long[] state, long ramAddress,
-                                                 long ramSize, long ramBase, long instructionBudget);
+                                                 long ramSize, long ramBase, long instructionBudget, boolean schedulerBlock);
     private static native void nativeRequestStop(long handle);
     private static native void nativeClearStop(long handle);
     private static native void nativeInvalidateRange(long handle, long address, long size);
