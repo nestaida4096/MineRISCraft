@@ -67,15 +67,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
         dbt.setProgramCounter(pc);
 
-        final long executed;
-        try {
-            executed = dbt.run(Math.min(remaining, MAX_NATIVE_BATCH));
-        } finally {
-            // A stop request is a one-shot notification for the current run. Clear it
-            // after the native engine has returned so it cannot poison later runs.
-            // Requests arriving after this clear remain visible to the next run.
-            dbt.clearStop();
-        }
+        // The native engine consumes stop requests atomically at each run
+        // boundary; do not clear the flag here, as that could erase a concurrent request.
+        final long executed = dbt.run(Math.min(remaining, MAX_NATIVE_BATCH));
         for (int i = 1; i < nativeRegisters.length; i++) {
             nativeRegisters[i] = dbt.register(i);
         }
