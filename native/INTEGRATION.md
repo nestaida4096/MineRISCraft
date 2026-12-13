@@ -139,6 +139,41 @@ external raw-pointer write that bypasses the adapter.
   requestStop can run concurrently with execution and close cannot race it.
 - Native handles are closed before their RAM owner or classloader is released.
 
+## Sedna adapter progress and scheduler accounting
+
+The Sedna `R5CPUWithNativeExecution` hook is called at an architectural
+instruction boundary after the normal pending-interrupt arbitration. Its return
+value is a progress contract, not merely an indication that the native library
+was called:
+
+- Return `true` only when at least one guest instruction retired and the
+  architectural integer registers, PC, `mcycle`, and `minstret` have been
+  committed back to Sedna. `NativeR5Cpu` adds the exact native retired count to
+  both counters and copies the committed register file and PC before returning.
+- Return `false` when no instruction retired, a stop was requested, the
+  current instruction/target is not translated, or native execution reported
+  a guest exception. The instruction at the current PC is then left for
+  Sedna's interpreter; a zero-progress native call must never be reported as
+  successful progress.
+- Native guest exceptions are not delivered by synthesizing trap CSRs in the
+  adapter. The adapter preserves completed work, then re-executes the faulting
+  instruction through Sedna. Sedna remains authoritative for `mepc`,
+  `mcause`, `mtval`, privilege transitions, delegation, MMIO and page faults.
+- `R5CPUBase.step(cycles)` first pays prior `cycleDebt`, then establishes a
+  `cycleLimit`. After execution it records any `mcycle - cycleLimit`
+  overshoot as new debt. This debt is scheduler bookkeeping, not an
+  architectural CPU register; it must not be compared as if it were part of
+  the guest architectural state.
+- Native Sedna mode deliberately yields after the current guest basic block.
+  The ordinary DBT `run()` API may chain multiple blocks, but the adapter uses
+  `run_scheduler_block()` so Sedna can regain control between blocks for
+  scheduler and interrupt arbitration.
+
+Differential tests should compare architectural state at a common instruction
+boundary. When comparing scheduler progress, account for interpreter trace
+overshoot through `cycleDebt`; do not assume one `board.step(n)` call retires
+the same number of instructions in both engines.
+
 ## Native packaging
 
 The CMake target emits libmineriscraft_rv64_dbt.so on Linux and the matching
