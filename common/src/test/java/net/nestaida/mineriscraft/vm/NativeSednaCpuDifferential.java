@@ -14,6 +14,7 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.UUID;
 
 /**
  * Manual differential test for the opt-in NativeR5Cpu adapter.
@@ -141,6 +142,24 @@ public final class NativeSednaCpuDifferential {
                         "MineRISCraft VM reports MMIO interpreter fallback");
                 require(vm.generalRegisters()[3] == 7,
                         "Native execution resumes after MMIO interpreter fallback");
+            }
+
+            try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+                final UUID owner = UUID.randomUUID();
+                final UUID guestId = manager.create(owner, 16).orElseThrow().id();
+                final SednaVm vm = manager.getVm(guestId).orElseThrow();
+                vm.writePhysicalMemory(RAM_BASE,
+                        wordsForVm(0x100000b7, 0x00008103, 0x00700193, 0x0000006f));
+                vm.debugInterface().setProgramCounter(RAM_BASE);
+                manager.tick(1, 8);
+                manager.tick(2, 8);
+                final VmRuntimeManager.GuestInfo info = manager.getGuestInfo(guestId).orElseThrow();
+                require(info.nativeExecutionMetrics().optInEnabled()
+                                && info.nativeExecutionMetrics().nativeRunCount() > 0
+                                && info.nativeExecutionMetrics().interpreterFallbackCount() > 0,
+                        "runtime-manager GuestInfo exposes Native and fallback diagnostics");
+                require(vm.generalRegisters()[3] == 7,
+                        "Native runtime-manager scheduler resumes after MMIO fallback");
             }
         } finally {
             if (previous == null) {
