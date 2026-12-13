@@ -14,7 +14,12 @@ public final class NativeRv64DbtSmoke {
     }
 
     public static void main(String[] args) throws Exception {
-        ByteBuffer ram = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN);
+        verifyGuestRangeValidation();
+
+        ByteBuffer backing = ByteBuffer.allocateDirect(4104).order(ByteOrder.LITTLE_ENDIAN);
+        backing.position(8);
+        backing.limit(4104);
+        ByteBuffer ram = backing.slice().order(ByteOrder.LITTLE_ENDIAN);
         ram.putInt(0, 0x02a00093); // addi x1, x0, 42
         ram.putInt(4, 0x00108113); // addi x2, x1, 1
         ram.putInt(8, 0x00110193); // addi x3, x2, 1
@@ -41,6 +46,28 @@ public final class NativeRv64DbtSmoke {
         runSednaPhysicalMemorySmoke();
 
         System.out.println("NativeRv64Dbt JNI smoke test: PASS");
+    }
+
+    private static void verifyGuestRangeValidation() {
+        expectIllegalArgument(() -> new NativeRv64Dbt(ByteBuffer.allocateDirect(16),
+                Long.MAX_VALUE - 7), "signed-positive guest range overflow");
+        expectIllegalArgument(() -> new NativeRv64Dbt(ByteBuffer.allocateDirect(16),
+                -8L), "unsigned guest range overflow");
+        expectIllegalArgument(() -> new NativeRv64Dbt(ByteBuffer.allocate(16),
+                RAM_BASE), "heap buffer rejected");
+        expectIllegalArgument(() -> new NativeRv64Dbt(ByteBuffer.allocateDirect(16).asReadOnlyBuffer(),
+                RAM_BASE), "read-only direct buffer rejected");
+        expectIllegalArgument(() -> new NativeRv64Dbt(ByteBuffer.allocateDirect(0),
+                RAM_BASE), "empty direct buffer rejected");
+    }
+
+    private static void expectIllegalArgument(Runnable action, String label) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            return;
+        }
+        throw new AssertionError(label);
     }
 
     private static void runSednaPhysicalMemorySmoke() throws Exception {
