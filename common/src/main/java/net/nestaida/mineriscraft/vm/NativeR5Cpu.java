@@ -88,8 +88,11 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
-            // Return to R5CPUBase's outer loop so it can arbitrate the pending interrupt.
-            return true;
+            // The Sedna hook contract permits true only after architectural progress. Let
+            // Sedna handle the current boundary (including pending-interrupt arbitration)
+            // rather than reporting a zero-instruction native step as progress.
+            invalidateBeforeNextRun = true;
+            return false;
         }
 
         // An untranslated instruction/target must be handled by Sedna at the current PC.
