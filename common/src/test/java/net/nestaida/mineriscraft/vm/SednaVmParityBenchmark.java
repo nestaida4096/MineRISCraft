@@ -240,11 +240,14 @@ public final class SednaVmParityBenchmark {
         double mips = measured / seconds / 1_000_000.0;
         System.out.printf("MineRISCraft RV64 parity benchmark%n"
                         + "executionPath=%s%nworkload=%s%n"
+                        + "nativeBatchLimit=%s%n"
                         + "warmupInstructions=%d%nmeasuredInstructions=%d%n"
                         + "elapsedMs=%.3f%nmips=%.3f%n"
                         + "pc=0x%x%nvalidation=PASS%n",
-                path, workloadName(workload), warmup, measured,
-                elapsedNanos / 1_000_000.0, mips, vm.programCounter());
+                path, workloadName(workload),
+                vm.nativeExecutionMetrics().optInEnabled()
+                        ? Long.toString(Long.getLong("mineriscraft.nativeBatch", 16_384L)) : "not-applicable",
+                warmup, measured, elapsedNanos / 1_000_000.0, mips, vm.programCounter());
         for (int i = 1; i < 32; i++) {
             if (actual[i] != 0) {
                 System.out.printf("x%d=%d%n", i, actual[i]);
