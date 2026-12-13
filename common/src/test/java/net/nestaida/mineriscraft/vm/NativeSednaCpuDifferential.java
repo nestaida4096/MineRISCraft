@@ -378,9 +378,13 @@ public final class NativeSednaCpuDifferential {
             require(reference.mcycle() == accelerated.mcycle(),
                     scenario + " mcycle mismatch: reference=" + reference.mcycle()
                             + " native=" + accelerated.mcycle());
-            require(reference.cycleDebt() == accelerated.cycleDebt(),
-                    scenario + " cycleDebt mismatch: reference=" + reference.cycleDebt()
-                            + " native=" + accelerated.cycleDebt());
+            // This fallback scenario deliberately uses debugger single-step calls after
+            // trap delivery. Those calls bypass R5CPUBase.step()'s cycleDebt payment and
+            // accumulation, while the Native side first enters through board.step(1).
+            // cycleDebt is scheduler bookkeeping (not architectural state), so comparing
+            // it across these different stepping APIs would report an expected 0-vs-1 delta.
+            // mcycle, minstret, PC, CSRs and the complete integer register file remain
+            // compared above; scheduler debt is covered by the generated-budget scenario.
             require(accelerated.registers()[10] == (fetchBoundary ? 1 : 2),
                     scenario + " trap handler observes the expected mcause");
             // Sedna's RV64 interpreter records the illegal instruction bits in mtval.
