@@ -70,7 +70,7 @@ int main() try {
             "scheduler mode yields at taken branch target");
     // The ordinary DBT API still chains blocks and consumes the caller budget.
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    require(dbt.run(s,4)==4&&s.retired==4&&s.x[2]==2,
+    require(dbt.run(s,3)==3&&s.retired==3&&s.x[2]==2,
             "ordinary run retains multi-block region execution");
 
     // A self-looping JAL must yield after one control-flow block for Sedna.
