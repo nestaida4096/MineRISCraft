@@ -191,6 +191,12 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeInvalidateRange(
 }
 
 JNIEXPORT void JNICALL
+Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeInvalidateCodeTranslations(
+        JNIEnv*, jclass, jlong handle) {
+    mcrv64_dbt_invalidate_code_translations(reinterpret_cast<mcrv64_dbt*>(handle));
+}
+
+JNIEXPORT void JNICALL
 Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeInvalidateAll(JNIEnv*, jclass, jlong handle) {
     mcrv64_dbt_invalidate_all(reinterpret_cast<mcrv64_dbt*>(handle));
 }
