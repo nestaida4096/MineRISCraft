@@ -95,7 +95,7 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeDestroy(JNIEnv*, jclass, j
 JNIEXPORT jlong JNICALL
 Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
         JNIEnv* env, jclass, jlong handle, jlongArray values, jobject ram_buffer,
-        jlong ram_base, jlong instruction_budget) {
+        jlong ram_base, jlong instruction_budget, jboolean scheduler_block) {
     if (!handle || !ram_buffer || instruction_budget < 0) {
         throw_java(env, "java/lang/IllegalArgumentException", "invalid DBT handle, RAM buffer, or instruction budget");
         return 0;
@@ -117,8 +117,11 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
 
     std::uint64_t executed = 0;
     char error[256]{};
-    const int result = mcrv64_dbt_run(reinterpret_cast<mcrv64_dbt*>(handle), &state,
-            static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error));
+    const int result = scheduler_block
+            ? mcrv64_dbt_run_scheduler_block(reinterpret_cast<mcrv64_dbt*>(handle), &state,
+                    static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error))
+            : mcrv64_dbt_run(reinterpret_cast<mcrv64_dbt*>(handle), &state,
+                    static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error));
     if (result != 0) {
         throw_java(env, "java/lang/IllegalStateException",
                 error[0] ? error : "native RV64 DBT execution failed");
