@@ -510,10 +510,6 @@ public final class NativeSednaCpuDifferential {
                 "in-flight MSIP records the same interrupted PC as the interpreter");
     }
 
-    private static long acceleratedTrapCause() {
-        return inFlightInterruptPc;
-    }
-
     private static InterruptSnapshot executeInFlightInterruptScenario(final boolean nativeCpu)
             throws Exception {
         final PhysicalMemory ram = Memory.create(4096);
@@ -603,7 +599,6 @@ public final class NativeSednaCpuDifferential {
                                 && targetPc < RAM_BASE + 0x20 + instructionCount * 4,
                         "interpreter receives a valid Native interrupted-PC target: mepc=0x"
                                 + Long.toHexString(targetPc)
-                                + ", native trap cause=0x" + Long.toHexString(acceleratedTrapCause())
                                 + ", handler PC=0x"
                                 + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()));
                 while (board.getCpu().getDebugInterface().getProgramCounter() < targetPc) {
