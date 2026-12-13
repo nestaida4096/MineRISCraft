@@ -147,6 +147,22 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
     }
 
+    /**
+     * Performs an external write to this CPU's mapped guest RAM without racing Native execution.
+     * The callback runs after any in-flight Native scheduler block has returned; all translated
+     * code and LR/SC reservations are invalidated before the next Native block can start.
+     */
+    public synchronized void withExternalRamWrite(final Runnable writer) {
+        Objects.requireNonNull(writer, "writer");
+        try {
+            writer.run();
+        } finally {
+            if (dbt != null) {
+                dbt.invalidateAllCode();
+            }
+        }
+    }
+
     @Override
     public void raiseInterrupts(final int mask) {
         super.raiseInterrupts(mask);
