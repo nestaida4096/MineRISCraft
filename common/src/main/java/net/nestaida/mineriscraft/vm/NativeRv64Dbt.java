@@ -149,6 +149,18 @@ public final class NativeRv64Dbt implements AutoCloseable {
         return state[RETIRED];
     }
 
+    /** Whether the most recently executed Native state holds an LR/SC reservation. */
+    public synchronized boolean hasReservation() {
+        ensureOpen();
+        return state[RESERVATION_VALID] != 0;
+    }
+
+    /** Physical address of the current Native LR/SC reservation. */
+    public synchronized long reservationAddress() {
+        ensureOpen();
+        return state[RESERVATION_ADDRESS];
+    }
+
     public synchronized boolean isHalted() {
         ensureOpen();
         return state[HALTED] != 0;
