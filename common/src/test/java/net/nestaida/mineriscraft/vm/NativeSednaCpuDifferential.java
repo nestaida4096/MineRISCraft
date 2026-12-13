@@ -661,7 +661,7 @@ public final class NativeSednaCpuDifferential {
                 final UUID guestId = manager.create(UUID.randomUUID(), 16).orElseThrow().id();
                 final SednaVm vm = manager.getVm(guestId).orElseThrow();
                 vm.writePhysicalMemory(RAM_BASE, wordsForVm(
-                        0x800002b7, // lui x5, 0x80000 (guest RAM)
+                        0x00000297, // auipc x5, 0 (current guest RAM address)
                         0x05500093, // addi x1, x0, 85
                         0x0412b023, // sd x1, 64(x5)
                         0x0402b103, // ld x2, 64(x5)
