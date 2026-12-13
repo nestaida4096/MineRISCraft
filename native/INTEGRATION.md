@@ -161,9 +161,15 @@ For a repeatable same-workload comparison, run
 `./gradlew :common:benchmarkVmParity` for the interpreter and
 `./gradlew :common:benchmarkVmParityNative` for Native. Both accept the same
 `-PbenchmarkPath=--mod-runtime`, `-PbenchmarkWorkload=--mixed`,
-`-PbenchmarkWarmup`, `-PbenchmarkInstructions`, and `-PbenchmarkBatch`
-properties. The Native task builds the JNI library and launches the benchmark
-with the opt-in property and native library path configured. This exercises
+`-PbenchmarkWarmup`, `-PbenchmarkInstructions`, `-PbenchmarkBatch`, and
+`-PbenchmarkSamples` properties. The Native task builds the JNI library and
+launches the benchmark with the opt-in property and native library path
+configured. Its per-call instruction cap is controlled independently with
+`-PnativeBatch` (default 16,384, valid range 1..1,048,576). The cap never
+exceeds Sedna's remaining scheduler cycle window; the DBT still polls
+asynchronous stop requests at every guest instruction boundary. Use the same
+sample count, warmup, measured instruction count, scheduler batch and workload
+for Interpreter and Native comparisons. This exercises
 MineRISCraft's runtime-manager scheduler path; it is a deterministic guest CPU
 workload, not a claim of full Minecraft gameplay coverage.
 
