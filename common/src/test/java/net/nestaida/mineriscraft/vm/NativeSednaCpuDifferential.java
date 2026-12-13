@@ -589,7 +589,6 @@ public final class NativeSednaCpuDifferential {
                 // Capture the interrupted guest PC before the next scheduler entry.
                 // That next entry pays cycleDebt and delivers the pending MSIP, replacing
                 // PC with mtvec; recording PC after it would capture the trap handler instead.
-                inFlightInterruptPc = board.getCpu().getDebugInterface().getProgramCounter();
                 final int debt = readIntField("cycleDebt", board.getCpu());
                 board.step(Math.max(1, debt + 1));
             } else {
@@ -618,6 +617,12 @@ public final class NativeSednaCpuDifferential {
                 board.getCpu().getDebugInterface().step();
             }
             require(registers[10] == 1, "in-flight MSIP trap handler completes");
+            if (nativeCpu) {
+                // The trap handler reads mepc into x12. Capture it after trap delivery:
+                // depending on the JNI-entry race, Sedna may arbitrate the request in
+                // the same scheduler call or at the following scheduler boundary.
+                inFlightInterruptPc = registers[12];
+            }
             final InterruptSnapshot snapshot = new InterruptSnapshot(
                     registers.clone(),
                     board.getCpu().getDebugInterface().getProgramCounter(),
