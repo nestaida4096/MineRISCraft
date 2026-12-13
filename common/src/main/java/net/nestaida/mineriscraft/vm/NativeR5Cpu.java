@@ -52,7 +52,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             lastCycleLimit = cycleLimit;
         }
         if (invalidateBeforeNextRun) {
-            dbt.invalidateAllCode();
+            dbt.invalidateCodeTranslations();
             invalidateBeforeNextRun = false;
         }
 
@@ -136,7 +136,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     public synchronized void invalidateCaches() {
         super.invalidateCaches();
         if (dbt != null) {
-            dbt.invalidateAllCode();
+            dbt.invalidateCodeTranslations();
         }
     }
 
