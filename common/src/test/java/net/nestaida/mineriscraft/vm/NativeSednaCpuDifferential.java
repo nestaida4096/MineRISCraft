@@ -412,9 +412,17 @@ public final class NativeSednaCpuDifferential {
                 final int budget = budgets[i];
                 referenceBoard.step(budget);
                 nativeBoard.step(budget);
+                if (i == 0) {
+                    logGeneratedSchedulerSlice("group 0 after first budget=1 slice",
+                            referenceBoard, nativeBoard);
+                }
                 if (budget == 1) {
                     referenceBoard.step(1);
                     nativeBoard.step(1);
+                    if (i == 0) {
+                        logGeneratedSchedulerSlice("group 0 after second budget=1 slice",
+                                referenceBoard, nativeBoard);
+                    }
                 }
                 require(((NativeR5Cpu) nativeBoard.getCpu()).isNativeEngineAvailable(),
                         "generated differential initialized the native engine");
@@ -535,6 +543,22 @@ public final class NativeSednaCpuDifferential {
                                     final int funct3, final int rd) {
         return (funct5 << 27) | (rs2 << 20) | (rs1 << 15)
                 | (funct3 << 12) | (rd << 7) | 0x2f;
+    }
+
+    private static void logGeneratedSchedulerSlice(final String scenario,
+                                                    final R5Board referenceBoard,
+                                                    final R5Board nativeBoard) {
+        System.err.printf("%s: reference[pc=0x%x,mcycle=%d,minstret=%d,cycleDebt=%d] "
+                        + "native[pc=0x%x,mcycle=%d,minstret=%d,cycleDebt=%d]%n",
+                scenario,
+                referenceBoard.getCpu().getDebugInterface().getProgramCounter(),
+                readLongField("mcycle", referenceBoard.getCpu()),
+                referenceBoard.getCpu().getInstructionsRetired(),
+                readIntField("cycleDebt", referenceBoard.getCpu()),
+                nativeBoard.getCpu().getDebugInterface().getProgramCounter(),
+                readLongField("mcycle", nativeBoard.getCpu()),
+                nativeBoard.getCpu().getInstructionsRetired(),
+                readIntField("cycleDebt", nativeBoard.getCpu()));
     }
 
     private static void assertGeneratedSchedulerStatesEqual(final R5Board referenceBoard,
