@@ -101,20 +101,26 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
    Sedna for S/U mode, untranslated fetches, unsupported instructions and
    native guest exceptions. It is opt-in and is not a complete memory-region
    bridge: the DBT still sees only the contiguous RAM at 0x80000000.
-8. External code invalidation is conservative. The adapter invalidates all
-   native translations at each new CPU scheduler cycle window and after a
-   Sedna fallback. This covers sequential board/device/host writes between
-   scheduler slices, but does not make concurrent raw-pointer DMA writes safe.
-   No external writer may mutate RAM concurrently with native execution.
+8. External code invalidation is conservative. The adapter invalidates code
+   translations at each new CPU scheduler cycle window and after a Sedna
+   fallback. MineRISCraft's CoherentPhysicalMemory wrapper also intercepts
+   scalar and bulk Java-side RAM stores (including MemoryMaps/DescriptorChain
+   DMA), serializes them against CPU execution, and invalidates code plus
+   LR/SC reservations immediately. Raw-pointer writers must still use
+   NativeR5Cpu.withExternalRamWrite; bypassing both paths is prohibited.
 9. A differential harness now runs deterministic RV64I workloads through
    default Sedna and NativeR5Cpu, comparing integer registers, PC, retired
    count and RAM. It covers host code rewrites through the serialized
-   `withExternalRamWrite` API, verifies `invalidateCaches()` clears Native
-   translations, and maps a separate MMIO device outside the contiguous RAM
-   window to prove Native store/load exits are handled by Sedna. Native C++
-   tests also cover FENCE.I retranslation, precise out-of-range accesses,
-   misaligned load/store exits, and cross-end memory accesses. Run the
-   differential harness with `./gradlew :common:testNativeSednaCpu`.
+   `withExternalRamWrite` API, debugger `storeDebug` writes, and DMA writes
+   through the same `MemoryMaps.store` path used by VirtIO DescriptorChain.
+   The coherent-RAM regression verifies that DMA invalidates an outstanding
+   LR/SC reservation for both Interpreter and Native CPUs. It also verifies
+   `invalidateCaches()` clears Native translations and maps a separate MMIO
+   device outside the contiguous RAM window to prove Native store/load exits
+   are handled by Sedna. Native C++ tests cover FENCE.I retranslation, precise
+   out-of-range accesses, misaligned load/store exits, and cross-end memory
+   accesses. Run the differential harness with
+   `./gradlew :common:testNativeSednaCpu`.
 10. Sv39 is not implemented in the native engine. The adapter explicitly
     leaves S/U mode to Sedna; page-table translation, access permissions,
     A/D-bit updates, page faults and SFENCE.VMA integration are still required
@@ -150,29 +156,34 @@ platform's execution-environment policy; the DBT does not force byte-wise
 unaligned behavior. Out-of-range and cross-end accesses similarly return to
 Sedna rather than touching memory beyond the borrowed RAM span. Direct C ABI
 users must call invalidate_range(address, size) or invalidate_all() after
-external writes. NativeR5Cpu uses scheduler-boundary full invalidation for
-sequential device/host writes, and Sedna invalidateCaches() also clears Native
-translations. Host-side or asynchronous writers that can overlap CPU execution
-must use `NativeR5Cpu.withExternalRamWrite(Runnable)`: the synchronized adapter
-waits for an in-flight Native block to return, performs the callback while a new
-block is excluded, and invalidates code plus LR/SC reservations in a finally
-block before execution can resume. The callback must write only this CPU's
-mapped guest RAM. Device DMA performed in the normal R5Board device phase is
-serialized by the board scheduler and is observed by the next cycle-window
-invalidation.
+external writes. MineRISCraft maps `CoherentPhysicalMemory` rather than the raw allocation.
+Its scalar and bulk `store` methods wrap writes in the owning CPU's external
+write contract. In Native mode, `NativeR5Cpu.withExternalRamWrite(Runnable)`
+shares the same Java monitor as `tryStepNative()`, waits for an in-flight
+Native block, performs the write, flushes Sedna's memory caches, and calls
+`invalidateReservation()` / DBT full invalidation before execution resumes.
+In Interpreter mode, the wrapper takes the CPU monitor (also used by the
+synchronized `R5CPUBase.step()`), then invalidates the interpreter LR/SC
+reservation and memory caches. This covers Java-side CPU fallback stores,
+debugger stores, host writes, and VirtIO descriptor DMA through
+`MemoryMaps.store()`. The wrapper preserves the underlying PhysicalMemory
+host address and lifetime for zero-copy Native execution.
 
-The current adapter uses scheduler-boundary full invalidation as a conservative
-interim measure. A future adapter should centralize write notification at the
-guest physical-memory write path, with device DMA routed through the same
-observer. If the Sedna memory abstraction cannot expose all writes, the native
-engine must not execute code from memory regions with unobservable writers.
-Concurrent raw-pointer writes remain prohibited.
+`invalidateCaches()` is deliberately code/TLB maintenance only; it does not
+clear an LR/SC reservation. External writes must use the separate reservation
+invalidation path. Scheduler-boundary code-translation invalidation remains a
+conservative backstop for sequential device writes, not a substitute for the
+write observer. Direct raw-pointer or backing-allocation writes bypass the
+wrapper and remain prohibited unless they are enclosed by
+`NativeR5Cpu.withExternalRamWrite(Runnable)`. The callback must write only
+this CPU's mapped guest RAM.
 
-Guest RAM must not be mutated concurrently with mcrv64_dbt_run. An asynchronous
-writer must request a stop, wait until the native run has returned, perform the
-write, invalidate the affected physical range, and only then resume execution.
-The C ABI serializes run and invalidation calls, but it cannot serialize an
-external raw-pointer write that bypasses the adapter.
+Guest RAM must not be mutated concurrently with `mcrv64_dbt_run`. The Java
+external-write API excludes Native execution before invoking the callback and
+invalidates translations/reservations before releasing the CPU monitor. Direct
+C ABI users must provide equivalent exclusion themselves: the C ABI serializes
+run and invalidation calls, but cannot serialize a raw-pointer write that
+bypasses the adapter.
 
 ## Scheduler and state contract
 
