@@ -28,6 +28,14 @@ void throw_java(JNIEnv* env, const char* type, const char* message) {
     if (exception) env->ThrowNew(exception, message);
 }
 
+bool valid_host_range(const void* pointer, std::uint64_t size) {
+    if (!pointer || size == 0 || size > std::numeric_limits<std::size_t>::max()) {
+        return false;
+    }
+    const auto start = reinterpret_cast<std::uintptr_t>(pointer);
+    return size <= std::numeric_limits<std::uintptr_t>::max() - start;
+}
+
 bool read_state(JNIEnv* env, jlongArray values, mcrv64_cpu_state& state) {
     if (!values || env->GetArrayLength(values) < kStateLength) {
         throw_java(env, "java/lang/IllegalArgumentException", "CPU state array must contain at least 46 longs");
@@ -102,8 +110,9 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
     }
     auto* ram = static_cast<std::uint8_t*>(env->GetDirectBufferAddress(ram_buffer));
     const jlong capacity = env->GetDirectBufferCapacity(ram_buffer);
-    if (!ram || capacity <= 0 || static_cast<std::uint64_t>(capacity)
-            > std::numeric_limits<std::uint64_t>::max() - static_cast<std::uint64_t>(ram_base)) {
+    if (capacity <= 0 || !valid_host_range(ram, static_cast<std::uint64_t>(capacity))
+            || static_cast<std::uint64_t>(capacity)
+                    > std::numeric_limits<std::uint64_t>::max() - static_cast<std::uint64_t>(ram_base)) {
         throw_java(env, "java/lang/IllegalArgumentException", "RAM must be a non-empty direct ByteBuffer with a valid address range");
         return 0;
     }
@@ -146,6 +155,13 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRunAddress(
     const auto base = static_cast<std::uint64_t>(ram_base);
     if (capacity > std::numeric_limits<std::uint64_t>::max() - base) {
         throw_java(env, "java/lang/IllegalArgumentException", "RAM guest address range overflows");
+        return 0;
+    }
+    if (address > std::numeric_limits<std::uintptr_t>::max()
+            || capacity > std::numeric_limits<std::size_t>::max()
+            || capacity > std::numeric_limits<std::uintptr_t>::max()
+                    - static_cast<std::uintptr_t>(address)) {
+        throw_java(env, "java/lang/IllegalArgumentException", "native RAM host address range overflows");
         return 0;
     }
     auto* ram = reinterpret_cast<std::uint8_t*>(static_cast<std::uintptr_t>(address));
