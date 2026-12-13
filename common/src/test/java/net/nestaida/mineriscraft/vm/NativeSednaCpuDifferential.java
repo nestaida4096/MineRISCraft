@@ -183,7 +183,7 @@ public final class NativeSednaCpuDifferential {
         final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
         try {
             require(board.addDevice(RAM_BASE, ram), "map guest-exception differential test RAM");
-            final ByteBuffer code = ByteBuffer.allocate(0x110).order(ByteOrder.LITTLE_ENDIAN);
+            final ByteBuffer code = ByteBuffer.allocate(0x114).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
             code.putInt(0x20, 0x02a00093); // addi x1, x0, 42
             code.putShort(0x24, (short) 0x9002); // c.ebreak
@@ -191,6 +191,7 @@ public final class NativeSednaCpuDifferential {
             code.putInt(0x104, encodeCsrrs(11, 0x343)); // csrrs x11, mtval, x0
             code.putInt(0x108, encodeCsrrs(12, 0x341)); // csrrs x12, mepc, x0
             code.putInt(0x10c, 0x00100693); // addi x13, x0, 1
+            code.putInt(0x110, 0x0000006f); // jal x0, 0: keep the trap handler in valid code.
             code.position(0);
             code.limit(code.capacity());
             ram.store(0, code);
@@ -204,23 +205,18 @@ public final class NativeSednaCpuDifferential {
             // Configure mtvec through the interpreter before comparing the faulting run.
             board.getCpu().getDebugInterface().step();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
+            // Use the scheduler in both cases so cycle accounting and trace-boundary behavior
+            // are comparable. In the native case the first slice executes ADDI in the DBT; the
+            // second reaches C.EBREAK, reports the guest exception, and falls back to Sedna.
+            board.step(1);
             if (nativeCpu) {
-                // DebugInterface.step() always invokes Sedna's interpreter directly; it never
-                // calls tryStepNative(). Use one-cycle scheduler slices so the DBT executes the
-                // ADDI, then encounters C.EBREAK at the next architectural boundary. A single
-                // board.step(2) can continue beyond trap delivery and overwrite the trap CSRs.
-                board.step(1);
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
                 require(registers[1] == 42, "native ADDI commits before the guest exception");
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x24,
                         "native execution stops at the C.EBREAK instruction boundary");
-                board.step(1);
-            } else {
-                // The reference case uses debugger single-step to execute exactly ADDI + C.EBREAK.
-                board.getCpu().getDebugInterface().step();
-                board.getCpu().getDebugInterface().step();
             }
+            board.step(1);
 
             NativeRv64Dbt.GuestException nativeFault = null;
             if (nativeCpu) {
@@ -235,40 +231,16 @@ public final class NativeSednaCpuDifferential {
                         "native guest exception retains the original 16-bit C.EBREAK instruction");
             }
 
-            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x100,
-                    "Sedna interpreter delivers the native guest exception to mtvec");
+            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x110,
+                    "Sedna interpreter delivers the breakpoint and reaches the valid handler loop");
             require(registers[1] == 42,
                     "instruction before the guest exception commits exactly once");
-
-            // Capture trap state before and after every handler instruction. This distinguishes
-            // a bad initial trap from a later handler/fetch exception.
-            final StringBuilder trace = new StringBuilder();
-            trace.append("initial{pc=0x")
-                    .append(Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()))
-                    .append(",mcause=0x").append(Long.toHexString(readLongField("mcause", board.getCpu())))
-                    .append(",mepc=0x").append(Long.toHexString(readLongField("mepc", board.getCpu())))
-                    .append(",mtval=0x").append(Long.toHexString(readLongField("mtval", board.getCpu())))
-                    .append('}');
-            for (int i = 0; i < 4; i++) {
-                trace.append(" step").append(i).append("-before{pc=0x")
-                        .append(Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()))
-                        .append(",mcause=0x").append(Long.toHexString(readLongField("mcause", board.getCpu())))
-                        .append(",mepc=0x").append(Long.toHexString(readLongField("mepc", board.getCpu())))
-                        .append(",x10=").append(registers[10]).append(",x11=").append(registers[11])
-                        .append(",x12=0x").append(Long.toHexString(registers[12])).append('}');
-                board.getCpu().getDebugInterface().step();
-                trace.append(" step").append(i).append("-after{pc=0x")
-                        .append(Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()))
-                        .append(",mcause=0x").append(Long.toHexString(readLongField("mcause", board.getCpu())))
-                        .append(",mepc=0x").append(Long.toHexString(readLongField("mepc", board.getCpu())))
-                        .append(",mtval=0x").append(Long.toHexString(readLongField("mtval", board.getCpu())))
-                        .append(",x10=").append(registers[10]).append(",x11=").append(registers[11])
-                        .append(",x12=0x").append(Long.toHexString(registers[12]))
-                        .append(",x13=").append(registers[13]).append('}');
-            }
             require(registers[10] == 3,
-                    "interpreter trap handler observes breakpoint mcause: nativeCpu=" + nativeCpu
-                            + ", trace=" + trace);
+                    "interpreter trap handler observes breakpoint mcause");
+            require(registers[12] == RAM_BASE + 0x24,
+                    "interpreter trap handler observes the precise faulting PC in mepc");
+            require(registers[13] == 1,
+                    "interpreter continues executing after guest exception delivery");
             if (nativeFault != null) {
                 require(registers[11] == nativeFault.value(),
                         "Sedna mtval matches the native guest-exception value");
