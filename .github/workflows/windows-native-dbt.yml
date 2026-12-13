@@ -62,7 +62,22 @@ jobs:
           if (!$llvmVersion -or [version]$llvmVersion -lt [version]"18.0") {
             throw "LLVM 18 or newer is required; detected '$llvmVersion' at $llvmDir."
           }
-          $llvmBin = Join-Path $llvmPrefix "Library\bin"
+          $llvmBin = Join-Path $llvmPrefix "Library\\bin"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\\Installer\\vswhere.exe"
+          if (!(Test-Path $vswhere)) {
+            throw "vswhere.exe was not found; cannot locate the Visual Studio DIA SDK."
+          }
+          $vsInstall = & $vswhere -latest -products "*" -property installationPath
+          if (!$vsInstall -or !(Test-Path $vsInstall)) {
+            throw "A Visual Studio installation was not found for DIA SDK discovery."
+          }
+          $diaLibrary = Get-ChildItem -Path $vsInstall -Filter "diaguids.lib" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$diaLibrary) {
+            throw "Visual Studio is installed at $vsInstall, but diaguids.lib is missing. Install the Visual Studio DIA SDK component."
+          }
+          $diaLibDir = $diaLibrary.DirectoryName
+          "DIA_SDK_LIB_DIR=$diaLibDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using DIA SDK library: $($diaLibrary.FullName)"
           "LLVM_PREFIX=$llvmPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "LLVM_DIR=$llvmDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "LLVM_VERSION=$llvmVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -72,7 +87,7 @@ jobs:
       - name: Configure Windows x64 Native DBT
         shell: pwsh
         run: |
-          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library"
+          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Native DLLs and C++ tests
