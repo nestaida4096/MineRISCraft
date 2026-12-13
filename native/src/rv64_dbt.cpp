@@ -466,13 +466,27 @@ struct Rv64Dbt::Impl {
             if (candidate->scheduler_block == scheduler_block
                     && candidate->block_starts.contains(pc)) {
                 candidate->last_used = ++region_use_clock;
+                if (trace_regions) {
+                    std::fprintf(stderr,
+                            "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\n",
+                            static_cast<unsigned long long>(candidate->id),
+                            static_cast<unsigned long long>(pc),
+                            candidate->block_starts.size(), regions.size());
+                }
                 return candidate.get();
             }
         }
         return nullptr;
     }
 
-    void discard_region(std::vector<std::unique_ptr<CompiledRegion>>::iterator item) {
+    void discard_region(std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
+            const char* reason) {
+        if (trace_regions) {
+            std::fprintf(stderr,
+                    "[rv64-dbt] region-discard id=%llu reason=%s blocks=%zu cached-before=%zu\n",
+                    static_cast<unsigned long long>((*item)->id), reason,
+                    (*item)->block_starts.size(), regions.size());
+        }
         if ((*item)->tracker) {
             if (auto error = (*item)->tracker->remove()) {
                 llvm::consumeError(std::move(error));
@@ -1256,14 +1270,14 @@ struct Rv64Dbt::Impl {
                     [](const auto& left, const auto& right) {
                         return left->last_used < right->last_used;
                     });
-            discard_region(oldest);
+            discard_region(oldest, "lru-eviction");
         }
         regions.push_back(std::move(compiled));
     }
 
-    void clear_region() {
+    void clear_region(const char* reason) {
         while (!regions.empty()) {
-            discard_region(regions.begin());
+            discard_region(regions.begin(), reason);
         }
     }
 };
@@ -1310,6 +1324,12 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             if (found == impl_->cache.end()) {
                 auto decoded = impl_->decode(state);
                 impl_->cache.emplace(state.pc, std::move(decoded));
+            }
+            if (impl_->trace_regions) {
+                std::fprintf(stderr,
+                        "[rv64-dbt] region-miss pc=0x%016llx cached=%zu scheduler=%u\n",
+                        static_cast<unsigned long long>(state.pc), impl_->regions.size(),
+                        scheduler_block ? 1U : 0U);
             }
             impl_->rebuild_region(state.pc, scheduler_block);
             selected_region = impl_->find_region(state.pc, scheduler_block);
@@ -1373,7 +1393,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
             // FENCE.I invalidates instruction translations, not data reservations.
             impl_->cache.clear();
-            impl_->clear_region();
+            impl_->clear_region("fence-i");
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             if (scheduler_block) break;
             continue;
@@ -1427,7 +1447,7 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
         }
     }
     if (changed) {
-        impl_->clear_region();
+        impl_->clear_region("range-invalidation");
     }
 }
 
@@ -1435,7 +1455,7 @@ void Rv64Dbt::invalidate_code_translations() {
     // Scheduler/cache maintenance is not a guest memory write and must not
     // spuriously invalidate a reservation established by LR.D/LR.W.
     impl_->cache.clear();
-    impl_->clear_region();
+    impl_->clear_region("translation-invalidation");
 }
 
 void Rv64Dbt::invalidate_all() {
