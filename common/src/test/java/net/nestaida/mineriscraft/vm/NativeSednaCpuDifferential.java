@@ -1,11 +1,11 @@
 package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.Sedna;
-import li.cil.sedna.api.Sizes;
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.device.MemoryMappedDevice;
 import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.device.memory.Memory;
+import li.cil.sedna.memory.MemoryMaps;
 import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5Board;
 import li.cil.sedna.riscv.R5CPUBase;
@@ -96,7 +96,11 @@ public final class NativeSednaCpuDifferential {
                     "initial translated code writes a0=1");
 
             // This is the same physical-memory write route used by VirtIO descriptor chains.
-            board.getMemoryMap().store(RAM_BASE, 0x00200513L, Sizes.SIZE_32_LOG2); // addi a0, zero, 2
+            final ByteBuffer dmaCode = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+            dmaCode.putInt(0x00200513); // addi a0, zero, 2
+            dmaCode.flip();
+            // VirtIO DescriptorChain.put(ByteBuffer) uses this exact bulk-copy path.
+            MemoryMaps.store(board.getMemoryMap(), RAM_BASE, dmaCode);
             board.step(1);
 
             require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 2,
