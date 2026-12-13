@@ -81,17 +81,39 @@ public final class NativeRv64DbtSmoke {
         final Method runAddress = NativeRv64Dbt.class.getDeclaredMethod("nativeRunAddress",
                 long.class, long[].class, long.class, long.class, long.class, long.class, boolean.class);
         runAddress.setAccessible(true);
+        final Method runBuffer = NativeRv64Dbt.class.getDeclaredMethod("nativeRun",
+                long.class, long[].class, ByteBuffer.class, long.class, long.class, boolean.class);
+        runBuffer.setAccessible(true);
+        expectInvocationIllegalArgument(() -> runBuffer.invoke(null, handle, new long[46],
+                ByteBuffer.allocateDirect(16), Long.MAX_VALUE - 7, 0L, false),
+                "JNI ByteBuffer signed guest range overflow");
+        expectInvocationIllegalArgument(() -> runAddress.invoke(null, handle, new long[46],
+                0x1000L, 16L, Long.MAX_VALUE - 7, 0L, false),
+                "JNI native-address signed guest range overflow");
+
+        // Unsigned host address UINTPTR_MAX-3 plus eight bytes must be rejected
+        // before the bridge attempts to dereference the supplied pointer.
+        expectInvocationIllegalArgument(() -> runAddress.invoke(null, handle, new long[46],
+                -4L, 8L, RAM_BASE, 0L, false),
+                "JNI host pointer range overflow");
+    }
+
+    private static void expectInvocationIllegalArgument(ThrowingAction action, String label)
+            throws Exception {
         try {
-            // Unsigned host address UINTPTR_MAX-3 plus eight bytes must be rejected
-            // before the bridge attempts to dereference the supplied pointer.
-            runAddress.invoke(null, handle, new long[46], -4L, 8L, RAM_BASE, 0L, false);
+            action.run();
         } catch (InvocationTargetException error) {
             if (error.getCause() instanceof IllegalArgumentException) {
                 return;
             }
             throw error;
         }
-        throw new AssertionError("overflowing native host pointer range must be rejected");
+        throw new AssertionError(label);
+    }
+
+    @FunctionalInterface
+    private interface ThrowingAction {
+        void run() throws Exception;
     }
 
     private static void runSednaPhysicalMemorySmoke() throws Exception {
