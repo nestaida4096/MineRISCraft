@@ -558,6 +558,15 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
                 maxBatchNanos, lastBatchRetired, lastBatchStartPc, lastBatchEndPc);
     }
 
+    /** Returns Native/fallback counters; interpreter-only VMs report opt-in disabled. */
+    public synchronized NativeR5Cpu.NativeExecutionMetrics nativeExecutionMetrics() {
+        ensureOpen();
+        if (board.getCpu() instanceof NativeR5Cpu nativeCpu) {
+            return nativeCpu.executionMetrics();
+        }
+        return new NativeR5Cpu.NativeExecutionMetrics(false, false, 0, 0, 0, 0);
+    }
+
     public record ExecutionMetrics(long batches, long totalNanos, long boardStepNanos,
                                    long lastBatchNanos, long maxBatchNanos, long lastBatchRetired,
                                    long lastBatchStartPc, long lastBatchEndPc) {
