@@ -947,6 +947,10 @@ struct Rv64Dbt::Impl {
                     const auto target = guest_pc + imm_j(instruction);
                     builder.CreateStore(ci(target), pc_slot);
                     const auto found = guest_blocks.find(target);
+                    if (scheduler_block) {
+                        builder.CreateStore(llvm::ConstantInt::get(i32,
+                                static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
+                    }
                     builder.CreateBr(scheduler_block || found == guest_blocks.end()
                             ? exit : found->second);
                     terminated = true;
@@ -965,6 +969,8 @@ struct Rv64Dbt::Impl {
                             dispatch->addCase(ci(known.first), known.second);
                         }
                     } else {
+                        builder.CreateStore(llvm::ConstantInt::get(i32,
+                                static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
                         builder.CreateBr(exit);
                     }
                     terminated = true;
@@ -987,6 +993,8 @@ struct Rv64Dbt::Impl {
                     const auto taken = guest_blocks.find(target);
                     const auto not_taken = guest_blocks.find(fallthrough);
                     if (scheduler_block) {
+                        builder.CreateStore(llvm::ConstantInt::get(i32,
+                                static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
                         builder.CreateBr(exit);
                     } else {
                         builder.CreateCondBr(condition,
@@ -1035,6 +1043,10 @@ struct Rv64Dbt::Impl {
                 const auto successor = guest_start + block.byte_size;
                 builder.CreateStore(constant(builder, successor), pc_slot);
                 const auto found = guest_blocks.find(successor);
+                if (scheduler_block) {
+                    builder.CreateStore(llvm::ConstantInt::get(i32,
+                            static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
+                }
                 builder.CreateBr(scheduler_block || found == guest_blocks.end()
                         ? exit : found->second);
             }
@@ -1209,6 +1221,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                 case ExitReason::FenceI: reason_name = "fence-i"; break;
                 case ExitReason::Fence: reason_name = "fence"; break;
                 case ExitReason::Atomic: reason_name = "atomic"; break;
+                case ExitReason::SchedulerYield: reason_name = "scheduler-yield"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
