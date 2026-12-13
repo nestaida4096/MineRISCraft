@@ -90,7 +90,7 @@ public final class NativeSednaCpuDifferential {
                 require(registers[3] == 0x5a,
                         "non-contiguous mapped-memory load is handled by Sedna (nativeCpu="
                                 + nativeCpu + ", x3=0x" + Long.toHexString(registers[3]) + ")");
-                require(deviceMemory.load(0, 8) == 0x5a,
+                require(deviceMemory.load(0, 3) == 0x5a,
                         "non-contiguous mapped-memory store is handled by Sedna");
                 if (nativeCpu) {
                     require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
