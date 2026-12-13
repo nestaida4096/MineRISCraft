@@ -315,8 +315,8 @@ public final class NativeSednaCpuDifferential {
             board.step(1);
             require(engine.instructionsRetired() > retiredAfterFallback,
                     "native execution resumes after the stop-request fallback");
-            require(engine.exitReason() == NativeRv64Dbt.ExitReason.SCHEDULER_YIELD,
-                    "resumed native run exits at the Sedna scheduler block boundary");
+            require(engine.exitReason() == NativeRv64Dbt.ExitReason.BUDGET_EXHAUSTED,
+                    "resumed multi-block native run exits at its bounded instruction budget");
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
