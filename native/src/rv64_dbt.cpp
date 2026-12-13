@@ -1448,6 +1448,14 @@ std::size_t Rv64Dbt::cached_blocks() const noexcept {
     return impl_->cache.size();
 }
 
+std::size_t Rv64Dbt::cached_region_count() const noexcept {
+    return impl_->regions.size();
+}
+
+std::uint64_t Rv64Dbt::region_build_count() const noexcept {
+    return impl_->region_id;
+}
+
 const std::string& Rv64Dbt::host_triple() const noexcept {
     return impl_->triple;
 }
