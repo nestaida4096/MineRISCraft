@@ -223,12 +223,18 @@ public final class SednaVmParityBenchmark {
                         + "interpreterFallbacks=%d%n"
                         + "fallbackRate=%.6f%n"
                         + "nativeCachedBlocks=%d%n"
-                        + "nativePeakCachedBlocks=%d%n",
+                        + "nativePeakCachedBlocks=%d%n"
+                        + "nativeLastExitReason=%s%n"
+                        + "nativeLastFaultPc=0x%x%n"
+                        + "nativeLastFaultValue=0x%x%n"
+                        + "nativeLastFaultCause=%d%n",
                 nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
                 nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
                 nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
                 nativeMetrics.fallbackRate(), nativeMetrics.cachedBlockCount(),
-                nativeMetrics.peakCachedBlockCount());
+                nativeMetrics.peakCachedBlockCount(), nativeMetrics.lastExitReason(),
+                nativeMetrics.lastFaultPc(), nativeMetrics.lastFaultValue(),
+                nativeMetrics.lastFaultCause());
     }
 
     private static void verifyMixed(long[] actual, long iterations) {
