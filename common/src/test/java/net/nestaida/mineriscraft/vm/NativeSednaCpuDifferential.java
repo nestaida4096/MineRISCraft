@@ -616,8 +616,18 @@ public final class NativeSednaCpuDifferential {
                 }
                 require(board.getCpu().getInstructionsRetired() == interpreterTargetRetired,
                         "interpreter retires the same number of in-flight instructions as Native");
-                require(board.getCpu().getDebugInterface().getProgramCounter() == targetPc,
-                        "interpreter reaches the exact Native interrupted instruction boundary");
+                final long interpreterPc = board.getCpu().getDebugInterface().getProgramCounter();
+                require(interpreterPc == targetPc,
+                        "interpreter reaches the exact Native interrupted instruction boundary"
+                                + ": targetPC=0x" + Long.toHexString(targetPc)
+                                + ", interpreterPC=0x" + Long.toHexString(interpreterPc)
+                                + ", nativeRetired=" + inFlightNativeInstructionsRetired
+                                + ", interpreterStartRetired=" + interpreterStartRetired
+                                + ", interpreterTargetRetired=" + interpreterTargetRetired
+                                + ", interpreterActualRetired="
+                                + board.getCpu().getInstructionsRetired()
+                                + ", interpreterMcycle=" + readLongField("mcycle", board.getCpu())
+                                + ", interpreterCycleDebt=" + readIntField("cycleDebt", board.getCpu()));
                 board.getCpu().raiseInterrupts(R5.MSIP_MASK);
                 board.step(1);
             }
