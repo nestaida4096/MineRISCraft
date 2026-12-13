@@ -341,11 +341,10 @@ public final class SednaVmParityBenchmark {
         java.math.BigInteger signedA = java.math.BigInteger.valueOf(0xf123456789abcdefL);
         java.math.BigInteger signedB = java.math.BigInteger.valueOf(0x123456789abcdefL);
         java.math.BigInteger signedC = java.math.BigInteger.valueOf(0x8000000000001234L);
-        java.math.BigInteger unsignedC = new java.math.BigInteger("9223372036854776372");
         java.math.BigInteger unsignedD = new java.math.BigInteger("1311768467463790320");
         java.math.BigInteger unsignedE = new java.math.BigInteger("16045690984503098046");
         java.math.BigInteger unsignedF = new java.math.BigInteger("81985529216486895");
-        java.math.BigInteger unsignedG = new java.math.BigInteger("9305357568605942255");
+        java.math.BigInteger unsignedG = new java.math.BigInteger("9305357566071262703");
         java.math.BigInteger unsignedH = new java.math.BigInteger("9223372036854775807");
         java.math.BigInteger mask64 = java.math.BigInteger.ONE.shiftLeft(64).subtract(java.math.BigInteger.ONE);
         expected[3] = signedA.multiply(signedB).shiftRight(64).longValue();
