@@ -233,6 +233,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long frameCoalesced = mailbox == null ? 0 : mailbox.coalescedFrames.get();
                 FirmwareFlashDevice.AccessSnapshot codeFlash = snapshot == null ? null : snapshot.codeFlashAccess();
                 FirmwareFlashDevice.AccessSnapshot varsFlash = snapshot == null ? null : snapshot.variablesFlashAccess();
+                NativeR5Cpu.NativeExecutionMetrics nativeMetrics = info.nativeExecutionMetrics();
 
                 MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta5s={}, " +
@@ -245,6 +246,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
                                 "sliceGapAvgUs={}, budgetWaitAvgUs={}, budgetWaits={}, " +
+                                "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
+                                "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, " +
+                                "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFaultPc=0x{}, nativeLastFaultCause={}, " +
                                 "instructionBudgetMax={}, instructionBudgetRemaining={}, " +
                                 "gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
@@ -275,6 +279,12 @@ public final class VmExecutionWorker implements AutoCloseable {
                         frameEncodeMaxMs, frameEncoded, frameCoalesced,
                         boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
                         guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, budgetWaitAvgUs, budgetWaitSamples,
+                        nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
+                        nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
+                        nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
+                        nativeMetrics.fallbackRate(), nativeMetrics.cachedBlockCount(),
+                        nativeMetrics.lastExitReason(), Long.toUnsignedString(nativeMetrics.lastFaultPc(), 16),
+                        nativeMetrics.lastFaultCause(),
                         manager.maxInstructionsPerInterval(), manager.remainingInstructionBudget(),
                         gcCollectionMillis, slices);
             });
