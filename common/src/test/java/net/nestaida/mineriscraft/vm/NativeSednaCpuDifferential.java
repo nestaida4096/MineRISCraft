@@ -1223,8 +1223,15 @@ public final class NativeSednaCpuDifferential {
             board.step(5);
 
             if (nativeCpu) {
-                require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                require(cpu.isNativeEngineAvailable(),
                         "native engine initialized over mapped Sedna RAM");
+                final NativeRv64Dbt engine = readNativeEngine(cpu);
+                require(engine.cachedBlockCount() > 0,
+                        "native translations are populated before Sedna cache invalidation");
+                cpu.invalidateCaches();
+                require(engine.cachedBlockCount() == 0,
+                        "Sedna invalidateCaches clears Native translations");
             }
 
             // The interpreter may retire beyond board.step()'s cycle budget when it
