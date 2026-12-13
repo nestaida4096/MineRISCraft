@@ -37,7 +37,7 @@ jobs:
         run: |
           # Windows hosted images may already contain LLVM. The previous job
           # failed because Chocolatey refused to downgrade that installation.
-          $searchRoots = @($env:ProgramFiles, [Environment]::GetFolderPath("ProgramFilesX86"), "D:\\a\\_tool")
+          $searchRoots = @($env:ProgramFiles, [Environment]::GetFolderPath("ProgramFilesX86"), "D:\a\_tool")
           $llvmConfig = Get-ChildItem -Path $searchRoots -Filter LLVMConfig.cmake -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$llvmConfig) {
             choco install llvm --version=20.1.8 --force --yes --no-progress
@@ -48,8 +48,8 @@ jobs:
             throw "LLVMConfig.cmake was not found after searching the Windows runner and repairing LLVM."
           }
           $llvmDir = $llvmConfig.DirectoryName
-          $versionLine = Select-String -Path $llvmConfig.FullName -Pattern '^set\\(LLVM_PACKAGE_VERSION'
-          $llvmVersion = [regex]::Match($versionLine.Line, '[0-9]+\\.[0-9]+\\.[0-9]+').Value
+          $versionLine = Select-String -Path $llvmConfig.FullName -Pattern '^set\(LLVM_PACKAGE_VERSION'
+          $llvmVersion = [regex]::Match($versionLine.Line, '[0-9]+\.[0-9]+\.[0-9]+').Value
           if (!$llvmVersion -or [version]$llvmVersion -lt [version]"18.0") {
             throw "LLVM 18 or newer is required; detected '$llvmVersion' at $llvmDir."
           }
