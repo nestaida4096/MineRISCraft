@@ -111,9 +111,10 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
     }
     auto* ram = static_cast<std::uint8_t*>(env->GetDirectBufferAddress(ram_buffer));
     const jlong capacity = env->GetDirectBufferCapacity(ram_buffer);
-    if (capacity <= 0 || !valid_host_range(ram, static_cast<std::uint64_t>(capacity))
+    if (capacity <= 0 || ram_base < 0
             || static_cast<std::uint64_t>(capacity)
-                    > std::numeric_limits<std::uint64_t>::max() - static_cast<std::uint64_t>(ram_base)) {
+                    > static_cast<std::uint64_t>(std::numeric_limits<jlong>::max() - ram_base)
+            || !valid_host_range(ram, static_cast<std::uint64_t>(capacity))) {
         throw_java(env, "java/lang/IllegalArgumentException", "RAM must be a non-empty direct ByteBuffer with a valid address range");
         return 0;
     }
@@ -151,13 +152,16 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRunAddress(
         return 0;
     }
 
+    if (ram_base < 0
+            || static_cast<std::uint64_t>(ram_size)
+                    > static_cast<std::uint64_t>(std::numeric_limits<jlong>::max() - ram_base)) {
+        throw_java(env, "java/lang/IllegalArgumentException",
+                "RAM guest address range is outside the supported signed-long range");
+        return 0;
+    }
     const auto address = static_cast<std::uint64_t>(ram_address);
     const auto capacity = static_cast<std::uint64_t>(ram_size);
     const auto base = static_cast<std::uint64_t>(ram_base);
-    if (capacity > std::numeric_limits<std::uint64_t>::max() - base) {
-        throw_java(env, "java/lang/IllegalArgumentException", "RAM guest address range overflows");
-        return 0;
-    }
     if (address > std::numeric_limits<std::uintptr_t>::max()
             || capacity > std::numeric_limits<std::size_t>::max()
             || capacity > std::numeric_limits<std::uintptr_t>::max()
