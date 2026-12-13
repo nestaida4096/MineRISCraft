@@ -32,6 +32,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private long nativeInstructionsRetired;
     private long interpreterFallbackCount;
     private long peakCachedBlockCount;
+    private NativeRv64Dbt.ExitReason lastNativeExitReason = NativeRv64Dbt.ExitReason.NONE;
+    private NativeRv64Dbt.GuestException lastNativeGuestException;
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
         super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
@@ -92,6 +94,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             // at every guest instruction, and exits on budget exhaustion, guest exceptions,
             // code writes, FENCE.I, atomics, or other precise DBT boundaries.
             executed = dbt.run(nativeBudget);
+            // Preserve the exact native exit before Sedna re-executes a faulting instruction
+            // and potentially resumes Native execution in the same scheduler window.
+            lastNativeExitReason = dbt.exitReason();
+            lastNativeGuestException = dbt.guestException();
         } finally {
             nativeExecutionActive = false;
         }
@@ -219,6 +225,14 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     synchronized long nativeReservationAddress() {
         return dbt == null ? -1L : dbt.reservationAddress();
+    }
+
+    synchronized NativeRv64Dbt.ExitReason lastNativeExitReason() {
+        return lastNativeExitReason;
+    }
+
+    synchronized NativeRv64Dbt.GuestException lastNativeGuestException() {
+        return lastNativeGuestException;
     }
 
     /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
