@@ -1,0 +1,105 @@
+package net.nestaida.mineriscraft.vm;
+
+import li.cil.sedna.api.device.PhysicalMemory;
+import li.cil.sedna.api.memory.MemoryAccessException;
+import li.cil.sedna.riscv.R5CPU;
+
+import java.nio.ByteBuffer;
+import java.util.Objects;
+
+/**
+ * Physical RAM wrapper that routes every Java-side write through the owning CPU's
+ * external-memory synchronization and reservation/cache invalidation contract.
+ *
+ * <p>Native guest stores use the DBT's direct pointer and perform their own precise
+ * code-write invalidation. Interpreter stores, debugger writes, VirtIO DMA and host
+ * writes reach this wrapper through Sedna's MemoryMap.</p>
+ */
+final class CoherentPhysicalMemory extends PhysicalMemory {
+    @FunctionalInterface
+    private interface MemoryWrite {
+        void run() throws MemoryAccessException;
+    }
+
+    private final PhysicalMemory backing;
+    private final R5CPU cpu;
+
+    CoherentPhysicalMemory(final PhysicalMemory backing, final R5CPU cpu) {
+        this.backing = Objects.requireNonNull(backing, "backing");
+        this.cpu = Objects.requireNonNull(cpu, "cpu");
+    }
+
+    @Override
+    public int getLength() {
+        return backing.getLength();
+    }
+
+    @Override
+    public int getSupportedSizes() {
+        return backing.getSupportedSizes();
+    }
+
+    @Override
+    public boolean supportsFetch() {
+        return backing.supportsFetch();
+    }
+
+    @Override
+    public long getHostAddress() {
+        return backing.getHostAddress();
+    }
+
+    @Override
+    public long load(final int offset, final int sizeLog2) throws MemoryAccessException {
+        return backing.load(offset, sizeLog2);
+    }
+
+    @Override
+    public void load(final int offset, final ByteBuffer dst) throws MemoryAccessException {
+        backing.load(offset, dst);
+    }
+
+    @Override
+    public void store(final int offset, final long value, final int sizeLog2) throws MemoryAccessException {
+        externalWrite(() -> backing.store(offset, value, sizeLog2));
+    }
+
+    @Override
+    public void store(final int offset, final ByteBuffer src) throws MemoryAccessException {
+        externalWrite(() -> backing.store(offset, src));
+    }
+
+    private void externalWrite(final MemoryWrite write) throws MemoryAccessException {
+        if (cpu instanceof NativeR5Cpu nativeCpu) {
+            final MemoryAccessException[] failure = new MemoryAccessException[1];
+            nativeCpu.withExternalRamWrite(() -> {
+                try {
+                    write.run();
+                } catch (final MemoryAccessException error) {
+                    failure[0] = error;
+                }
+            });
+            if (failure[0] != null) {
+                throw failure[0];
+            }
+            return;
+        }
+
+        // R5CPUBase.step() uses the same monitor, so interpreter execution and
+        // external writes cannot overlap. The reservation and interpreter TLB are
+        // invalidated even when a bounded write reports a partial failure.
+        synchronized (cpu) {
+            try {
+                write.run();
+            } finally {
+                cpu.invalidateReservation();
+                cpu.invalidateCaches();
+            }
+        }
+    }
+
+    @Override
+    public void close() throws Exception {
+        backing.close();
+    }
+}
