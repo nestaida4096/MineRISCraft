@@ -224,20 +224,35 @@ public final class NativeSednaCpuDifferential {
             require(registers[1] == 42,
                     "instruction before the guest exception commits exactly once");
 
-            // Trap delivery only redirects PC. Execute the handler before asserting
-            // the values it reads from mcause/mtval/mepc.
+            // Capture trap state before and after every handler instruction. This distinguishes
+            // a bad initial trap from a later handler/fetch exception.
+            final StringBuilder trace = new StringBuilder();
+            trace.append("initial{pc=0x")
+                    .append(Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()))
+                    .append(",mcause=0x").append(Long.toHexString(readLongField("mcause", board.getCpu())))
+                    .append(",mepc=0x").append(Long.toHexString(readLongField("mepc", board.getCpu())))
+                    .append(",mtval=0x").append(Long.toHexString(readLongField("mtval", board.getCpu())))
+                    .append('}');
             for (int i = 0; i < 4; i++) {
+                trace.append(" step").append(i).append("-before{pc=0x")
+                        .append(Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()))
+                        .append(",mcause=0x").append(Long.toHexString(readLongField("mcause", board.getCpu())))
+                        .append(",mepc=0x").append(Long.toHexString(readLongField("mepc", board.getCpu())))
+                        .append(",x10=").append(registers[10]).append(",x11=").append(registers[11])
+                        .append(",x12=0x").append(Long.toHexString(registers[12])).append('}');
                 board.getCpu().getDebugInterface().step();
+                trace.append(" step").append(i).append("-after{pc=0x")
+                        .append(Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()))
+                        .append(",mcause=0x").append(Long.toHexString(readLongField("mcause", board.getCpu())))
+                        .append(",mepc=0x").append(Long.toHexString(readLongField("mepc", board.getCpu())))
+                        .append(",mtval=0x").append(Long.toHexString(readLongField("mtval", board.getCpu())))
+                        .append(",x10=").append(registers[10]).append(",x11=").append(registers[11])
+                        .append(",x12=0x").append(Long.toHexString(registers[12]))
+                        .append(",x13=").append(registers[13]).append('}');
             }
             require(registers[10] == 3,
                     "interpreter trap handler observes breakpoint mcause: nativeCpu=" + nativeCpu
-                            + ", x10=" + registers[10]
-                            + ", mcause=0x" + Long.toHexString(readLongField("mcause", board.getCpu()))
-                            + ", mepc=0x" + Long.toHexString(readLongField("mepc", board.getCpu()))
-                            + ", mtvec=0x" + Long.toHexString(readLongField("mtvec", board.getCpu()))
-                            + ", pc=0x" + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter())
-                            + ", x11=" + registers[11] + ", x12=0x" + Long.toHexString(registers[12])
-                            + ", x13=" + registers[13]);
+                            + ", trace=" + trace);
             if (nativeFault != null) {
                 require(registers[11] == nativeFault.value(),
                         "Sedna mtval matches the native guest-exception value");
