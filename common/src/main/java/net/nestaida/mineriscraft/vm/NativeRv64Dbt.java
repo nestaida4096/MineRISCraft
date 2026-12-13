@@ -91,8 +91,11 @@ public final class NativeRv64Dbt implements AutoCloseable {
     }
 
     private static void validateGuestRange(long base, long size) {
-        if (size <= 0 || Long.compareUnsigned(base, -1L - size) > 0) {
-            throw new IllegalArgumentException("Guest RAM address range overflows.");
+        // The public Java API represents guest physical addresses as signed longs.
+        // Reject negative bases and ranges that cross Long.MAX_VALUE rather than
+        // silently reinterpreting them as unsigned addresses in JNI.
+        if (base < 0 || size <= 0 || base > Long.MAX_VALUE - size) {
+            throw new IllegalArgumentException("Guest RAM address range is outside the supported signed-long range.");
         }
     }
 
