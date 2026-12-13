@@ -392,6 +392,32 @@ contains either Groovy or Kotlin Gradle settings, a Git checkout on `feature/min
 `settings.gradle` substitutes `li.cil.sedna:sedna` with the local included build.
 The Native integration harness additionally runs through `:common:testNativeSednaCpu`.
 
+## Native store fast path and RV64M benchmark interpretation
+
+Ordinary aligned RAM stores are emitted entirely inside the generated region. The
+JIT advances the shared reservation epoch for every store, preserving LR/SC
+invalidation semantics without returning to the host for data-only writes. It
+uses a conservative address envelope covering all cached translations to detect
+potential self-modifying stores. A possible code overlap exits at the store
+boundary; the host then performs exact range invalidation before execution
+continues. Stores outside that envelope do not cause a JIT exit. The conservative
+envelope can produce harmless extra exits when cached code has large address
+gaps, but it cannot miss a cached translation overlap.
+
+The native C++ tests include a repeated SD loop that must finish at its exact
+instruction budget without a code-write exit, and a sequence in which a
+non-overlapping native store invalidates an outstanding LR/SC reservation.
+Self-modifying code tests continue to verify that replacement instructions are
+executed after exact invalidation.
+
+The RV64M paired and independent-operand benchmarks are diagnostic workloads,
+not equivalent instruction streams. Their operand dependencies, register
+pressure, and opportunity for constant propagation differ. Compare their
+generated LLVM IR and host assembly before attributing a large throughput
+difference to a particular MULH/MULHSU/MULHU lowering. The current implementation
+uses LLVM i128 multiplication for high-half operations; benchmark differences
+alone do not establish that the lowering is incorrect.
+
 ## Native packaging
 
 The CMake target emits libmineriscraft_rv64_dbt.so on Linux and the matching
