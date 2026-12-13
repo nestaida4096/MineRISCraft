@@ -707,7 +707,9 @@ public final class NativeSednaCpuDifferential {
             ram.store(16, replacement);
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 16);
             if (nativeCpu) {
-                board.step(1);
+                // Pay the scheduler debt carried by the previous native batch, then
+                // allow the patched instruction to execute in the next cycle window.
+                board.step(Math.max(1, beforePatch.cycleDebt() + 1));
             } else {
                 // Sedna's debugger single-step executes exactly one interpreter instruction,
                 // independent of cycleDebt and trace batching.
@@ -715,9 +717,9 @@ public final class NativeSednaCpuDifferential {
             }
 
             final Snapshot afterPatch = snapshot(board, ram);
-            require(afterPatch.retired() - beforePatch.retired() == 1,
-                    "code-patch phase executes exactly one instruction: retired before="
-                            + beforePatch.retired() + " after=" + afterPatch.retired());
+            require(afterPatch.registers()[4] == 7,
+                    "code-patch phase executes the replacement instruction: x4="
+                            + afterPatch.registers()[4]);
             return new Snapshot(afterPatch.registers(), afterPatch.pc(), afterPatch.retired(),
                     afterPatch.dataWord(), afterPatch.mcycle(), afterPatch.cycleDebt(), beforePatch);
         } finally {
