@@ -157,17 +157,25 @@ unaligned behavior. Out-of-range and cross-end accesses similarly return to
 Sedna rather than touching memory beyond the borrowed RAM span. Direct C ABI
 users must call invalidate_range(address, size) or invalidate_all() after
 external writes. MineRISCraft maps `CoherentPhysicalMemory` rather than the raw allocation.
-Its scalar and bulk `store` methods wrap writes in the owning CPU's external
-write contract. In Native mode, `NativeR5Cpu.withExternalRamWrite(Runnable)`
-shares the same Java monitor as `tryStepNative()`, waits for an in-flight
-Native block, performs the write, flushes Sedna's memory caches, and calls
-`invalidateReservation()` / DBT full invalidation before execution resumes.
-In Interpreter mode, the wrapper takes the CPU monitor (also used by the
-synchronized `R5CPUBase.step()`), then invalidates the interpreter LR/SC
-reservation and memory caches. This covers Java-side CPU fallback stores,
-debugger stores, host writes, and VirtIO descriptor DMA through
-`MemoryMaps.store()`. The wrapper preserves the underlying PhysicalMemory
-host address and lifetime for zero-copy Native execution.
+Its scalar and bulk `store` methods wrap Java-side external writes in the owning
+CPU's external-write contract. In Native mode,
+`NativeR5Cpu.withExternalRamWrite(Runnable)` shares the same Java monitor as
+`tryStepNative()`, waits for an in-flight Native block, performs the write,
+flushes Sedna's memory caches, and invalidates code plus LR/SC reservations
+before execution resumes. In Interpreter mode, the wrapper takes the CPU
+monitor (also used by synchronized `R5CPUBase.step()`), then invalidates the
+interpreter LR/SC reservation. This covers debugger stores, host writes, and
+VirtIO descriptor DMA through `MemoryMaps.store()`.
+
+Guest stores executed by Sedna's interpreter use a direct TLB host pointer and
+therefore do not necessarily call `PhysicalMemory.store()`. Sedna now invokes
+`onInterpreterMemoryWrite()` after successful interpreter store and page-table
+writes. NativeR5Cpu overrides that hook to invalidate Native code and LR/SC
+state, covering breakpoint, unsupported-instruction and privilege fallbacks
+that temporarily execute through the interpreter. Native guest stores remain
+on the DBT path, which exits at each store and invalidates the exact written
+physical range. The wrapper preserves the underlying PhysicalMemory host
+address and lifetime for zero-copy Native execution.
 
 `invalidateCaches()` is deliberately code/TLB maintenance only; it does not
 clear an LR/SC reservation. External writes must use the separate reservation
