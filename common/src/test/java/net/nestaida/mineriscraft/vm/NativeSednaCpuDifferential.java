@@ -968,9 +968,9 @@ public final class NativeSednaCpuDifferential {
 
         // RV64A failed SC path: an ordinary store invalidates the reservation
         // between LR.D and SC.D. The earlier generated pair covers successful SC.D.
-        emitGeneratedPair(code, encodeAtomic(0x02, 0, 20, 3, 22)); // LR.D
-        emitGeneratedPair(code, encodeS(0, 23, 20, 3)); // SD to reservation address
-        emitGeneratedPair(code, encodeAtomic(0x03, 23, 20, 3, 24)); // SC.D must fail
+        emitGeneratedPair(code, encodeI(8, 20, 0, 21, 0x13)); // x21 = x20 + 8
+        emitGeneratedPair(code, encodeAtomic(0x02, 0, 20, 3, 22)); // LR.D at x20
+        emitGeneratedPair(code, encodeAtomic(0x03, 23, 21, 3, 24)); // SC.D at a different address must fail
 
         // RV64C arithmetic and compact-register memory operations. Each compressed
         // instruction is followed by a 32-bit taken branch at a halfword boundary.
