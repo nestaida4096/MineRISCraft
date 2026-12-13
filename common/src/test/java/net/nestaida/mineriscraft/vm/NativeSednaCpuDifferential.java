@@ -395,8 +395,14 @@ public final class NativeSednaCpuDifferential {
             require(referenceRam.load(0x1005, 3) == 0x5a && nativeRam.load(0x1005, 3) == 0x5a,
                     "misaligned SD is committed identically by the interpreter fallback");
             final NativeR5Cpu cpu = (NativeR5Cpu) nativeBoard.getCpu();
-            require(cpu.executionMetrics().interpreterFallbackCount() >= 2,
-                    "Native yields both misaligned RAM accesses to Sedna");
+            final NativeR5Cpu.NativeExecutionMetrics metrics = cpu.executionMetrics();
+            require(metrics.nativeRunCount() >= 1,
+                    "Native DBT is exercised before the misaligned-access fallback");
+            // One Native exit hands control to Sedna's trace interpreter. That trace can
+            // execute both the faulting LD and the later misaligned SD before returning,
+            // so fallbackCount measures the handoff, not the number of misaligned accesses.
+            require(metrics.interpreterFallbackCount() >= 1,
+                    "Native yields the misaligned RAM trace to Sedna");
             require(cpu.isNativeEngineAvailable(),
                     "misaligned memory fallback does not disable the Native engine");
         } finally {
