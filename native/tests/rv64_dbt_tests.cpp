@@ -33,20 +33,6 @@ std::uint16_t encode_cb(bool nonzero, std::int32_t offset) {
             | (((v>>5)&1U)<<2));
 }
 void require(bool v,const char* what){if(!v)throw std::runtime_error(what);}
-std::uint32_t enc_i(std::int32_t immediate,unsigned rs1,unsigned funct3,unsigned rd) {
-    return ((static_cast<std::uint32_t>(immediate)&0xfffU)<<20U)
-            | (rs1<<15U) | (funct3<<12U) | (rd<<7U) | 0x13U;
-}
-std::uint32_t enc_s(std::int32_t immediate,unsigned rs2,unsigned rs1,unsigned funct3) {
-    const auto value=static_cast<std::uint32_t>(immediate)&0xfffU;
-    return (((value>>5U)&0x7fU)<<25U) | (rs2<<20U) | (rs1<<15U)
-            | (funct3<<12U) | ((value&0x1fU)<<7U) | 0x23U;
-}
-std::uint32_t enc_r(unsigned funct7,unsigned rs2,unsigned rs1,
-        unsigned funct3,unsigned rd,unsigned opcode=0x33U) {
-    return (funct7<<25U) | (rs2<<20U) | (rs1<<15U)
-            | (funct3<<12U) | (rd<<7U) | opcode;
-}
 std::uint32_t enc_b(std::int32_t offset,unsigned rs2,unsigned rs1,unsigned funct3) {
     const auto value=static_cast<std::uint32_t>(offset)&0x1fffU;
     return (((value>>12U)&1U)<<31U) | (((value>>5U)&0x3fU)<<25U)
