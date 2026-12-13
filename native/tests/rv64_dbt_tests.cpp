@@ -315,10 +315,10 @@ int main() try {
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x0000b103U); // LD x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4092;s.x[2]=0x55;
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4096;s.x[2]=0x55;
     require(dbt.run(s,4)==0&&s.retired==0,"load access fault retired count");
     require(s.pc==base&&s.x[2]==0x55&&s.fault_pc==base
-            &&s.fault_value==base+4092&&s.exception_cause==5
+            &&s.fault_value==base+4096&&s.exception_cause==5
             &&s.fault_instruction==0x0000b103U,
             "load access fault precise metadata");
 
@@ -326,9 +326,9 @@ int main() try {
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00100113U); // ADDI x2,x0,1
     emit(ram,4,0x0020b023U); // SD x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4092;
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4096;
     require(dbt.run(s,5)==1&&s.retired==1,"store access fault retired count");
-    require(s.pc==base+4&&s.fault_pc==base+4&&s.fault_value==base+4092
+    require(s.pc==base+4&&s.fault_pc==base+4&&s.fault_value==base+4096
             &&s.exception_cause==7&&s.fault_instruction==0x0020b023U,
             "store access fault precise metadata");
 
