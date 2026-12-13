@@ -655,7 +655,13 @@ public final class NativeSednaCpuDifferential {
         require(inFlightInterruptPc >= RAM_BASE + 0x20,
                 "Native in-flight interrupt records its interrupted PC");
         final InterruptSnapshot reference = executeInFlightInterruptScenario(false);
-        requireInterruptSnapshotsEqual(reference, accelerated, "in-flight Native MSIP");
+        // The reference side is deliberately advanced with DebugInterface.step() to reproduce
+        // the exact interrupted PC. Debug single-step bypasses R5CPUBase.step()'s scheduler
+        // cycle-debt accounting, while the Native side necessarily reaches that PC through
+        // a scheduler slice that may overshoot its budget. cycleDebt is therefore not
+        // comparable in this concurrency test; the scheduler-budget differential tests
+        // below compare it on equivalent step() paths.
+        requireInterruptSnapshotsEqual(reference, accelerated, "in-flight Native MSIP", false);
         require(accelerated.registers()[10] == 1,
                 "in-flight MSIP reaches the machine trap handler");
         require(accelerated.registers()[11] == (R5.interrupt(R5.XLEN_64) | R5.MSIP_SHIFT),
@@ -1285,6 +1291,13 @@ public final class NativeSednaCpuDifferential {
     private static void requireInterruptSnapshotsEqual(final InterruptSnapshot reference,
                                                        final InterruptSnapshot accelerated,
                                                        final String scenario) {
+        requireInterruptSnapshotsEqual(reference, accelerated, scenario, true);
+    }
+
+    private static void requireInterruptSnapshotsEqual(final InterruptSnapshot reference,
+                                                       final InterruptSnapshot accelerated,
+                                                       final String scenario,
+                                                       final boolean compareCycleDebt) {
         require(Arrays.equals(reference.registers(), accelerated.registers()),
                 scenario + " integer registers differ: reference=" + Arrays.toString(reference.registers())
                         + " native=" + Arrays.toString(accelerated.registers()));
@@ -1307,9 +1320,11 @@ public final class NativeSednaCpuDifferential {
         require(reference.mcycle() == accelerated.mcycle(),
                 scenario + " mcycle mismatch: reference=" + reference.mcycle()
                         + " native=" + accelerated.mcycle());
-        require(reference.cycleDebt() == accelerated.cycleDebt(),
-                scenario + " cycleDebt mismatch: reference=" + reference.cycleDebt()
-                        + " native=" + accelerated.cycleDebt());
+        if (compareCycleDebt) {
+            require(reference.cycleDebt() == accelerated.cycleDebt(),
+                    scenario + " cycleDebt mismatch: reference=" + reference.cycleDebt()
+                            + " native=" + accelerated.cycleDebt());
+        }
         require(reference.pending() == accelerated.pending(),
                 scenario + " mip mismatch: reference=0x" + Integer.toHexString(reference.pending())
                         + " native=0x" + Integer.toHexString(accelerated.pending()));
