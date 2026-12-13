@@ -192,7 +192,7 @@ tasks.register("testNativeSednaCpu", JavaExec) {
     dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.NativeSednaCpuDifferential"
-    jvmArgs "-Djava.library.path=${rootProject.projectDir}/native/build"
+    jvmArgs "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
 }
 
 tasks.register("testNativeDbtJni", JavaExec) {
@@ -201,5 +201,5 @@ tasks.register("testNativeDbtJni", JavaExec) {
     dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
-    jvmArgs "-Djava.library.path=${rootProject.projectDir}/native/build"
+    jvmArgs "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
 }
