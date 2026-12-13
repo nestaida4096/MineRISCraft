@@ -199,7 +199,8 @@ public final class NativeSednaCpuDifferential {
             final ByteBuffer code = ByteBuffer.allocate(0x114).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
             code.putInt(0x20, 0x02a00093); // addi x1, x0, 42
-            code.putShort(0x24, (short) 0x9002); // c.ebreak
+            code.putInt(0x24, 0x0040006f); // jal x0, +4: end the ADDI block
+            code.putShort(0x28, (short) 0x9002); // c.ebreak
             code.putInt(0x100, encodeCsrrs(10, 0x342)); // csrrs x10, mcause, x0
             code.putInt(0x104, encodeCsrrs(11, 0x343)); // csrrs x11, mtval, x0
             code.putInt(0x108, encodeCsrrs(12, 0x341)); // csrrs x12, mepc, x0
@@ -220,14 +221,14 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
             // Use the scheduler in both cases so cycle accounting and trace-boundary behavior
             // are comparable. In the native case the first slice executes ADDI in the DBT; the
-            // second reaches C.EBREAK, reports the guest exception, and falls back to Sedna.
+            // second reaches the control-flow boundary after ADDI; the following slice faults on C.EBREAK.
             board.step(1);
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
                 require(registers[1] == 42, "native ADDI commits before the guest exception");
-                require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x24,
-                        "native execution stops at the C.EBREAK instruction boundary");
+                require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
+                        "native execution yields before the C.EBREAK instruction");
             }
             board.step(1);
 
@@ -237,7 +238,7 @@ public final class NativeSednaCpuDifferential {
                 require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
                 nativeFault = readNativeEngine(cpu).guestException();
                 require(nativeFault != null, "native DBT reports the EBREAK guest exception before fallback");
-                require(nativeFault.pc() == RAM_BASE + 0x24,
+                require(nativeFault.pc() == RAM_BASE + 0x28,
                         "native guest exception retains the exact faulting PC");
                 require(nativeFault.cause() == 3, "native guest exception reports breakpoint cause");
                 require(nativeFault.instruction() == 0x9002,
@@ -250,7 +251,7 @@ public final class NativeSednaCpuDifferential {
                     "instruction before the guest exception commits exactly once");
             require(registers[10] == 3,
                     "interpreter trap handler observes breakpoint mcause");
-            require(registers[12] == RAM_BASE + 0x24,
+            require(registers[12] == RAM_BASE + 0x28,
                     "interpreter trap handler observes the precise faulting PC in mepc");
             require(registers[13] == 1,
                     "interpreter continues executing after guest exception delivery");
