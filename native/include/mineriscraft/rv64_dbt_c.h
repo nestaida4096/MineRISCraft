@@ -56,6 +56,11 @@ MCRV64_API int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
         char* error_message, size_t error_capacity);
 
+/* Sedna scheduler contract: stop after the current decoded guest basic block. */
+MCRV64_API int mcrv64_dbt_run_scheduler_block(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
+        uint64_t instruction_budget, uint64_t* executed,
+        char* error_message, size_t error_capacity);
+
 MCRV64_API void mcrv64_dbt_request_stop(mcrv64_dbt* dbt);
 MCRV64_API void mcrv64_dbt_clear_stop(mcrv64_dbt* dbt);
 MCRV64_API void mcrv64_dbt_invalidate_range(mcrv64_dbt* dbt,
