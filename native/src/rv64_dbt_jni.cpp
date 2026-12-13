@@ -2,6 +2,7 @@
 
 #include <jni.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
