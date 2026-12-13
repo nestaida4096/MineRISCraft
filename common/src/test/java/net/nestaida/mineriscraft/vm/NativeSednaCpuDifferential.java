@@ -64,6 +64,8 @@ public final class NativeSednaCpuDifferential {
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
         verifyDmaCodeWriteInvalidatesNativeTranslations();
         verifyDmaWriteInvalidatesReservation();
+        verifyNativeStoreInvalidatesReservation();
+        verifyInterpreterStoreFallbackInvalidatesNativeReservation();
         verifyDebuggerMemoryWriteInvalidatesNativeTranslations();
         verifyMisalignedRamAccessFallsBackToInterpreter();
         verifyOutOfRangeRamLoadFallsBackToInterpreter();
@@ -176,6 +178,91 @@ public final class NativeSednaCpuDifferential {
                 }
                 ram.close();
             }
+        }
+    }
+
+    /** Native guest stores must invalidate an overlapping LR/SC reservation. */
+    private static void verifyNativeStoreInvalidatesReservation() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map Native store LR/SC RAM");
+            final ByteBuffer code = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(encodeAtomic(0x02, 0, 1, 3, 2)); // lr.d x2,(x1)
+            code.putInt(encodeS(0, 4, 1, 3)); // sd x4,0(x1)
+            code.putInt(encodeAtomic(0x03, 4, 1, 3, 3)); // sc.d x3,x4,(x1)
+            code.putInt(0x0000006f); // jal zero,0
+            code.flip();
+            ram.store(0, code);
+
+            final ByteBuffer initial = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            initial.putLong(1L).flip();
+            ram.store(0x800, initial);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[1] = RAM_BASE + 0x800;
+            registers[4] = 0x5566778899aabbccL;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.step(1); // LR.D
+            board.step(1); // Native SD exits through CodeWrite and invalidates the reservation.
+            board.step(1); // SC.D must fail.
+
+            require(registers[3] == 1L,
+                    "Native SD invalidates the reservation before SC.D");
+            require(ram.load(0x800, 3) == 0x5566778899aabbccL,
+                    "Native SD value remains after the failed SC.D");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    /** Interpreter fallback stores must invalidate Native reservations before Native resumes. */
+    private static void verifyInterpreterStoreFallbackInvalidatesNativeReservation() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map fallback-store LR/SC RAM");
+            final ByteBuffer code = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(encodeAtomic(0x02, 0, 1, 3, 2)); // lr.d x2,(x1)
+            code.putInt(encodeS(0, 4, 1, 3)); // sd x4,0(x1)
+            code.putInt(encodeAtomic(0x03, 4, 1, 3, 3)); // sc.d x3,x4,(x1)
+            code.putInt(0x0000006f); // jal zero,0
+            code.flip();
+            ram.store(0, code);
+
+            final ByteBuffer initial = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            initial.putLong(1L).flip();
+            ram.store(0x800, initial);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[1] = RAM_BASE + 0x800;
+            registers[4] = 0x1020304050607080L;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.step(1); // LR.D is retired by Native.
+            require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                    "Native engine initialized before interpreter-store fallback");
+
+            board.getCpu().getDebugInterface().step(); // Execute SD through Sedna's interpreter hook.
+            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 8,
+                    "interpreter fallback store advances to SC.D");
+
+            board.step(1); // Resume Native at SC.D.
+            require(registers[3] == 1L,
+                    "interpreter-side SD invalidates the Native reservation");
+            require(ram.load(0x800, 3) == 0x1020304050607080L,
+                    "interpreter-side SD value remains after the failed Native SC.D");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
         }
     }
 
