@@ -55,6 +55,10 @@ public:
     // number retired. Execution may stop early at a host stop request or halt.
     std::uint64_t run(CpuState& state, std::uint64_t instruction_count);
 
+    // Sedna scheduler mode: execute only the current decoded guest basic block.
+    // The ordinary run() API retains multi-block region chaining.
+    std::uint64_t run_scheduler_block(CpuState& state, std::uint64_t instruction_count);
+
     // Call after external guest RAM writes (CPU stores are checked automatically).
     // Range invalidation removes every translated block whose instruction bytes
     // overlap [address, address + size).
@@ -66,6 +70,8 @@ public:
     [[nodiscard]] std::size_t cached_blocks() const noexcept;
     [[nodiscard]] const std::string& host_triple() const noexcept;
 private:
+    std::uint64_t run_internal(CpuState& state, std::uint64_t instruction_count,
+            bool scheduler_block);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
