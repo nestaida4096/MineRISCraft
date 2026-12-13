@@ -191,6 +191,13 @@ public final class NativeRv64Dbt implements AutoCloseable {
         nativeInvalidateRange(handle, address, size);
     }
 
+    /** Invalidates translated code only; an in-flight LR/SC reservation is preserved. */
+    public synchronized void invalidateCodeTranslations() {
+        ensureOpen();
+        nativeInvalidateCodeTranslations(handle);
+    }
+
+    /** Call after an external guest RAM write; invalidates code and LR/SC reservations. */
     public synchronized void invalidateAllCode() {
         ensureOpen();
         nativeInvalidateAll(handle);
@@ -228,6 +235,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private static native void nativeRequestStop(long handle);
     private static native void nativeClearStop(long handle);
     private static native void nativeInvalidateRange(long handle, long address, long size);
+    private static native void nativeInvalidateCodeTranslations(long handle);
     private static native void nativeInvalidateAll(long handle);
     private static native long nativeCachedBlockCount(long handle);
 
