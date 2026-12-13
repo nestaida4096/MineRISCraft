@@ -483,7 +483,8 @@ public final class NativeSednaCpuDifferential {
                     // C.NOP is a real 16-bit instruction and must preserve the following
                     // 32-bit branch's halfword-aligned PC and retirement accounting.
                     code.putShort((short) 0x0001);
-                    code.putInt(encodeB(4, 0, 0, 0)); // BEQ x0,x0,+4
+                    code.putInt(encodeB(8, 0, 0, 0)); // BEQ x0,x0,+8
+                    code.putInt(0x00000013); // skipped NOP forces a real trace boundary
                 }
             }
         }
@@ -499,7 +500,8 @@ public final class NativeSednaCpuDifferential {
 
     private static void emitGeneratedPair(final ByteBuffer code, final int instruction) {
         code.putInt(instruction);
-        code.putInt(encodeB(4, 0, 0, 0)); // BEQ x0,x0,+4: end this interpreter trace.
+        code.putInt(encodeB(8, 0, 0, 0)); // BEQ x0,x0,+8: skip one instruction and end the trace.
+        code.putInt(0x00000013); // skipped NOP; next generated operation is the branch target.
     }
 
     private static int encodeR(final int funct7, final int rs2, final int rs1,
