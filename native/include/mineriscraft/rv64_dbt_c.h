@@ -66,6 +66,8 @@ MCRV64_API void mcrv64_dbt_request_stop(mcrv64_dbt* dbt);
 MCRV64_API void mcrv64_dbt_clear_stop(mcrv64_dbt* dbt);
 MCRV64_API void mcrv64_dbt_invalidate_range(mcrv64_dbt* dbt,
         uint64_t address, uint64_t size);
+MCRV64_API void mcrv64_dbt_invalidate_code_translations(mcrv64_dbt* dbt);
+/* Call after external RAM writes: invalidates code and outstanding LR/SC reservations. */
 MCRV64_API void mcrv64_dbt_invalidate_all(mcrv64_dbt* dbt);
 MCRV64_API size_t mcrv64_dbt_cached_blocks(const mcrv64_dbt* dbt);
 
