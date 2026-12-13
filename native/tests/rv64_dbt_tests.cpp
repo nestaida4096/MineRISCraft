@@ -67,7 +67,10 @@ int main() try {
     require(s.x[1]==5&&s.x[2]==7&&s.x[3]==12&&s.x[4]==5,"integer register results");
     require(s.x[0]==0&&s.pc==base,"x0 and JAL target");
     require(dbt.cached_blocks()==1,"translation cache");
-    dbt.invalidate_all();require(dbt.cached_blocks()==0,"cache invalidation");
+    require(dbt.cached_region_count()==1,"compiled translation region cache");
+    dbt.invalidate_all();
+    require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
+            "full invalidation clears decoded blocks and every compiled region");
 
     // Legal-but-unsupported SYSTEM instructions must yield to the platform
     // interpreter without being mislabeled as illegal-instruction traps.
@@ -115,6 +118,8 @@ int main() try {
     require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+4&&s.reservation_valid,
             "LR.D establishes reservation at scheduler boundary");
     dbt.invalidate_code_translations();
+    require(dbt.cached_region_count()==0,
+            "translation-only invalidation clears every scheduler-mode region");
     require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+8&&s.x[4]==0,
             "code-only invalidation preserves LR/SC reservation across scheduler blocks");
     require(ram[128]==0xf0&&ram[135]==0x12,
