@@ -220,8 +220,8 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().getDebugInterface().step();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
             // Use the scheduler in both cases so cycle accounting and trace-boundary behavior
-            // are comparable. In the native case the first slice executes ADDI in the DBT; the
-            // second reaches the control-flow boundary after ADDI; the following slice faults on C.EBREAK.
+            // are comparable. The native block contains ADDI followed by JAL, so it may retire
+            // both and carry one cycle of debt. Pay that debt before requesting the C.EBREAK block.
             board.step(1);
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
@@ -230,7 +230,7 @@ public final class NativeSednaCpuDifferential {
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
                         "native execution yields before the C.EBREAK instruction");
             }
-            board.step(1);
+            board.step(Math.max(1, readIntField("cycleDebt", board.getCpu()) + 1));
 
             NativeRv64Dbt.GuestException nativeFault = null;
             if (nativeCpu) {
