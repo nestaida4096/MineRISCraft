@@ -142,8 +142,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         try {
             dbt = new NativeRv64Dbt(ram, RAM_BASE);
             return true;
-        } catch (final LinkageError | SecurityException error) {
-            // Missing native library/ABI is a supported configuration: retain Sedna as fallback.
+        } catch (final LinkageError | IllegalArgumentException | IllegalStateException
+                       | SecurityException error) {
+            // Missing library/ABI or an unusable native allocation is a supported configuration:
+            // retain Sedna as fallback instead of failing guest VM construction/execution.
             nativeUnavailable = true;
             return false;
         }
