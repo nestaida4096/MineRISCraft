@@ -186,7 +186,7 @@ public final class NativeSednaCpuDifferential {
             final ByteBuffer code = ByteBuffer.allocate(0x110).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
             code.putInt(0x20, 0x02a00093); // addi x1, x0, 42
-            code.putInt(0x24, 0x00100073); // ebreak
+            code.putShort(0x24, (short) 0x9002); // c.ebreak
             code.putInt(0x100, encodeCsrrs(10, 0x342)); // csrrs x10, mcause, x0
             code.putInt(0x104, encodeCsrrs(11, 0x343)); // csrrs x11, mtval, x0
             code.putInt(0x108, encodeCsrrs(12, 0x341)); // csrrs x12, mepc, x0
@@ -216,7 +216,7 @@ public final class NativeSednaCpuDifferential {
                         "native guest exception retains the exact faulting PC");
                 require(nativeFault.cause() == 3, "native guest exception reports breakpoint cause");
                 require(nativeFault.instruction() == 0x00100073,
-                        "native guest exception retains the original EBREAK instruction");
+                        "native guest exception retains the original C.EBREAK instruction");
             }
 
             require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x100,
