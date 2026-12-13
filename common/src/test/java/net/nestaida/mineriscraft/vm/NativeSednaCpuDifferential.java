@@ -171,9 +171,15 @@ public final class NativeSednaCpuDifferential {
                         "single-step must stop after LR.D (nativeCpu=" + nativeCpu
                                 + ", pc=0x" + Long.toHexString(
                                 board.getCpu().getDebugInterface().getProgramCounter()) + ")");
-                require(readLongField("reservation_set", board.getCpu()) == RAM_BASE + 0x800,
-                        "LR.D must establish the expected reservation before DMA (nativeCpu="
-                                + nativeCpu + ")");
+                if (nativeCpu) {
+                    final NativeR5Cpu nativeAdapter = (NativeR5Cpu) board.getCpu();
+                    require(nativeAdapter.hasNativeReservation()
+                                    && nativeAdapter.nativeReservationAddress() == RAM_BASE + 0x800,
+                            "Native LR.D must establish the expected reservation before DMA");
+                } else {
+                    require(readLongField("reservation_set", board.getCpu()) == RAM_BASE + 0x800,
+                            "Interpreter LR.D must establish the expected reservation before DMA");
+                }
 
                 if (nativeCpu) {
                     require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
@@ -184,9 +190,13 @@ public final class NativeSednaCpuDifferential {
                 dma.putLong(0x8877665544332211L).flip();
                 // This is the MemoryMaps bulk-copy path used by VirtIO DescriptorChain.put().
                 MemoryMaps.store(board.getMemoryMap(), RAM_BASE + 0x800, dma);
-                require(readLongField("reservation_set", board.getCpu()) == -1L,
-                        "MemoryMaps DMA write must clear the reservation before guest resumes "
-                                + "(nativeCpu=" + nativeCpu + ")");
+                if (nativeCpu) {
+                    require(!((NativeR5Cpu) board.getCpu()).hasNativeReservation(),
+                            "MemoryMaps DMA write must clear the Native reservation before guest resumes");
+                } else {
+                    require(readLongField("reservation_set", board.getCpu()) == -1L,
+                            "MemoryMaps DMA write must clear the Interpreter reservation before guest resumes");
+                }
                 if (nativeCpu) {
                     board.step(1);
                 } else {
