@@ -49,7 +49,8 @@ int main() try {
     state.retired = 0;
     status = mcrv64_dbt_run_scheduler_block(dbt, &state, 256, &executed, error, sizeof(error));
     require(status == 0 && executed == 1 && state.retired == 1
-            && state.pc == base, "C ABI scheduler block yield");
+            && state.pc == base
+            && state.exit_reason == 9, "C ABI scheduler block yield reason");
     state.pc = base;
     state.retired = 0;
     require(executed == 2 && state.retired == 2, "C ABI exact retired count");
