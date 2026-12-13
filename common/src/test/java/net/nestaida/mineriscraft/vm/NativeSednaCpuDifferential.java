@@ -586,8 +586,9 @@ public final class NativeSednaCpuDifferential {
                 // before the first guest instruction; both cases must return precisely.
                 require(engine.instructionsRetired() < instructionCount,
                         "Native stop request prevents the straight-line block from running to completion");
-                // Save the exact committed instruction boundary. The following scheduler
-                // entry pays cycleDebt before arbitrating the pending interrupt.
+                // Capture the interrupted guest PC before the next scheduler entry.
+                // That next entry pays cycleDebt and delivers the pending MSIP, replacing
+                // PC with mtvec; recording PC after it would capture the trap handler instead.
                 inFlightInterruptPc = board.getCpu().getDebugInterface().getProgramCounter();
                 final int debt = readIntField("cycleDebt", board.getCpu());
                 board.step(Math.max(1, debt + 1));
