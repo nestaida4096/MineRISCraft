@@ -217,13 +217,18 @@ public final class SednaVmParityBenchmark {
         NativeR5Cpu.NativeExecutionMetrics nativeMetrics = vm.nativeExecutionMetrics();
         System.out.printf("nativeOptIn=%s%n"
                         + "nativeEngineAvailable=%s%n"
+                        + "nativeHookCalls=%d%n"
                         + "nativeRuns=%d%n"
                         + "nativeInstructionsRetired=%d%n"
                         + "interpreterFallbacks=%d%n"
-                        + "nativeCachedBlocks=%d%n",
+                        + "fallbackRate=%.6f%n"
+                        + "nativeCachedBlocks=%d%n"
+                        + "nativePeakCachedBlocks=%d%n",
                 nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
-                nativeMetrics.nativeRunCount(), nativeMetrics.nativeInstructionsRetired(),
-                nativeMetrics.interpreterFallbackCount(), nativeMetrics.cachedBlockCount());
+                nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
+                nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
+                nativeMetrics.fallbackRate(), nativeMetrics.cachedBlockCount(),
+                nativeMetrics.peakCachedBlockCount());
     }
 
     private static void verifyMixed(long[] actual, long iterations) {
