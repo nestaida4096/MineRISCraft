@@ -415,6 +415,8 @@ struct Rv64Dbt::Impl {
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
     static constexpr std::size_t max_region_blocks = 128;
+    // Retain distinct budget-resume entry points without allowing ORC code to grow
+    // without bound. Hot loops with a small number of instruction phases stay resident.
     static constexpr std::size_t max_cached_regions = 16;
     std::vector<std::unique_ptr<CompiledRegion>> regions;
     std::string triple;
