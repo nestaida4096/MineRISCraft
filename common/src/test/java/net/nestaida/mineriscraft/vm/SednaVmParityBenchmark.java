@@ -440,7 +440,7 @@ public final class SednaVmParityBenchmark {
                     encB(12, 0, 31, 1), encI(3, 1, 0, 2),
                     encJ(-16, 0), encI(5, 1, 0, 2), encJ(-24, 0));
         }
-        throw new IllegalArgumentException("workload must be --integer, --mixed or --region");
+        throw new IllegalArgumentException("unsupported parity benchmark workload: " + workload);
     }
 
     private static byte[] words(int... instructions) {
