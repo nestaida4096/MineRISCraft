@@ -66,6 +66,9 @@ public:
     void request_stop(CpuState& state) noexcept;
     void clear_stop(CpuState& state) noexcept;
     void invalidate_range(std::uint64_t address, std::uint64_t size);
+    // Drop translated code without disturbing an in-flight LR/SC reservation.
+    void invalidate_code_translations();
+    // Call after external guest RAM writes; also invalidates LR/SC reservations.
     void invalidate_all();
 
     [[nodiscard]] std::size_t cached_blocks() const noexcept;
