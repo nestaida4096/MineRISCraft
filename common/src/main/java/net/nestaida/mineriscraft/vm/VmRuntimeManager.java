@@ -237,6 +237,44 @@ public final class VmRuntimeManager implements AutoCloseable {
         return List.copyOf(result);
     }
 
+    /** Pauses a guest at a completed scheduler batch without unregistering it. */
+    public synchronized boolean pauseGuest(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        guest.vm().pauseExecution();
+        return true;
+    }
+
+    /** Resumes a guest previously paused with {@link #pauseGuest(UUID)}. */
+    public synchronized boolean resumeGuest(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        guest.vm().resumeExecution();
+        return true;
+    }
+
+    /**
+     * Resets the guest CPU and resettable devices at a scheduler boundary.
+     * RAM, VM identity, reservations and attached non-resettable resources remain allocated.
+     */
+    public synchronized boolean resetGuest(UUID guestId) {
+        ensureOpen();
+        RunningGuest guest = guests.get(guestId);
+        if (guest == null) {
+            return false;
+        }
+        synchronized (schedulerLock) {
+            guest.vm().resetExecution();
+        }
+        return true;
+    }
+
     public synchronized Optional<GuestInfo> getGuestInfo(UUID guestId) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
@@ -250,6 +288,8 @@ public final class VmRuntimeManager implements AutoCloseable {
                         guest.reservation().ramMiB()),
                 elapsedNanos / 1_000_000_000L,
                 vm.isHalted(),
+                vm.isExecutionPaused(),
+                vm.executionResetCount(),
                 vm.programCounter(),
                 vm.instructionsRetired(),
                 vm.executionMetrics(),
@@ -506,6 +546,7 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     public record GuestInfo(GuestHandle handle, long uptimeSeconds, boolean halted,
+                            boolean paused, long resetCount,
                             long programCounter, long instructionsRetired,
                             SednaVm.ExecutionMetrics executionMetrics,
                             boolean firmwareInstalled, boolean isoAttached,
