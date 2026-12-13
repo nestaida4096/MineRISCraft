@@ -58,8 +58,52 @@ public final class NativeSednaCpuDifferential {
         verifyIllegalInstructionAndFetchBoundaryFallback();
         verifyLegalUnsupportedInstructionFallsBack();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
+        verifyNonContiguousMemoryFallback();
 
         System.out.println("Native Sedna CPU differential test: PASS");
+    }
+
+    private static void verifyNonContiguousMemoryFallback() throws Exception {
+        final long deviceBase = 0x10000000L;
+        for (final boolean nativeCpu : new boolean[]{false, true}) {
+            final PhysicalMemory ram = Memory.create(4096);
+            final PhysicalMemory deviceMemory = Memory.create(4096);
+            final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+            try {
+                require(board.addDevice(RAM_BASE, ram), "map contiguous guest RAM");
+                require(board.addDevice(deviceBase, deviceMemory), "map non-contiguous guest memory");
+                final ByteBuffer code = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
+                code.putInt(0x100000b7); // lui x1, 0x10000
+                code.putInt(0x05a00113); // addi x2, x0, 0x5a
+                code.putInt(0x0020b023); // sd x2, 0(x1): must fall back to mapped device memory
+                code.putInt(0x0000b183); // ld x3, 0(x1): must fall back to mapped device memory
+                code.putInt(0x0000006f); // jal x0, 0
+                code.flip();
+                ram.store(0, code);
+
+                board.getCpu().setXLEN(R5.XLEN_64);
+                board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+                board.setRunning(true);
+                board.step(16);
+
+                final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+                require(registers[3] == 0x5a,
+                        "non-contiguous mapped-memory load is handled by Sedna (nativeCpu="
+                                + nativeCpu + ", x3=0x" + Long.toHexString(registers[3]) + ")");
+                require(deviceMemory.load(0, 8) == 0x5a,
+                        "non-contiguous mapped-memory store is handled by Sedna");
+                if (nativeCpu) {
+                    require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                            "Native engine remains available after memory fallback");
+                }
+            } finally {
+                if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                    cpu.close();
+                }
+                deviceMemory.close();
+                ram.close();
+            }
+        }
     }
 
     private static void verifyStopRequestDoesNotPoisonNextNativeRun() throws Exception {
