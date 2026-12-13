@@ -4,6 +4,7 @@ import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.api.memory.MemoryMap;
 import li.cil.sedna.riscv.R5CPUWithNativeExecution;
+import net.nestaida.mineriscraft.MineRISCraft;
 
 import java.util.Objects;
 
@@ -172,10 +173,14 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         final MappedMemoryRange range = physicalMemory.getMemoryRange(RAM_BASE);
         if (range == null || range.start != RAM_BASE || !(range.device instanceof PhysicalMemory ram)) {
+            MineRISCraft.LOGGER.warn("Native DBT unavailable: guest RAM mapping at 0x{} is not a contiguous PhysicalMemory range.", Long.toUnsignedString(RAM_BASE, 16));
+            nativeUnavailable = true;
             return false;
         }
         externalWritesCoherent = range.device instanceof CoherentPhysicalMemory;
         if (ram.getHostAddress() == 0 || ram.getLength() <= 0 || range.size() < ram.getLength()) {
+            MineRISCraft.LOGGER.warn("Native DBT unavailable: guest RAM cannot be exposed as a valid contiguous host buffer (hostAddress=0x{}, length={}, mappedSize={}).", Long.toUnsignedString(ram.getHostAddress(), 16), ram.getLength(), range.size());
+            nativeUnavailable = true;
             return false;
         }
 
@@ -187,6 +192,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             // Missing library/ABI or an unusable native allocation is a supported configuration:
             // retain Sedna as fallback instead of failing guest VM construction/execution.
             nativeUnavailable = true;
+            MineRISCraft.LOGGER.error("Native DBT JNI initialization failed; this VM will continue with Sedna Interpreter.", error);
             return false;
         }
     }
