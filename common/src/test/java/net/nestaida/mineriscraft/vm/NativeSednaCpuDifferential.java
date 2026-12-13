@@ -223,13 +223,17 @@ public final class NativeSednaCpuDifferential {
                     "Sedna interpreter delivers the native guest exception to mtvec");
             require(registers[1] == 42,
                     "instruction before the guest exception commits exactly once");
+
+            // Trap delivery only redirects PC. Execute the handler before asserting
+            // the values it reads from mcause/mtval/mepc.
+            for (int i = 0; i < 4; i++) {
+                board.getCpu().getDebugInterface().step();
+            }
+            require(registers[10] == 3,
+                    "interpreter trap handler observes breakpoint mcause");
             if (nativeFault != null) {
                 require(registers[11] == nativeFault.value(),
                         "Sedna mtval matches the native guest-exception value");
-            }
-
-            for (int i = 0; i < 4; i++) {
-                board.getCpu().getDebugInterface().step();
             }
 
             return new ExceptionSnapshot(
