@@ -52,6 +52,7 @@ public final class NativeSednaCpuDifferential {
         verifyPendingInterruptDeliveryMatchesInterpreter();
         verifyBreakpointFallsBackToInterpreter();
         verifyGuestExceptionFallsBackToInterpreter();
+        verifyGeneratedSchedulerBudgetsMatchInterpreter();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -358,6 +359,217 @@ public final class NativeSednaCpuDifferential {
                 cpu.close();
             }
             ram.close();
+        }
+    }
+
+    /**
+     * Exercises a deterministic generated RV64I/M/A/C stream through Sedna's scheduler.
+     * Each generated operation is followed by a taken branch, which creates a precise
+     * interpreter trace boundary. A one-cycle scheduler slice intentionally lets the
+     * interpreter retire the operation+branch pair and accrue one cycle of debt; the
+     * second one-cycle slice pays that debt while the native CPU executes the branch.
+     * Larger 2/4-cycle slices exercise multiple trace boundaries without changing the
+     * architectural comparison point.
+     */
+    private static void verifyGeneratedSchedulerBudgetsMatchInterpreter() throws Exception {
+        final PhysicalMemory referenceRam = Memory.create(4096);
+        final PhysicalMemory nativeRam = Memory.create(4096);
+        final R5Board referenceBoard = new R5Board();
+        final R5Board nativeBoard = new R5Board(NativeR5Cpu::new);
+        try {
+            final ByteBuffer program = buildGeneratedDifferentialProgram();
+            require(referenceBoard.addDevice(RAM_BASE, referenceRam), "map generated reference RAM");
+            require(nativeBoard.addDevice(RAM_BASE, nativeRam), "map generated native RAM");
+            referenceRam.store(0, program.duplicate());
+            nativeRam.store(0, program.duplicate());
+
+            referenceBoard.getCpu().setXLEN(R5.XLEN_64);
+            nativeBoard.getCpu().setXLEN(R5.XLEN_64);
+            final long[] referenceRegisters =
+                    referenceBoard.getCpu().getDebugInterface().getGeneralRegisters();
+            final long[] nativeRegisters =
+                    nativeBoard.getCpu().getDebugInterface().getGeneralRegisters();
+            for (int i = 1; i < 32; i++) {
+                final long initial = 0x1000L + (long) i * 0x101L;
+                referenceRegisters[i] = initial;
+                nativeRegisters[i] = initial;
+            }
+            referenceRegisters[2] = 3;
+            nativeRegisters[2] = 3;
+            referenceRegisters[20] = RAM_BASE + 0x800;
+            nativeRegisters[20] = RAM_BASE + 0x800;
+            referenceBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            nativeBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            referenceBoard.setRunning(true);
+            nativeBoard.setRunning(true);
+
+            // The sequence covers short and multi-cycle scheduler windows. Budget 1 is
+            // paired with another budget-1 call to return to a common trace boundary.
+            final int[] budgets = {
+                    1, 2, 4, 1, 4, 2, 1, 2, 4, 4, 1, 2, 1, 1, 4, 2
+            };
+            for (int i = 0; i < budgets.length; i++) {
+                final int budget = budgets[i];
+                referenceBoard.step(budget);
+                nativeBoard.step(budget);
+                if (budget == 1) {
+                    referenceBoard.step(1);
+                    nativeBoard.step(1);
+                }
+                require(((NativeR5Cpu) nativeBoard.getCpu()).isNativeEngineAvailable(),
+                        "generated differential initialized the native engine");
+                assertGeneratedSchedulerStatesEqual(referenceBoard, nativeBoard,
+                        referenceRam, nativeRam, "generated scheduler group " + i
+                                + " (budget=" + budget + ")");
+            }
+        } finally {
+            if (nativeBoard.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            referenceRam.close();
+            nativeRam.close();
+        }
+    }
+
+    private static ByteBuffer buildGeneratedDifferentialProgram() {
+        final ByteBuffer code = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN);
+
+        // RV64A: successful LR.D / SC.D pair with no intervening store to the reservation.
+        emitGeneratedPair(code, encodeAtomic(0x02, 0, 20, 3, 22));
+        emitGeneratedPair(code, encodeI(1, 22, 0, 23, 0x13));
+        emitGeneratedPair(code, encodeAtomic(0x03, 23, 20, 3, 24));
+
+        int state = 0x5eed1234;
+        for (int i = 0; i < 64; i++) {
+            state ^= state << 13;
+            state ^= state >>> 17;
+            state ^= state << 5;
+            final int rd = generatedRegister(state & 0x0f);
+            final int rs1 = generatedRegister((state >>> 4) & 0x0f);
+            final int rs2 = generatedRegister((state >>> 8) & 0x0f);
+            final int offset = ((state >>> 12) & 0x0f) * 8;
+            final int instruction;
+            switch (i & 7) {
+                case 0 -> {
+                    instruction = encodeR(0, rs2, rs1, 0, rd, 0x33); // ADD
+                    emitGeneratedPair(code, instruction);
+                }
+                case 1 -> {
+                    instruction = encodeR(0, rs2, rs1, 4, rd, 0x33); // XOR
+                    emitGeneratedPair(code, instruction);
+                }
+                case 2 -> {
+                    instruction = encodeR(1, rs2, rs1, 0, rd, 0x33); // MUL
+                    emitGeneratedPair(code, instruction);
+                }
+                case 3 -> {
+                    instruction = encodeR(1, 2, rs1, 4, rd, 0x33); // DIV by initialized x2
+                    emitGeneratedPair(code, instruction);
+                }
+                case 4 -> {
+                    final int immediate = ((state >>> 16) & 0x1f) - 16;
+                    instruction = encodeI(immediate, rs1, 0, rd, 0x13); // ADDI
+                    emitGeneratedPair(code, instruction);
+                }
+                case 5 -> {
+                    instruction = encodeS(offset, rs2, 20, 3); // SD
+                    emitGeneratedPair(code, instruction);
+                }
+                case 6 -> {
+                    instruction = encodeI(offset, 20, 3, rd, 0x03); // LD
+                    emitGeneratedPair(code, instruction);
+                }
+                default -> {
+                    // C.NOP is a real 16-bit instruction and must preserve the following
+                    // 32-bit branch's halfword-aligned PC and retirement accounting.
+                    code.putShort((short) 0x0001);
+                    code.putInt(encodeB(4, 0, 0, 0)); // BEQ x0,x0,+4
+                }
+            }
+        }
+        code.putInt(0x0000006f); // JAL x0,0: valid terminal loop if the schedule is extended.
+        code.flip();
+        return code;
+    }
+
+    private static int generatedRegister(final int value) {
+        final int register = 1 + (value % 15);
+        return register == 2 ? 3 : register; // x2 remains the non-zero DIV divisor.
+    }
+
+    private static void emitGeneratedPair(final ByteBuffer code, final int instruction) {
+        code.putInt(instruction);
+        code.putInt(encodeB(4, 0, 0, 0)); // BEQ x0,x0,+4: end this interpreter trace.
+    }
+
+    private static int encodeR(final int funct7, final int rs2, final int rs1,
+                               final int funct3, final int rd, final int opcode) {
+        return (funct7 << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | opcode;
+    }
+
+    private static int encodeI(final int immediate, final int rs1, final int funct3,
+                               final int rd, final int opcode) {
+        return ((immediate & 0xfff) << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | opcode;
+    }
+
+    private static int encodeS(final int immediate, final int rs2, final int rs1,
+                               final int funct3) {
+        return (((immediate >>> 5) & 0x7f) << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | ((immediate & 0x1f) << 7) | 0x23;
+    }
+
+    private static int encodeB(final int immediate, final int rs2, final int rs1,
+                               final int funct3) {
+        return (((immediate >>> 12) & 1) << 31)
+                | (((immediate >>> 5) & 0x3f) << 25)
+                | (rs2 << 20) | (rs1 << 15) | (funct3 << 12)
+                | (((immediate >>> 1) & 0x0f) << 8)
+                | (((immediate >>> 11) & 1) << 7) | 0x63;
+    }
+
+    private static int encodeAtomic(final int funct5, final int rs2, final int rs1,
+                                    final int funct3, final int rd) {
+        return (funct5 << 27) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x2f;
+    }
+
+    private static void assertGeneratedSchedulerStatesEqual(final R5Board referenceBoard,
+                                                              final R5Board nativeBoard,
+                                                              final PhysicalMemory referenceRam,
+                                                              final PhysicalMemory nativeRam,
+                                                              final String scenario) {
+        final long[] reference = referenceBoard.getCpu().getDebugInterface()
+                .getGeneralRegisters().clone();
+        final long[] accelerated = nativeBoard.getCpu().getDebugInterface()
+                .getGeneralRegisters().clone();
+        require(Arrays.equals(reference, accelerated),
+                scenario + " integer registers differ: reference=" + Arrays.toString(reference)
+                        + " native=" + Arrays.toString(accelerated));
+        final long referencePc = referenceBoard.getCpu().getDebugInterface().getProgramCounter();
+        final long nativePc = nativeBoard.getCpu().getDebugInterface().getProgramCounter();
+        require(referencePc == nativePc,
+                scenario + " PC mismatch: reference=0x" + Long.toHexString(referencePc)
+                        + " native=0x" + Long.toHexString(nativePc));
+        require(referenceBoard.getCpu().getInstructionsRetired()
+                        == nativeBoard.getCpu().getInstructionsRetired(),
+                scenario + " minstret mismatch: reference="
+                        + referenceBoard.getCpu().getInstructionsRetired()
+                        + " native=" + nativeBoard.getCpu().getInstructionsRetired());
+        require(readLongField("mcycle", referenceBoard.getCpu())
+                        == readLongField("mcycle", nativeBoard.getCpu()),
+                scenario + " mcycle mismatch: reference="
+                        + readLongField("mcycle", referenceBoard.getCpu())
+                        + " native=" + readLongField("mcycle", nativeBoard.getCpu()));
+        require(readIntField("cycleDebt", referenceBoard.getCpu())
+                        == readIntField("cycleDebt", nativeBoard.getCpu()),
+                scenario + " cycleDebt mismatch: reference="
+                        + readIntField("cycleDebt", referenceBoard.getCpu())
+                        + " native=" + readIntField("cycleDebt", nativeBoard.getCpu()));
+        for (int offset = 0x800; offset < 0x900; offset += 8) {
+            require(referenceRam.load(offset, 3) == nativeRam.load(offset, 3),
+                    scenario + " RAM mismatch at offset 0x" + Integer.toHexString(offset));
         }
     }
 
