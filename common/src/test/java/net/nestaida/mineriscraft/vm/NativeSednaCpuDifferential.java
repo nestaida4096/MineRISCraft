@@ -224,10 +224,18 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().getDebugInterface().step();
             final long setupRetired = board.getCpu().getInstructionsRetired();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
-            // Use the scheduler in both cases so cycle accounting and trace-boundary behavior
-            // are comparable. The native block contains ADDI followed by JAL, so it may retire
-            // both and carry one cycle of debt. Pay that debt before requesting the C.EBREAK block.
-            board.step(1);
+            // Align both engines at the exact C.EBREAK address before comparing exception
+            // delivery. Sedna's interpreter trace can continue through the JAL target and
+            // execute the trap handler in one board.step(), while Native scheduler mode yields
+            // at the end of the ADDI/JAL block. Use two interpreter debugger steps for the
+            // reference path; the Native path executes that same two-instruction block in one
+            // scheduler slice and carries its one-cycle overshoot as cycleDebt.
+            if (nativeCpu) {
+                board.step(1);
+            } else {
+                board.getCpu().getDebugInterface().step(); // addi x1, x0, 42
+                board.getCpu().getDebugInterface().step(); // jal x0, +4
+            }
             final long blockRetired = board.getCpu().getInstructionsRetired();
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
@@ -235,7 +243,12 @@ public final class NativeSednaCpuDifferential {
                 require(registers[1] == 42, "native ADDI commits before the guest exception");
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
                         "native execution yields before the C.EBREAK instruction");
+            } else {
+                require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
+                        "interpreter reference reaches the same C.EBREAK instruction boundary");
             }
+            // The Native slice may carry one cycle of scheduler debt; paying debt + one
+            // cycle gives both engines the same cycleLimit from the common faulting PC.
             board.step(Math.max(1, readIntField("cycleDebt", board.getCpu()) + 1));
             final long finalRetired = board.getCpu().getInstructionsRetired();
 
