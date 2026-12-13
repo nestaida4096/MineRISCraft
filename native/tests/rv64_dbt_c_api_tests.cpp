@@ -54,7 +54,7 @@ int main() try {
     require(status == 0 && executed == 1 && state.retired == 1
             && state.pc == base
             && state.exit_reason == 9, "C ABI scheduler block yield reason");
-    require(mcrv64_dbt_cached_blocks(dbt) == 1, "C ABI translation cache");
+    require(mcrv64_dbt_cached_blocks(dbt) == 2, "C ABI caches both decoded block entries");
     mcrv64_dbt_invalidate_range(dbt, base + 1, 1);
     require(mcrv64_dbt_cached_blocks(dbt) == 0, "C ABI range invalidation");
 
