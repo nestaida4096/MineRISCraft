@@ -611,7 +611,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         if (board.getCpu() instanceof NativeR5Cpu nativeCpu) {
             return nativeCpu.executionMetrics();
         }
-        return new NativeR5Cpu.NativeExecutionMetrics(false, false, 0, 0, 0, 0, 0, 0);
+        return new NativeR5Cpu.NativeExecutionMetrics(false, false, 0, 0, 0, 0, 0, 0, "DISABLED", -1L, -1L, -1L);
     }
 
     public record ExecutionMetrics(long batches, long totalNanos, long boardStepNanos,
