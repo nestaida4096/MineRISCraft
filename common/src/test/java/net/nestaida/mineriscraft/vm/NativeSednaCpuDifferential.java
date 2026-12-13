@@ -1,6 +1,7 @@
 package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.Sedna;
+import li.cil.sedna.api.Sizes;
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.device.MemoryMappedDevice;
 import li.cil.sedna.api.memory.MemoryAccessException;
@@ -61,10 +62,51 @@ public final class NativeSednaCpuDifferential {
         verifyIllegalInstructionAndFetchBoundaryFallback();
         verifyLegalUnsupportedInstructionFallsBack();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
+        verifyDmaCodeWriteInvalidatesNativeTranslations();
         verifyNonContiguousMemoryFallback();
         verifySednaVmOptInDiagnostics();
 
         System.out.println("Native Sedna CPU differential test: PASS");
+    }
+
+    /**
+     * VirtIO descriptor writes use MemoryMap/MemoryMaps to DMA into guest RAM.
+     * Verify that a RAM code write between scheduler ticks cannot leave a stale
+     * Native translation executable on the next tick.
+     */
+    private static void verifyDmaCodeWriteInvalidatesNativeTranslations() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map DMA coherence RAM");
+            final ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0x00100513); // addi a0, zero, 1
+            code.putInt(0x0000006f); // jal zero, 0
+            code.flip();
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.step(1);
+
+            final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+            require(cpu.isNativeEngineAvailable(), "Native engine initialized for DMA coherence test");
+            require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 1,
+                    "initial translated code writes a0=1");
+
+            // This is the same physical-memory write route used by VirtIO descriptor chains.
+            board.getMemoryMap().store(RAM_BASE, 0x00200513L, Sizes.SIZE_32_LOG2); // addi a0, zero, 2
+            board.step(1);
+
+            require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 2,
+                    "DMA code write is visible after the next Native scheduler boundary");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
     }
 
     private static void verifyNonContiguousMemoryFallback() throws Exception {
