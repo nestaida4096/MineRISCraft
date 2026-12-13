@@ -440,7 +440,7 @@ public final class NativeSednaCpuDifferential {
             require(board.addDevice(RAM_BASE, ram), "map RAM-end load test memory");
             final ByteBuffer code = ByteBuffer.allocate(0x114).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
-            code.putInt(0x20, 0x0000b103); // ld x2,0(x1): spans beyond mapped RAM
+            code.putInt(0x20, 0x0000b103); // ld x2,0(x1): starts at the first unmapped byte
             code.putInt(0x24, 0x0000006f); // jal zero,0
             code.putInt(0x100, encodeCsrrs(10, 0x342)); // read mcause
             code.putInt(0x104, encodeCsrrs(11, 0x343)); // read mtval
@@ -454,7 +454,9 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().setXLEN(R5.XLEN_64);
             final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
             registers[5] = RAM_BASE + 0x100;
-            registers[1] = RAM_BASE + 4092;
+            // Keep the access naturally aligned so this test exercises access-fault
+            // handling rather than the higher-priority misaligned-load path.
+            registers[1] = RAM_BASE + 4096;
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             board.setRunning(true);
             board.getCpu().getDebugInterface().step(); // configure mtvec through Sedna
@@ -469,7 +471,7 @@ public final class NativeSednaCpuDifferential {
                 require(fault != null && fault.cause() == 5,
                         "Native reports a precise load access fault at the RAM boundary"
                                 + " (exit=" + cpu.lastNativeExitReason() + ", fault=" + fault + ")");
-                require(fault.pc() == RAM_BASE + 0x20 && fault.value() == RAM_BASE + 4092,
+                require(fault.pc() == RAM_BASE + 0x20 && fault.value() == RAM_BASE + 4096,
                         "Native retains the original load PC and effective address: " + fault);
             } else {
                 board.getCpu().getDebugInterface().step();
