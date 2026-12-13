@@ -441,13 +441,11 @@ public final class NativeSednaCpuDifferential {
             final long setupRetired = board.getCpu().getInstructionsRetired();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
             // Align both engines at the exact C.EBREAK address before comparing exception
-            // delivery. Sedna's interpreter trace can continue through the JAL target and
-            // execute the trap handler in one board.step(), while Native scheduler mode yields
-            // at the end of the ADDI/JAL block. Use two interpreter debugger steps for the
-            // reference path; the Native path executes that same two-instruction block in one
-            // scheduler slice and carries its one-cycle overshoot as cycleDebt.
+            // delivery. The Native adapter now respects Sedna's scheduler cycle budget, so
+            // request two cycles to retire the ADDI and JAL that lead to the faulting address.
+            // The interpreter reference uses two debugger single-steps for the same boundary.
             if (nativeCpu) {
-                board.step(1);
+                board.step(2);
             } else {
                 board.getCpu().getDebugInterface().step(); // addi x1, x0, 42
                 board.getCpu().getDebugInterface().step(); // jal x0, +4
@@ -463,8 +461,8 @@ public final class NativeSednaCpuDifferential {
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
                         "interpreter reference reaches the same C.EBREAK instruction boundary");
             }
-            // The Native slice may carry one cycle of scheduler debt; paying debt + one
-            // cycle gives both engines the same cycleLimit from the common faulting PC.
+            // Both engines are now at the same faulting PC. Advance one cycle (plus any
+            // genuine debt, if a future implementation introduces a precise batch boundary).
             board.step(Math.max(1, readIntField("cycleDebt", board.getCpu()) + 1));
             final long finalRetired = board.getCpu().getInstructionsRetired();
 
