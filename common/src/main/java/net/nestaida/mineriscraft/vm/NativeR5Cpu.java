@@ -250,15 +250,20 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
     public synchronized NativeExecutionMetrics executionMetrics() {
         final NativeRv64Dbt engine = dbt;
+        final NativeRv64Dbt.GuestException fault = lastNativeGuestException;
         return new NativeExecutionMetrics(true, engine != null, nativeHookCount, nativeRunCount,
                 nativeInstructionsRetired, interpreterFallbackCount,
-                engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount);
+                engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount,
+                lastNativeExitReason.name(), fault == null ? -1L : fault.pc(),
+                fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause());
     }
 
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
                                          long nativeHookCount, long nativeRunCount,
                                          long nativeInstructionsRetired, long interpreterFallbackCount,
-                                         long cachedBlockCount, long peakCachedBlockCount) {
+                                         long cachedBlockCount, long peakCachedBlockCount,
+                                         String lastExitReason, long lastFaultPc,
+                                         long lastFaultValue, long lastFaultCause) {
         public double fallbackRate() {
             return nativeHookCount == 0 ? 0.0
                     : (double) interpreterFallbackCount / (double) nativeHookCount;
