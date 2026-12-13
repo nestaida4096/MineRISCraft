@@ -5,6 +5,9 @@ import li.cil.sedna.device.memory.UnsafeMemory;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 
 /** Manual JNI smoke test; run through :common:testNativeDbtJni. */
 public final class NativeRv64DbtSmoke {
@@ -26,6 +29,7 @@ public final class NativeRv64DbtSmoke {
         ram.putInt(12, 0x0000006f); // jal x0, 0
 
         try (NativeRv64Dbt dbt = new NativeRv64Dbt(ram, RAM_BASE)) {
+            verifyHostPointerRangeValidation(dbt);
             dbt.setProgramCounter(RAM_BASE);
             require(dbt.run(2) == 2, "first batch retired count");
             require(dbt.register(1) == 42, "x1 after first batch");
@@ -68,6 +72,26 @@ public final class NativeRv64DbtSmoke {
             return;
         }
         throw new AssertionError(label);
+    }
+
+    private static void verifyHostPointerRangeValidation(NativeRv64Dbt dbt) throws Exception {
+        final Field handleField = NativeRv64Dbt.class.getDeclaredField("handle");
+        handleField.setAccessible(true);
+        final long handle = handleField.getLong(dbt);
+        final Method runAddress = NativeRv64Dbt.class.getDeclaredMethod("nativeRunAddress",
+                long.class, long[].class, long.class, long.class, long.class, long.class, boolean.class);
+        runAddress.setAccessible(true);
+        try {
+            // Unsigned host address UINTPTR_MAX-3 plus eight bytes must be rejected
+            // before the bridge attempts to dereference the supplied pointer.
+            runAddress.invoke(null, handle, new long[46], -4L, 8L, RAM_BASE, 0L, false);
+        } catch (InvocationTargetException error) {
+            if (error.getCause() instanceof IllegalArgumentException) {
+                return;
+            }
+            throw error;
+        }
+        throw new AssertionError("overflowing native host pointer range must be rejected");
     }
 
     private static void runSednaPhysicalMemorySmoke() throws Exception {
