@@ -164,7 +164,7 @@ public final class NativeSednaCpuDifferential {
                 MemoryMaps.store(board.getMemoryMap(), RAM_BASE + 0x800, dma);
                 board.step(1);
 
-                require(registers[2] == 1L,
+                require(registers[3] == 1L,
                         "DMA invalidates the LR/SC reservation before SC.D (nativeCpu="
                                 + nativeCpu + ")");
                 require(ram.load(0x800, 3) == 0x8877665544332211L,
