@@ -176,6 +176,12 @@ void mcrv64_dbt_invalidate_range(mcrv64_dbt* dbt, uint64_t address, uint64_t siz
     dbt->engine.invalidate_range(address, size);
 }
 
+void mcrv64_dbt_invalidate_code_translations(mcrv64_dbt* dbt) {
+    if (!dbt) return;
+    std::lock_guard<std::mutex> lock(dbt->run_mutex);
+    dbt->engine.invalidate_code_translations();
+}
+
 void mcrv64_dbt_invalidate_all(mcrv64_dbt* dbt) {
     if (!dbt) return;
     std::lock_guard<std::mutex> lock(dbt->run_mutex);
