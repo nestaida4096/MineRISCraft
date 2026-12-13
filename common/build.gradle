@@ -116,6 +116,21 @@ tasks.register("benchmarkVmParity", JavaExec) {
             providers.gradleProperty("benchmarkBatch").getOrElse("250000")
 }
 
+tasks.register("benchmarkVmParityNative", JavaExec) {
+    group = "verification"
+    description = "Runs the same VM parity workload with opt-in Native RV64 DBT enabled."
+    dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.SednaVmParityBenchmark"
+    jvmArgs "-Dmineriscraft.nativeDbt=true",
+            "-Djava.library.path=${rootProject.projectDir}/native/build"
+    args providers.gradleProperty("benchmarkPath").getOrElse("--sedna"),
+            providers.gradleProperty("benchmarkWorkload").getOrElse("--integer"),
+            providers.gradleProperty("benchmarkWarmup").getOrElse("1000000"),
+            providers.gradleProperty("benchmarkInstructions").getOrElse("10000000"),
+            providers.gradleProperty("benchmarkBatch").getOrElse("250000")
+}
+
 
 tasks.register("testNativeSednaCpu", JavaExec) {
     group = "verification"
