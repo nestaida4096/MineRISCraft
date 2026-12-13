@@ -216,7 +216,8 @@ GitHub Actions remain opt-in; no automatic CI workflow is introduced by this pla
 - CTest passes from a clean Release build.
 - Multi-block region tests prove direct control-flow edges and PHI-based register
   merges, including loops and both sides of conditional branches.
-- Arbitrary instruction budgets stop exactly at the requested guest instruction.
+- The ordinary multi-block `run()` API stops exactly at arbitrary instruction budgets;
+  the Sedna scheduler-block API yields after one guest basic block without exceeding its budget.
 - Stop requests from another host thread produce a precise PC and retired count,
   including a request racing the run-return boundary and a request consumed once
   without poisoning the next run.
