@@ -170,8 +170,8 @@ public final class NativeSednaCpuDifferential {
 
     /** Misaligned RAM accesses are deliberately re-executed by Sedna's interpreter. */
     private static void verifyMisalignedRamAccessFallsBackToInterpreter() throws Exception {
-        final PhysicalMemory referenceRam = Memory.create(4096);
-        final PhysicalMemory nativeRam = Memory.create(4096);
+        final PhysicalMemory referenceRam = Memory.create(8192);
+        final PhysicalMemory nativeRam = Memory.create(8192);
         final R5Board referenceBoard = new R5Board();
         final R5Board nativeBoard = new R5Board(NativeR5Cpu::new);
         try {
@@ -189,13 +189,13 @@ public final class NativeSednaCpuDifferential {
 
             final ByteBuffer initialData = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
             initialData.putLong(0x8877665544332211L).flip();
-            referenceRam.store(0x101, initialData.duplicate());
-            nativeRam.store(0x101, initialData.duplicate());
+            referenceRam.store(0xffd, initialData.duplicate());
+            nativeRam.store(0xffd, initialData.duplicate());
 
             referenceBoard.getCpu().setXLEN(R5.XLEN_64);
             nativeBoard.getCpu().setXLEN(R5.XLEN_64);
-            referenceBoard.getCpu().getDebugInterface().getGeneralRegisters()[1] = RAM_BASE + 0x101;
-            nativeBoard.getCpu().getDebugInterface().getGeneralRegisters()[1] = RAM_BASE + 0x101;
+            referenceBoard.getCpu().getDebugInterface().getGeneralRegisters()[1] = RAM_BASE + 0xffd;
+            nativeBoard.getCpu().getDebugInterface().getGeneralRegisters()[1] = RAM_BASE + 0xffd;
             referenceBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             nativeBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             referenceBoard.setRunning(true);
@@ -209,7 +209,7 @@ public final class NativeSednaCpuDifferential {
                     "misaligned LD is re-executed by Sedna and matches the interpreter");
             require(reference[3] == 0x5a && accelerated[3] == reference[3],
                     "integer state remains equal after misaligned load/store fallback");
-            require(referenceRam.load(0x109, 3) == 0x5a && nativeRam.load(0x109, 3) == 0x5a,
+            require(referenceRam.load(0x1005, 3) == 0x5a && nativeRam.load(0x1005, 3) == 0x5a,
                     "misaligned SD is committed identically by the interpreter fallback");
             final NativeR5Cpu cpu = (NativeR5Cpu) nativeBoard.getCpu();
             require(cpu.executionMetrics().interpreterFallbackCount() >= 2,
