@@ -230,7 +230,14 @@ public final class NativeSednaCpuDifferential {
                 board.getCpu().getDebugInterface().step();
             }
             require(registers[10] == 3,
-                    "interpreter trap handler observes breakpoint mcause");
+                    "interpreter trap handler observes breakpoint mcause: nativeCpu=" + nativeCpu
+                            + ", x10=" + registers[10]
+                            + ", mcause=0x" + Long.toHexString(readLongField("mcause", board.getCpu()))
+                            + ", mepc=0x" + Long.toHexString(readLongField("mepc", board.getCpu()))
+                            + ", mtvec=0x" + Long.toHexString(readLongField("mtvec", board.getCpu()))
+                            + ", pc=0x" + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter())
+                            + ", x11=" + registers[11] + ", x12=0x" + Long.toHexString(registers[12])
+                            + ", x13=" + registers[13]);
             if (nativeFault != null) {
                 require(registers[11] == nativeFault.value(),
                         "Sedna mtval matches the native guest-exception value");
