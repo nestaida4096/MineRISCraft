@@ -20,6 +20,38 @@ The equivalent opt-in Gradle task is:
 gradle :common:testNativeDbt -PllvmDir="$(llvm-config-18 --cmakedir)"
 ~~~
 
+## Windows x64 build
+
+Use a Visual Studio 2022 x64 developer environment, CMake 3.20+, Java 21, and the LLVM 18 Windows development package. With LLVM installed in its default location:
+
+~~~powershell
+$llvmDir = "$env:ProgramFiles\LLVM\lib\cmake\llvm"
+cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$llvmDir"
+cmake --build native/build --config Release --parallel
+ctest --test-dir native/build -C Release --output-on-failure
+
+# The sibling Sedna checkout must be on feature/mineriscraft-cpu-factory-2.1.0.
+.\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$llvmDir" -PsednaDir=..\sedna
+
+# Identical interpreter and Native workloads; compare statisticsMedianMips.
+.\gradlew.bat :common:benchmarkVmParity -PbenchmarkPath=--sedna -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7
+.\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$llvmDir" -PbenchmarkPath=--sedna -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384
+~~~
+
+Visual Studio multi-configuration builds place the JNI and C ABI DLLs in
+`native/build/Release`. Keep `mineriscraft_rv64_dbt_jni.dll`,
+`mineriscraft_rv64_dbt.dll`, and any required LLVM runtime DLLs together, and
+set the Minecraft JVM arguments before VM construction:
+
+~~~text
+-Dmineriscraft.nativeDbt=true
+-Djava.library.path=<absolute-path-to-native-build-Release>
+~~~
+
+The Native backend is opt-in and is not bundled into the mod JAR. The
+`common/build.gradle` JNI test and benchmark tasks select the Release
+directory automatically on Windows.
+
 ## Benchmarks
 
 ~~~bash
@@ -125,9 +157,17 @@ mutate RAM concurrently with `run()`; external writes require code-range or
 full invalidation. A stop request may be issued from another thread. The owner
 must be closed only after all execution has stopped.
 
-This is an opt-in primitive, not yet a Sedna execution replacement. The current
-SednaVm still allocates RAM through Sedna's `Memory.create`; connecting that
-allocation without copying requires confirming the exact native-address/direct
-buffer contract of the pinned Sedna 2.1.0 dependency. Do not infer support from
-newer Sedna source versions. The JNI wrapper has not yet been validated by a
-Java-to-native smoke test.
+The Java owner is integrated through the opt-in `NativeR5Cpu` adapter.
+The matching Sedna fork exposes the CPU factory hook, and MineRISCraft retains
+Sedna as the default/reference interpreter. Enable Native with
+`-Dmineriscraft.nativeDbt=true` before VM construction; if the DLL or memory
+contract is unavailable, the adapter falls back to Sedna.
+
+The current adapter intentionally accelerates only RV64 M-mode with MPRV
+clear, using one contiguous RAM allocation beginning at `0x80000000`.
+S-mode/U-mode, Sv39, MMIO, interrupts, traps, and unsupported instructions
+remain under Sedna's architectural ownership. Consequently, a successful
+Windows DLL/JNI build and an M-mode microbenchmark do not prove that a
+S-mode UEFI Shell workload is accelerated. Confirm non-zero
+`nativeRuns` and `nativeInstructionsRetired` in the benchmark/runtime
+metrics before claiming Native execution.
