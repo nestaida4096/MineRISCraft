@@ -28,8 +28,10 @@ tasks.register("verifySednaCompositeBuild") {
         def sednaSettings = ["settings.gradle", "settings.gradle.kts"]
                 .collect { new File(sednaDir, it) }
                 .find { it.isFile() }
-        if (!sednaDir.isDirectory() || sednaSettings == null
-                || !new File(sednaDir, "build.gradle").isFile()) {
+        def sednaBuild = ["build.gradle", "build.gradle.kts"]
+                .collect { new File(sednaDir, it) }
+                .find { it.isFile() }
+        if (!sednaDir.isDirectory() || sednaSettings == null || sednaBuild == null) {
             throw new GradleException("Sedna composite build is incomplete at ${sednaDir}.")
         }
 
