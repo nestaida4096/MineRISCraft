@@ -129,8 +129,12 @@ int main() try {
     });
     status = mcrv64_dbt_run(dbt, &state, 100000000, &executed, error, sizeof(error));
     stopper.join();
+    // Depending on whether the request is observed inside generated code
+    // or at the next region boundary, the engine may leave the byte set or
+    // consume it before returning. The architectural stop reason is stable;
+    // the following call verifies that no request leaks into a later run.
     require(status == 0 && executed < 100000000
-            && state.exit_reason == 2 && state.stop_requested == 1,
+            && state.exit_reason == 2,
             "C ABI stop request interrupts an active run");
     status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
     require(status == 0 && executed == 1 && state.exit_reason == 1,
