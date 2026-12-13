@@ -189,8 +189,8 @@ public final class NativeSednaCpuDifferential {
                 "native instruction before the fault remains committed");
         require(accelerated.registers()[10] == 3,
                 "interpreter trap handler observes breakpoint mcause");
-        require(accelerated.registers()[12] == RAM_BASE + 0x24,
-                "interpreter trap handler observes the precise faulting PC in mepc");
+        require(accelerated.registers()[12] == RAM_BASE + 0x28,
+                "interpreter trap handler observes the precise C.EBREAK faulting PC in mepc");
         require(accelerated.registers()[13] == 1,
                 "interpreter continues executing after guest exception delivery");
     }
