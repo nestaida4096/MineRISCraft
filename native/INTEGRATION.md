@@ -120,6 +120,23 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
     A/D-bit updates, page faults and SFENCE.VMA integration are still required
     before native execution can be used for Linux S-mode workloads.
 
+The opt-in VM exposes Native diagnostics through
+`SednaVm.nativeExecutionMetrics()` and `VmRuntimeManager.GuestInfo`: engine
+availability, Native run count, Native retired instructions, interpreter
+fallback count, and current translated-block count. The counters are snapshots
+and do not alter the guest architectural state. Native remains disabled unless
+`-Dmineriscraft.nativeDbt=true` is supplied before VM construction.
+
+For a repeatable same-workload comparison, run
+`./gradlew :common:benchmarkVmParity` for the interpreter and
+`./gradlew :common:benchmarkVmParityNative` for Native. Both accept the same
+`-PbenchmarkPath=--mod-runtime`, `-PbenchmarkWorkload=--mixed`,
+`-PbenchmarkWarmup`, `-PbenchmarkInstructions`, and `-PbenchmarkBatch`
+properties. The Native task builds the JNI library and launches the benchmark
+with the opt-in property and native library path configured. This exercises
+MineRISCraft's runtime-manager scheduler path; it is a deterministic guest CPU
+workload, not a claim of full Minecraft gameplay coverage.
+
 ## Memory ownership and cache coherency
 
 The C ABI does not own guest RAM. Calls sharing the same RAM pointer are serialized by a per-RAM execution lock, giving the current atomic-instruction implementation a single total order. This is not parallel multi-hart execution. LR/SC reservation state is carried in CpuState across calls, and ordinary CPU stores plus explicit range or full invalidations invalidate reservations for that RAM backing. The caller guarantees that the RAM pointer is
