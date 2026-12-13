@@ -106,10 +106,15 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
    Sedna fallback. This covers sequential board/device/host writes between
    scheduler slices, but does not make concurrent raw-pointer DMA writes safe.
    No external writer may mutate RAM concurrently with native execution.
-9. A differential harness now runs a deterministic RV64I workload through
+9. A differential harness now runs deterministic RV64I workloads through
    default Sedna and NativeR5Cpu, comparing integer registers, PC, retired
-   count and RAM, including a host-side code rewrite between scheduler slices.
-   Run it with `./gradlew :common:testNativeSednaCpu`.
+   count and RAM. It covers host code rewrites through the serialized
+   `withExternalRamWrite` API, verifies `invalidateCaches()` clears Native
+   translations, and maps a separate MMIO device outside the contiguous RAM
+   window to prove Native store/load exits are handled by Sedna. Native C++
+   tests also cover FENCE.I retranslation, precise out-of-range accesses,
+   misaligned load/store exits, and cross-end memory accesses. Run the
+   differential harness with `./gradlew :common:testNativeSednaCpu`.
 10. Sv39 is not implemented in the native engine. The adapter explicitly
     leaves S/U mode to Sedna; page-table translation, access permissions,
     A/D-bit updates, page faults and SFENCE.VMA integration are still required
