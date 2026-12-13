@@ -245,20 +245,30 @@ void initialize_m_inputs(CpuState& s) {
     s.x[16] = 17;
 }
 
+std::uint64_t mul_high_unsigned(std::uint64_t a, std::uint64_t b) {
+    const std::uint64_t a0 = static_cast<std::uint32_t>(a), a1 = a >> 32U;
+    const std::uint64_t b0 = static_cast<std::uint32_t>(b), b1 = b >> 32U;
+    const std::uint64_t w0 = a0 * b0;
+    const std::uint64_t t = a1 * b0 + (w0 >> 32U);
+    const std::uint64_t u = a0 * b1 + static_cast<std::uint32_t>(t);
+    return a1 * b1 + (t >> 32U) + (u >> 32U);
+}
+std::uint64_t mul_high_signed(std::uint64_t a, std::uint64_t b) {
+    return mul_high_unsigned(a, b) - ((a >> 63U) ? b : 0U) - ((b >> 63U) ? a : 0U);
+}
+std::uint64_t mul_high_signed_unsigned(std::uint64_t a, std::uint64_t b) {
+    return mul_high_unsigned(a, b) - ((a >> 63U) ? b : 0U);
+}
+
 std::uint64_t sign_extend_word(std::uint32_t value) {
     return static_cast<std::uint64_t>(static_cast<std::int64_t>(
             static_cast<std::int32_t>(value)));
 }
 
 void reference_m(CpuState& s, std::uint64_t iterations) {
-    const auto mulh = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[3]))
-            * static_cast<__int128>(static_cast<std::int64_t>(s.x[4]))) >> 64U;
-    const auto mulhsu = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[5]))
-            * static_cast<__int128>(s.x[6])) >> 64U;
-    const auto mulhu = (static_cast<unsigned __int128>(s.x[7])
-            * static_cast<unsigned __int128>(s.x[8])) >> 64U;
+    const auto mulh = mul_high_signed(s.x[3], s.x[4]);
+    const auto mulhsu = mul_high_signed_unsigned(s.x[5], s.x[6]);
+    const auto mulhu = mul_high_unsigned(s.x[7], s.x[8]);
     const auto divw = static_cast<std::int32_t>(s.x[3])
             / static_cast<std::int32_t>(s.x[4]);
     const auto divuw = static_cast<std::uint32_t>(s.x[5])
@@ -291,14 +301,9 @@ void reference_m(CpuState& s, std::uint64_t iterations) {
 }
 
 void reference_m_multiply(CpuState& s, std::uint64_t iterations) {
-    const auto mulh = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[3]))
-            * static_cast<__int128>(static_cast<std::int64_t>(s.x[4]))) >> 64U;
-    const auto mulhsu = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[5]))
-            * static_cast<__int128>(s.x[6])) >> 64U;
-    const auto mulhu = (static_cast<unsigned __int128>(s.x[7])
-            * static_cast<unsigned __int128>(s.x[8])) >> 64U;
+    const auto mulh = mul_high_signed(s.x[3], s.x[4]);
+    const auto mulhsu = mul_high_signed_unsigned(s.x[5], s.x[6]);
+    const auto mulhu = mul_high_unsigned(s.x[7], s.x[8]);
     for (std::uint64_t i = 0; i < iterations; ++i) {
         s.x[19] = s.x[1] * s.x[2];
         s.x[20] = static_cast<std::uint64_t>(mulh);
@@ -313,21 +318,19 @@ void reference_m_multiply(CpuState& s, std::uint64_t iterations) {
 }
 
 void reference_m_multiply_paired(CpuState& s, std::uint64_t iterations) {
-    const auto product_ss = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[1]))
-            * static_cast<__int128>(static_cast<std::int64_t>(s.x[2])));
-    const auto product_su = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[3]))
-            * static_cast<__int128>(s.x[4]));
-    const auto product_uu = static_cast<unsigned __int128>(s.x[5])
-            * static_cast<unsigned __int128>(s.x[6]);
+    const auto product_ss_high = mul_high_signed(s.x[1], s.x[2]);
+    const auto product_ss_low = s.x[1] * s.x[2];
+    const auto product_su_high = mul_high_signed_unsigned(s.x[3], s.x[4]);
+    const auto product_su_low = s.x[3] * s.x[4];
+    const auto product_uu_high = mul_high_unsigned(s.x[5], s.x[6]);
+    const auto product_uu_low = s.x[5] * s.x[6];
     for (std::uint64_t i = 0; i < iterations; ++i) {
-        s.x[19] = static_cast<std::uint64_t>(product_ss >> 64U);
-        s.x[20] = static_cast<std::uint64_t>(product_ss);
-        s.x[21] = static_cast<std::uint64_t>(product_su >> 64U);
-        s.x[22] = static_cast<std::uint64_t>(product_su);
-        s.x[23] = static_cast<std::uint64_t>(product_uu >> 64U);
-        s.x[24] = static_cast<std::uint64_t>(product_uu);
+        s.x[19] = product_ss_high;
+        s.x[20] = product_ss_low;
+        s.x[21] = product_su_high;
+        s.x[22] = product_su_low;
+        s.x[23] = product_uu_high;
+        s.x[24] = product_uu_low;
     }
     s.x[18] -= iterations;
     s.pc = base + 32;
@@ -335,20 +338,15 @@ void reference_m_multiply_paired(CpuState& s, std::uint64_t iterations) {
 }
 
 void reference_m_multiply_separate(CpuState& s, std::uint64_t iterations) {
-    const auto high_ss = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[1]))
-            * static_cast<__int128>(static_cast<std::int64_t>(s.x[2]))) >> 64U;
-    const auto high_su = static_cast<unsigned __int128>(
-            static_cast<__int128>(static_cast<std::int64_t>(s.x[3]))
-            * static_cast<__int128>(s.x[4])) >> 64U;
-    const auto high_uu = (static_cast<unsigned __int128>(s.x[5])
-            * static_cast<unsigned __int128>(s.x[6])) >> 64U;
+    const auto high_ss = mul_high_signed(s.x[1], s.x[2]);
+    const auto high_su = mul_high_signed_unsigned(s.x[3], s.x[4]);
+    const auto high_uu = mul_high_unsigned(s.x[5], s.x[6]);
     for (std::uint64_t i = 0; i < iterations; ++i) {
-        s.x[19] = static_cast<std::uint64_t>(high_ss);
+        s.x[19] = high_ss;
         s.x[20] = s.x[3] * s.x[4];
-        s.x[21] = static_cast<std::uint64_t>(high_su);
+        s.x[21] = high_su;
         s.x[22] = s.x[5] * s.x[6];
-        s.x[23] = static_cast<std::uint64_t>(high_uu);
+        s.x[23] = high_uu;
         s.x[24] = s.x[7] * s.x[8];
     }
     s.x[18] -= iterations;
