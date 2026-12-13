@@ -18,6 +18,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 #include <llvm/Support/TargetSelect.h>
 
 #include <algorithm>
@@ -613,7 +614,7 @@ struct Rv64Dbt::Impl {
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
         module->setDataLayout(jit->getDataLayout());
-        module->setTargetTriple(triple);
+        module->setTargetTriple(llvm::Triple(triple));
 
         auto* i8 = llvm::Type::getInt8Ty(context);
         auto* i32 = llvm::Type::getInt32Ty(context);
