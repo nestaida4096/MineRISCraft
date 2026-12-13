@@ -13,6 +13,40 @@ dependencies {
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+tasks.register("verifySednaCompositeBuild") {
+    group = "verification"
+    description = "Verifies the sibling Sedna fork checkout used by this composite build."
+    doLast {
+        def configuredSednaDir = rootProject.providers.gradleProperty("sednaDir")
+                .getOrElse("../sedna")
+        def sednaDir = rootProject.file(configuredSednaDir)
+        if (!sednaDir.isDirectory()
+                || !new File(sednaDir, "settings.gradle").isFile()
+                || !new File(sednaDir, "build.gradle").isFile()) {
+            throw new GradleException("Sedna composite build is incomplete at ${sednaDir}.")
+        }
+
+        def process = new ProcessBuilder("git", "-C", sednaDir.absolutePath,
+                "branch", "--show-current").redirectErrorStream(true).start()
+        def branchName = process.inputStream.getText("UTF-8").trim()
+        def exitCode = process.waitFor()
+        if (exitCode != 0) {
+            throw new GradleException("Could not inspect the Sedna checkout: ${branchName}")
+        }
+        def expectedBranch = "feature/mineriscraft-cpu-factory-2.1.0"
+        if (branchName != expectedBranch) {
+            throw new GradleException("Expected Sedna branch ${expectedBranch}, found '${branchName}'.")
+        }
+
+        def settingsText = rootProject.file("settings.gradle").getText("UTF-8")
+        if (!settingsText.contains("includeBuild(localSedna)")
+                || !settingsText.contains('substitute(module("li.cil.sedna:sedna")).using(project(":"))')) {
+            throw new GradleException("MineRISCraft is not substituting Sedna through the local composite build.")
+        }
+        println "Sedna composite build: PASS (${sednaDir}, branch=${branchName})"
+    }
+}
+
 tasks.register("benchmarkVm", JavaExec) {
     group = "verification"
     description = "Runs the deterministic Sedna RV64 integer-loop throughput benchmark."
@@ -133,6 +167,7 @@ tasks.register("benchmarkVmParityNative", JavaExec) {
 
 
 tasks.register("testNativeSednaCpu", JavaExec) {
+    dependsOn tasks.named("verifySednaCompositeBuild")
     group = "verification"
     description = "Runs Sedna/native RV64 CPU differential tests over the same physical RAM workload."
     dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
