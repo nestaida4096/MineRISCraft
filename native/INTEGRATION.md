@@ -313,12 +313,13 @@ false; Native remains opt-in.
 For a reproducible sibling composite checkout, run from the MineRISCraft root:
 
 ```bash
-./gradlew --no-daemon clean :common:verifySednaCompositeBuild \
-  :common:compileJava :fabric:compileJava :neoforge:compileJava
+./gradlew --no-daemon clean :common:cleanSednaCompositeBuild \
+  :common:verifySednaCompositeBuild :common:compileJava \
+  :fabric:compileJava :neoforge:compileJava
 ```
 
 The explicit composite check verifies that `-PsednaDir` (default `../sedna`)
-contains a Git checkout on `feature/mineriscraft-cpu-factory-2.1.0` and that
+contains either Groovy or Kotlin Gradle settings, a Git checkout on `feature/mineriscraft-cpu-factory-2.1.0`, and that
 `settings.gradle` substitutes `li.cil.sedna:sedna` with the local included build.
 The Native integration harness additionally runs through `:common:testNativeSednaCpu`.
 
