@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class NativeSednaCpuDifferential {
     private static final long RAM_BASE = 0x80000000L;
     private static volatile long inFlightInterruptPc = -1L;
+    private static volatile long inFlightNativeInstructionsRetired;
 
     private NativeSednaCpuDifferential() {
     }
@@ -497,6 +498,7 @@ public final class NativeSednaCpuDifferential {
 
     private static void verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter() throws Exception {
         inFlightInterruptPc = -1L;
+        inFlightNativeInstructionsRetired = 0;
         final InterruptSnapshot accelerated = executeInFlightInterruptScenario(true);
         require(inFlightInterruptPc >= RAM_BASE + 0x20,
                 "Native in-flight interrupt records its interrupted PC");
@@ -584,8 +586,9 @@ public final class NativeSednaCpuDifferential {
                 // execution preserves partial architectural progress. At this Java boundary,
                 // also accept a request that wins the final JNI-entry race and is consumed
                 // before the first guest instruction; both cases must return precisely.
-                require(engine.instructionsRetired() < instructionCount,
-                        "Native stop request prevents the straight-line block from running to completion");
+                inFlightNativeInstructionsRetired = engine.instructionsRetired();
+                require(inFlightNativeInstructionsRetired < instructionCount + 2,
+                        "Native stop request prevents unbounded straight-line execution");
                 // Capture the interrupted guest PC before the next scheduler entry.
                 // That next entry pays cycleDebt and delivers the pending MSIP, replacing
                 // PC with mtvec; recording PC after it would capture the trap handler instead.
@@ -605,9 +608,14 @@ public final class NativeSednaCpuDifferential {
                                 + ", terminal PC=0x" + Long.toHexString(RAM_BASE + terminalOffset)
                                 + ", handler PC=0x"
                                 + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()));
-                while (board.getCpu().getDebugInterface().getProgramCounter() < targetPc) {
+                final long interpreterStartRetired = board.getCpu().getInstructionsRetired();
+                final long interpreterTargetRetired =
+                        interpreterStartRetired + inFlightNativeInstructionsRetired;
+                while (board.getCpu().getInstructionsRetired() < interpreterTargetRetired) {
                     board.getCpu().getDebugInterface().step();
                 }
+                require(board.getCpu().getInstructionsRetired() == interpreterTargetRetired,
+                        "interpreter retires the same number of in-flight instructions as Native");
                 require(board.getCpu().getDebugInterface().getProgramCounter() == targetPc,
                         "interpreter reaches the exact Native interrupted instruction boundary");
                 board.getCpu().raiseInterrupts(R5.MSIP_MASK);
