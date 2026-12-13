@@ -782,12 +782,20 @@ public final class NativeSednaCpuDifferential {
      * architectural comparison point.
      */
     private static void verifyGeneratedSchedulerBudgetsMatchInterpreter() throws Exception {
+        // Multiple fixed seeds make failures reproducible while exercising distinct
+        // generated register dependencies and instruction streams in one test run.
+        for (final int seed : new int[]{0x5eed1234, 0x13579bdf, 0x2468ace1, 0x7f4a7c15}) {
+            verifyGeneratedSchedulerSeedMatchesInterpreter(seed);
+        }
+    }
+
+    private static void verifyGeneratedSchedulerSeedMatchesInterpreter(final int seed) throws Exception {
         final PhysicalMemory referenceRam = Memory.create(4096);
         final PhysicalMemory nativeRam = Memory.create(4096);
         final R5Board referenceBoard = new R5Board();
         final R5Board nativeBoard = new R5Board(NativeR5Cpu::new);
         try {
-            final ByteBuffer program = buildGeneratedDifferentialProgram();
+            final ByteBuffer program = buildGeneratedDifferentialProgram(seed);
             require(referenceBoard.addDevice(RAM_BASE, referenceRam), "map generated reference RAM");
             require(nativeBoard.addDevice(RAM_BASE, nativeRam), "map generated native RAM");
             referenceRam.store(0, program.duplicate());
@@ -818,9 +826,7 @@ public final class NativeSednaCpuDifferential {
             // entire trace (many instructions) before returning, whereas Native deliberately
             // yields at each guest basic-block boundary. Comparing board.step(budget) on both
             // sides therefore compares different execution positions, not different engines.
-            final int[] budgets = {
-                    1, 2, 4, 1, 4, 2, 1, 2, 4, 4, 1, 2, 1, 1, 4, 2
-            };
+            final int[] budgets = buildGeneratedBudgets(seed);
             long requestedCycles = 0;
             for (int i = 0; i < budgets.length; i++) {
                 final int budget = budgets[i];
@@ -856,7 +862,7 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
-    private static ByteBuffer buildGeneratedDifferentialProgram() {
+    private static ByteBuffer buildGeneratedDifferentialProgram(final int seed) {
         final ByteBuffer code = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN);
 
         // RV64A: successful LR.D / SC.D pair with no intervening store to the reservation.
@@ -864,7 +870,7 @@ public final class NativeSednaCpuDifferential {
         emitGeneratedPair(code, encodeI(1, 22, 0, 23, 0x13));
         emitGeneratedPair(code, encodeAtomic(0x03, 23, 20, 3, 24));
 
-        int state = 0x5eed1234;
+        int state = seed;
         for (int i = 0; i < 64; i++) {
             state ^= state << 13;
             state ^= state >>> 17;
@@ -913,9 +919,64 @@ public final class NativeSednaCpuDifferential {
                 }
             }
         }
+
+        // RV64M corner cases: division by zero and signed overflow. These are
+        // architecturally defined results and are particularly useful for catching
+        // host-language division/shift assumptions in a translated block.
+        emitGeneratedPair(code, encodeI(-1, 0, 0, 25, 0x13)); // ADDI x25,x0,-1
+        emitGeneratedPair(code, encodeR(1, 0, 25, 4, 26, 0x33)); // DIV x26,x25,x0 -> -1
+        emitGeneratedPair(code, encodeR(1, 0, 25, 5, 27, 0x33)); // DIVU -> UINT64_MAX
+        emitGeneratedPair(code, encodeR(1, 0, 25, 6, 28, 0x33)); // REM -> -1
+        emitGeneratedPair(code, encodeR(1, 0, 25, 7, 29, 0x33)); // REMU -> UINT64_MAX
+        emitGeneratedPair(code, encodeI(1, 0, 0, 30, 0x13));
+        emitGeneratedPair(code, encodeI(63, 30, 1, 30, 0x13)); // SLLI -> INT64_MIN
+        emitGeneratedPair(code, encodeI(-1, 0, 0, 31, 0x13));
+        emitGeneratedPair(code, encodeR(1, 31, 30, 4, 5, 0x33)); // INT64_MIN / -1
+        emitGeneratedPair(code, encodeR(1, 31, 30, 6, 6, 0x33)); // INT64_MIN % -1
+
+        // RV64I memory sign-extension and byte/halfword/word boundary cases.
+        emitGeneratedPair(code, encodeI(-128, 0, 0, 9, 0x13));
+        emitGeneratedPair(code, encodeS(255, 9, 20, 0)); // SB
+        emitGeneratedPair(code, encodeI(255, 20, 0, 10, 0x03)); // LB
+        emitGeneratedPair(code, encodeI(255, 20, 4, 11, 0x03)); // LBU
+        emitGeneratedPair(code, encodeS(254, 9, 20, 1)); // SH
+        emitGeneratedPair(code, encodeI(254, 20, 1, 12, 0x03)); // LH
+        emitGeneratedPair(code, encodeI(254, 20, 5, 13, 0x03)); // LHU
+        emitGeneratedPair(code, encodeS(252, 9, 20, 2)); // SW
+        emitGeneratedPair(code, encodeI(252, 20, 2, 14, 0x03)); // LW
+        emitGeneratedPair(code, encodeI(252, 20, 6, 15, 0x03)); // LWU
+
+        // RV64A failed SC path: an ordinary store invalidates the reservation
+        // between LR.D and SC.D. The earlier generated pair covers successful SC.D.
+        emitGeneratedPair(code, encodeAtomic(0x02, 0, 20, 3, 22)); // LR.D
+        emitGeneratedPair(code, encodeS(0, 23, 20, 3)); // SD to reservation address
+        emitGeneratedPair(code, encodeAtomic(0x03, 23, 20, 3, 24)); // SC.D must fail
+
+        // RV64C arithmetic and compact-register memory operations. Each compressed
+        // instruction is followed by a 32-bit taken branch at a halfword boundary.
+        emitGeneratedPair(code, encodeI(1, 0, 0, 18, 0x13)); // initialize x18
+        emitGeneratedCompressedPair(code, 0x0905); // C.ADDI x18,1
+        emitGeneratedCompressedPair(code, 0x0906); // C.SLLI x18,1
+        emitGeneratedPair(code, encodeI(128, 20, 0, 8, 0x13)); // x8 = data + 128
+        emitGeneratedPair(code, encodeI(0x123, 0, 0, 9, 0x13)); // x9 = test word
+        emitGeneratedCompressedPair(code, 0xc004); // C.SW x9,0(x8)
+        emitGeneratedCompressedPair(code, 0x4008); // C.LW x10,0(x8)
+
         code.putInt(0x0000006f); // JAL x0,0: valid terminal loop if the schedule is extended.
         code.flip();
         return code;
+    }
+
+    private static int[] buildGeneratedBudgets(final int seed) {
+        final int[] budgets = new int[32];
+        int state = seed ^ 0x9e3779b9;
+        for (int i = 0; i < budgets.length; i++) {
+            state ^= state << 13;
+            state ^= state >>> 17;
+            state ^= state << 5;
+            budgets[i] = 1 + ((state >>> 1) & 7);
+        }
+        return budgets;
     }
 
     private static int generatedRegister(final int value) {
@@ -927,6 +988,12 @@ public final class NativeSednaCpuDifferential {
         code.putInt(instruction);
         code.putInt(encodeB(8, 0, 0, 0)); // BEQ x0,x0,+8: skip one instruction and end the trace.
         code.putInt(0x00000013); // skipped NOP; next generated operation is the branch target.
+    }
+
+    private static void emitGeneratedCompressedPair(final ByteBuffer code, final int instruction) {
+        code.putShort((short) instruction);
+        code.putInt(encodeB(8, 0, 0, 0)); // branch starts at the next halfword-aligned PC.
+        code.putInt(0x00000013); // skipped NOP; next operation remains halfword-aligned.
     }
 
     private static int encodeR(final int funct7, final int rs2, final int rs1,
