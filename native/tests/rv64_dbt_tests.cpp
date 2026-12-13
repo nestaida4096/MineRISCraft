@@ -332,6 +332,24 @@ int main() try {
             &&s.exception_cause==7&&s.fault_instruction==0x0020b023U,
             "store access fault precise metadata");
 
+    // Ordinary misaligned loads/stores are yielded to the platform interpreter.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0000b103U); // LD x2,0(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+129;
+    require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base
+            &&s.exception_cause==4&&s.fault_pc==base&&s.fault_value==base+129,
+            "misaligned load yields precise fallback metadata");
+
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0020b023U); // SD x2,0(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=base+129;s.x[2]=0x1122334455667788ULL;
+    require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base
+            &&s.exception_cause==6&&s.fault_pc==base&&s.fault_value==base+129,
+            "misaligned store yields precise fallback metadata");
+
     // RV64I comparison/word instructions and the complete RV64M arithmetic family.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
