@@ -168,6 +168,18 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     @Override
+    public synchronized void reset(final boolean hard, final long resetPc) {
+        super.reset(hard, resetPc);
+        if (dbt != null) {
+            dbt.invalidateAllCode();
+        }
+        lastCycleLimit = Long.MIN_VALUE;
+        invalidateBeforeNextRun = true;
+        lastNativeExitReason = NativeRv64Dbt.ExitReason.NONE;
+        lastNativeGuestException = null;
+    }
+
+    @Override
     protected synchronized void onInterpreterMemoryWrite() {
         // Interpreter stores can occur while Native is bypassed (e.g. breakpoint,
         // unsupported instruction or privilege fallback). They still modify the
