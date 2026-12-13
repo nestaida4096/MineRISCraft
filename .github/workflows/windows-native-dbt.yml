@@ -62,8 +62,8 @@ jobs:
           if (!$llvmVersion -or [version]$llvmVersion -lt [version]"18.0") {
             throw "LLVM 18 or newer is required; detected '$llvmVersion' at $llvmDir."
           }
-          $llvmBin = Join-Path $llvmPrefix "Library\\bin"
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\\Installer\\vswhere.exe"
+          $llvmBin = Join-Path $llvmPrefix "Library\bin"
+          $vswhere = Join-Path \${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
           if (!(Test-Path $vswhere)) {
             throw "vswhere.exe was not found; cannot locate the Visual Studio DIA SDK."
           }
