@@ -52,7 +52,7 @@ typedef struct mcrv64_cpu_state {
 MCRV64_API mcrv64_dbt* mcrv64_dbt_create(void);
 MCRV64_API void mcrv64_dbt_destroy(mcrv64_dbt* dbt);
 
-/* Returns 0 on success (including guest exception exits), -1 on host/API error.
+/* Returns 0 on success (including guest exception and interpreter-required exits), -1 on host/API error.
  * executed receives the exact retired count; inspect exit_reason and fault fields. */
 MCRV64_API int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
