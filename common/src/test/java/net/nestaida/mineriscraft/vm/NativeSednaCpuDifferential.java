@@ -388,9 +388,11 @@ public final class NativeSednaCpuDifferential {
             require(accelerated.registers()[10] == (fetchBoundary ? 1 : 2),
                     scenario + " trap handler observes the expected mcause");
             // Sedna's RV64 interpreter records the illegal instruction bits in mtval.
-            // The 32-bit 0xffffffff encoding is sign-extended to the XLEN-wide CSR;
-            // instruction access faults report the faulting address.
-            final long expectedInterpreterMtval = fetchBoundary ? RAM_BASE + 4094 : -1L;
+            // The 32-bit 0xffffffff encoding is sign-extended to the XLEN-wide CSR.
+            // For a 32-bit instruction straddling the RAM end, the second-halfword
+            // fetch faults at the first unmapped address (RAM_BASE + 4096), while
+            // mepc retains the original instruction start (RAM_BASE + 4094).
+            final long expectedInterpreterMtval = fetchBoundary ? RAM_BASE + 4096 : -1L;
             require(reference.registers()[11] == expectedInterpreterMtval,
                     scenario + " interpreter trap handler observes the expected mtval: 0x"
                             + Long.toHexString(reference.registers()[11]));
