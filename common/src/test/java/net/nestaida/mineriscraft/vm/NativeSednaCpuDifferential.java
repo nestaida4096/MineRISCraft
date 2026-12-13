@@ -540,13 +540,6 @@ public final class NativeSednaCpuDifferential {
                                                               final PhysicalMemory referenceRam,
                                                               final PhysicalMemory nativeRam,
                                                               final String scenario) throws Exception {
-        final long[] reference = referenceBoard.getCpu().getDebugInterface()
-                .getGeneralRegisters().clone();
-        final long[] accelerated = nativeBoard.getCpu().getDebugInterface()
-                .getGeneralRegisters().clone();
-        require(Arrays.equals(reference, accelerated),
-                scenario + " integer registers differ: reference=" + Arrays.toString(reference)
-                        + " native=" + Arrays.toString(accelerated));
         final long referencePc = referenceBoard.getCpu().getDebugInterface().getProgramCounter();
         final long nativePc = nativeBoard.getCpu().getDebugInterface().getProgramCounter();
         require(referencePc == nativePc,
@@ -567,6 +560,13 @@ public final class NativeSednaCpuDifferential {
                 scenario + " cycleDebt mismatch: reference="
                         + readIntField("cycleDebt", referenceBoard.getCpu())
                         + " native=" + readIntField("cycleDebt", nativeBoard.getCpu()));
+        final long[] reference = referenceBoard.getCpu().getDebugInterface()
+                .getGeneralRegisters().clone();
+        final long[] accelerated = nativeBoard.getCpu().getDebugInterface()
+                .getGeneralRegisters().clone();
+        require(Arrays.equals(reference, accelerated),
+                scenario + " integer registers differ: reference=" + Arrays.toString(reference)
+                        + " native=" + Arrays.toString(accelerated));
         for (int offset = 0x800; offset < 0x900; offset += 8) {
             require(referenceRam.load(offset, 3) == nativeRam.load(offset, 3),
                     scenario + " RAM mismatch at offset 0x" + Integer.toHexString(offset));
