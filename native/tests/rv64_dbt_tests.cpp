@@ -652,16 +652,16 @@ int main() try {
     };
 
     run_budget_phase_regression({
-            enc_i(1,1,0,1), enc_i(1,2,0,2), enc_i(1,3,0,3),
-            enc_i(1,4,0,4), enc_b(-16,0,0,0)}, 5U, 0U);
+            enc_i(1,1,0,1,0x13), enc_i(1,2,0,2,0x13), enc_i(1,3,0,3,0x13),
+            enc_i(1,4,0,4,0x13), enc_b(-16,0,0,0)}, 5U, 0U);
     run_budget_phase_regression({
-            enc_i(1,1,0,1), enc_s(0,1,2,3), enc_i(0,2,3,3),
-            enc_i(1,3,0,4), enc_i(1,5,0,5), enc_b(-20,0,0,0)}, 3U, 1U);
+            enc_i(1,1,0,1,0x13), enc_s(0,2,1,3), enc_i(0,2,3,3,0x03),
+            enc_i(1,3,0,4,0x13), enc_i(1,5,0,5,0x13), enc_b(-20,0,0,0)}, 3U, 1U);
     run_budget_phase_regression({
             enc_r(1,2,1,1,3), enc_r(1,2,1,0,4),
             enc_r(1,2,1,2,5), enc_r(1,2,1,0,6),
             enc_r(1,2,1,3,7), enc_r(1,2,1,0,8),
-            enc_r(1,2,1,0,9,0x3bU), enc_i(1,10,0,10),
+            enc_r_word(1,2,1,0,9), enc_i(1,10,0,10,0x13),
             enc_b(-32,0,0,0)}, 9U, 2U);
 
     // A native data store invalidates an LR/SC reservation even when it does
