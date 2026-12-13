@@ -95,6 +95,18 @@ public final class NativeSednaCpuDifferential {
             require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 1,
                     "initial translated code writes a0=1");
 
+            // A Native scheduler block can retire more instructions than the requested
+            // cycle window. Sedna carries that excess as cycleDebt, and subsequent
+            // board.step() calls only repay the debt without entering tryStepNative().
+            // Drain it before the DMA write so the following step really reaches the
+            // next Native scheduler boundary.
+            final int schedulerDebt = readIntField("cycleDebt", board.getCpu());
+            if (schedulerDebt > 0) {
+                board.step(schedulerDebt);
+            }
+            require(readIntField("cycleDebt", board.getCpu()) == 0,
+                    "scheduler debt is drained before the DMA write");
+
             // This is the same physical-memory write route used by VirtIO descriptor chains.
             final ByteBuffer dmaCode = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
             dmaCode.putInt(0x00200513); // addi a0, zero, 2
