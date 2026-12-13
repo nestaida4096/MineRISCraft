@@ -213,6 +213,14 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         return dbt != null;
     }
 
+    synchronized boolean hasNativeReservation() {
+        return dbt != null && dbt.hasReservation();
+    }
+
+    synchronized long nativeReservationAddress() {
+        return dbt == null ? -1L : dbt.reservationAddress();
+    }
+
     /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
     public synchronized NativeExecutionMetrics executionMetrics() {
         final NativeRv64Dbt engine = dbt;
