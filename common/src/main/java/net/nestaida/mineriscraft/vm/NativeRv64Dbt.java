@@ -203,6 +203,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
     public synchronized void invalidateCodeRange(long address, long size) {
         ensureOpen();
         if (size < 0) throw new IllegalArgumentException("Invalidation size must not be negative.");
+        if (size == 0) return;
         nativeInvalidateRange(handle, address, size);
         // Range invalidation advances the shared reservation epoch in the native engine.
         clearReservationState();
