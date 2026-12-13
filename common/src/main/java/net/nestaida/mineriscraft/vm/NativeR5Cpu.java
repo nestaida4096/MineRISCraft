@@ -73,7 +73,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         // the excess as cycleDebt. Do not clamp the native instruction budget to
         // the remaining scheduler cycles: that would force an artificial exact-budget
         // exit and make Native/interpreter scheduler progress diverge.
-        final long executed = dbt.run(MAX_NATIVE_BATCH);
+        final long executed = dbt.runSchedulerBlock(MAX_NATIVE_BATCH);
         for (int i = 1; i < nativeRegisters.length; i++) {
             nativeRegisters[i] = dbt.register(i);
         }
