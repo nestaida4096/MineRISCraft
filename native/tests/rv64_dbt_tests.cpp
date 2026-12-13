@@ -149,6 +149,60 @@ int main() try {
                 "native run resumes after each consumed boundary stop");
     }
 
+    // Race a host stop request against an already-warmed, continuously executing
+    // multi-block region. The large budget ensures the guest is still running when
+    // the delayed requester fires; the request must stop at an instruction boundary.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00108093U);  // ADDI x1,x1,1
+    emit(ram,4,0xffdff06fU); // JAL x0,-4
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,2)==2&&s.pc==base,
+            "warm looping region before concurrent stop");
+    for (unsigned iteration = 0; iteration < 8; ++iteration) {
+        s.pc=base;
+        s.retired=0;
+        s.x[1]=0;
+        s.stop_requested=0;
+        std::atomic<bool> run_call_started{false};
+        std::thread stopper([&] {
+            while (!run_call_started.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            // The region is already compiled. The run has a billion-instruction
+            // budget, so this delay places the request inside its execution window.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            dbt.request_stop(s);
+        });
+        run_call_started.store(true,std::memory_order_release);
+        constexpr std::uint64_t large_budget=1'000'000'000ULL;
+        const auto executed= dbt.run(s,large_budget);
+        stopper.join();
+        require(executed>0&&executed<large_budget,
+                "concurrent stop interrupts an active native run");
+        require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
+                "concurrent stop reports its stop exit reason");
+        require((executed&1U)==0 ? (s.pc==base&&s.x[1]==executed/2)
+                : (s.pc==base+4&&s.x[1]==(executed+1)/2),
+                "concurrent stop preserves exact instruction-boundary state");
+        // A request racing with the final return check may legitimately remain
+        // pending for the next run. If so, that next run must consume it without
+        // changing PC/registers/counters; it must never be silently cleared.
+        if (s.stop_requested != 0) {
+            const auto stopped_pc=s.pc;
+            const auto stopped_retired=s.retired;
+            const auto stopped_x1=s.x[1];
+            require(dbt.run(s,1)==0&&s.pc==stopped_pc
+                    &&s.retired==stopped_retired&&s.x[1]==stopped_x1,
+                    "return-boundary stop is preserved for the next run");
+            require(s.stop_requested==0,
+                    "return-boundary stop is consumed exactly once");
+        }
+        const auto before_resume=s.retired;
+        require(dbt.run(s,1)==1&&s.retired==before_resume+1,
+                "native execution resumes after concurrent stop");
+    }
+
     // Range invalidation removes a block when any byte of its instruction span is written.
     dbt.invalidate_all();
     s.pc=base; // Invalidate bytes inside the block that is about to be translated.
