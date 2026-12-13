@@ -3,7 +3,16 @@ set -euo pipefail
 
 # Run from the MineRISCraft repository root. Each condition gets a fresh JVM,
 # while the Latin-square order balances host/JIT/thermal position effects.
-GRADLE_CMD="${GRADLE:-./gradlew}"
+if [[ -n "${GRADLE:-}" ]]; then
+  GRADLE_CMD="$GRADLE"
+elif [[ -x ./gradlew ]]; then
+  GRADLE_CMD="./gradlew"
+elif command -v gradle >/dev/null 2>&1; then
+  GRADLE_CMD="$(command -v gradle)"
+else
+  echo "Gradle executable not found. Set GRADLE to its path, or add gradle to PATH." >&2
+  exit 2
+fi
 WORKLOAD="${1:---integer}"
 ROUNDS="${ROUNDS:-5}"
 WARMUP="${WARMUP:-1000000}"
