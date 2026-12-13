@@ -27,9 +27,11 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private boolean invalidateBeforeNextRun;
     private volatile boolean nativeExecutionActive;
     private long lastCycleLimit = Long.MIN_VALUE;
+    private long nativeHookCount;
     private long nativeRunCount;
     private long nativeInstructionsRetired;
     private long interpreterFallbackCount;
+    private long peakCachedBlockCount;
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
         super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
@@ -38,6 +40,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     @Override
     protected synchronized boolean tryStepNative() {
+        nativeHookCount++;
         if (!isNativePhysicalExecutionAllowed() || hasNativeExecutionBreakpoints()) {
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
@@ -64,6 +67,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         final long remaining = cycleLimit - mcycle;
         if (remaining <= 0) {
+            interpreterFallbackCount++;
             return false;
         }
 
@@ -88,6 +92,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
         nativeRunCount++;
         nativeInstructionsRetired += executed;
+        peakCachedBlockCount = Math.max(peakCachedBlockCount, dbt.cachedBlockCount());
         for (int i = 1; i < nativeRegisters.length; i++) {
             nativeRegisters[i] = dbt.register(i);
         }
@@ -191,14 +196,19 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
     public synchronized NativeExecutionMetrics executionMetrics() {
         final NativeRv64Dbt engine = dbt;
-        return new NativeExecutionMetrics(true, engine != null, nativeRunCount,
+        return new NativeExecutionMetrics(true, engine != null, nativeHookCount, nativeRunCount,
                 nativeInstructionsRetired, interpreterFallbackCount,
-                engine == null ? 0 : engine.cachedBlockCount());
+                engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount);
     }
 
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
-                                         long nativeRunCount, long nativeInstructionsRetired,
-                                         long interpreterFallbackCount, long cachedBlockCount) {
+                                         long nativeHookCount, long nativeRunCount,
+                                         long nativeInstructionsRetired, long interpreterFallbackCount,
+                                         long cachedBlockCount, long peakCachedBlockCount) {
+        public double fallbackRate() {
+            return nativeHookCount == 0 ? 0.0
+                    : (double) interpreterFallbackCount / (double) nativeHookCount;
+        }
     }
 
     /** Visible to the package-local concurrency regression while JNI execution is in flight. */
