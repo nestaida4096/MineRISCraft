@@ -17,6 +17,9 @@ struct mcrv64_dbt {
 };
 
 namespace {
+void copy_in(mineriscraft::dbt::CpuState&, const mcrv64_cpu_state&);
+void copy_out(mineriscraft::dbt::CpuState&, mcrv64_cpu_state&);
+void write_error(char*, size_t, const char*);
 int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
         char* error_message, size_t error_capacity, bool scheduler_block) {
