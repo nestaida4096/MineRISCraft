@@ -169,7 +169,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             return super.storeDebugMemory(address, data);
         } finally {
             // Debugger writes bypass guest instruction stores. Serialize them with
-            // tryStepNative() and invalidate both translated code and LR/SC reservations.
+            // tryStepNative() and invalidate Sedna caches, translated code and reservations.
+            super.invalidateCaches();
             invalidateReservation();
         }
     }
