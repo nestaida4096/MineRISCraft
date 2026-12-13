@@ -106,6 +106,16 @@ public final class SednaVmParityBenchmark {
             registers[1] = 0xf123456789abcdefL;
             registers[2] = 0x123456789abcdefL;
             registers[31] = (warmup + (long) measure) / 9L;
+        } else if ("--m-mul-separate".equals(workload)) {
+            registers[1] = 0xf123456789abcdefL;
+            registers[2] = 0x123456789abcdefL;
+            registers[5] = 0x8000000000001234L;
+            registers[6] = 0x123456789abcdef0L;
+            registers[9] = 0xdeadbeefcafebabeL;
+            registers[10] = 0x0123456789abcdefL;
+            registers[13] = 0x8123456789abcdefL;
+            registers[14] = 0x7fffffffffffffffL;
+            registers[31] = (warmup + (long) measure) / 8L;
         }
         for (int i = 1; i < registers.length; i++) {
             vm.setGeneralRegister(i, registers[i]);
@@ -183,6 +193,11 @@ public final class SednaVmParityBenchmark {
             expected[31] = 0L;
             expectedPc = BASE + 36L;
             verifyMultiplyPaired(actual, expected);
+        } else if ("--m-mul-separate".equals(workload)) {
+            loops = total / 8L;
+            expected[31] = 0L;
+            expectedPc = BASE + 32L;
+            verifyMultiplySeparate(actual, expected);
         } else if ("--mixed".equals(workload)) {
             loops = total / 16L;
             expected[31] = 0L;
@@ -213,7 +228,8 @@ public final class SednaVmParityBenchmark {
             expectedPc = BASE;
         }
 
-        if (!"--mixed".equals(workload) && !"--m-mul-paired".equals(workload)) {
+        if (!"--mixed".equals(workload) && !"--m-mul-paired".equals(workload)
+                && !"--m-mul-separate".equals(workload)) {
             for (int i = 0; i < 32; i++) {
                 if (actual[i] != expected[i]) {
                     throw new IllegalStateException("Register x" + i + " mismatch: expected "
@@ -321,6 +337,31 @@ public final class SednaVmParityBenchmark {
         }
     }
 
+    private static void verifyMultiplySeparate(long[] actual, long[] expected) {
+        java.math.BigInteger signedA = java.math.BigInteger.valueOf(0xf123456789abcdefL);
+        java.math.BigInteger signedB = java.math.BigInteger.valueOf(0x123456789abcdefL);
+        java.math.BigInteger signedC = java.math.BigInteger.valueOf(0x8000000000001234L);
+        java.math.BigInteger unsignedC = new java.math.BigInteger("9223372036854776372");
+        java.math.BigInteger unsignedD = new java.math.BigInteger("1311768467463790320");
+        java.math.BigInteger unsignedE = new java.math.BigInteger("16045690984503098046");
+        java.math.BigInteger unsignedF = new java.math.BigInteger("81985529216486895");
+        java.math.BigInteger unsignedG = new java.math.BigInteger("9305357568605942255");
+        java.math.BigInteger unsignedH = new java.math.BigInteger("9223372036854775807");
+        java.math.BigInteger mask64 = java.math.BigInteger.ONE.shiftLeft(64).subtract(java.math.BigInteger.ONE);
+        expected[3] = signedA.multiply(signedB).shiftRight(64).longValue();
+        expected[4] = signedC.multiply(unsignedD).and(mask64).longValue();
+        expected[7] = signedC.multiply(unsignedD).shiftRight(64).longValue();
+        expected[8] = unsignedE.multiply(unsignedF).and(mask64).longValue();
+        expected[11] = unsignedE.multiply(unsignedF).shiftRight(64).longValue();
+        expected[12] = unsignedG.multiply(unsignedH).and(mask64).longValue();
+        for (int register : new int[]{3, 4, 7, 8, 11, 12}) {
+            if (actual[register] != expected[register]) {
+                throw new IllegalStateException("RV64M separate reference mismatch x" + register
+                        + ": expected " + expected[register] + " got " + actual[register]);
+            }
+        }
+    }
+
     private static void verifyMixed(long[] actual, long iterations) {
         long[] expected = new long[32];
         expected[31] = 0L;
@@ -369,6 +410,17 @@ public final class SednaVmParityBenchmark {
                     encR(1, 2, 1, 0, 9) | 0x08,
                     encI(0xfff, 31, 0, 31),
                     encB(-32, 0, 31, 1));
+        }
+        if ("--m-mul-separate".equals(workload)) {
+            return words(
+                    encR(1, 2, 1, 1, 3),
+                    encR(1, 6, 5, 0, 4),
+                    encR(1, 6, 5, 2, 7),
+                    encR(1, 10, 9, 0, 8),
+                    encR(1, 10, 9, 3, 11),
+                    encR(1, 14, 13, 0, 12),
+                    encI(0xfff, 31, 0, 31),
+                    encB(-28, 0, 31, 1));
         }
         if ("--integer".equals(workload)) {
             return words(0x00108093, 0x00110113, 0x00118193, 0xff5ff06f);
@@ -441,6 +493,7 @@ public final class SednaVmParityBenchmark {
         if ("--region".equals(workload)) return 5;
         if ("--memory".equals(workload)) return 6;
         if ("--m-mul-paired".equals(workload)) return 9;
+        if ("--m-mul-separate".equals(workload)) return 8;
         throw new IllegalArgumentException("Unknown workload: " + workload);
     }
 
@@ -463,6 +516,7 @@ public final class SednaVmParityBenchmark {
         if ("--mixed".equals(workload)) return "mixed-dependent-alu-branch";
         if ("--region".equals(workload)) return "multi-block-ssa-diamond-loop";
         if ("--memory".equals(workload)) return "ram-load-store-loop";
+        if ("--m-mul-separate".equals(workload)) return "rv64m-mulh-mulhsu-mulhu-independent-operands";
         return "rv64m-mulh-mulhsu-mulhu-mulw-paired";
     }
 
