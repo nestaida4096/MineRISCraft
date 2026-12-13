@@ -63,6 +63,7 @@ public final class NativeSednaCpuDifferential {
         verifyLegalUnsupportedInstructionFallsBack();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
         verifyDmaCodeWriteInvalidatesNativeTranslations();
+        verifyDmaWriteInvalidatesReservation();
         verifyDebuggerMemoryWriteInvalidatesNativeTranslations();
         verifyMisalignedRamAccessFallsBackToInterpreter();
         verifyOutOfRangeRamLoadFallsBackToInterpreter();
@@ -122,6 +123,59 @@ public final class NativeSednaCpuDifferential {
                 cpu.close();
             }
             ram.close();
+        }
+    }
+
+    /** External DMA to an LR/SC reservation set must invalidate it for both engines. */
+    private static void verifyDmaWriteInvalidatesReservation() throws Exception {
+        for (final boolean nativeCpu : new boolean[]{false, true}) {
+            final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+            final CoherentPhysicalMemory ram =
+                    new CoherentPhysicalMemory(Memory.create(4096), board.getCpu());
+            try {
+                require(board.addDevice(RAM_BASE, ram), "map coherent LR/SC RAM");
+                final ByteBuffer code = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+                code.putInt(encodeAtomic(0x02, 0, 1, 3, 2)); // lr.d x2,(x1)
+                code.putInt(encodeAtomic(0x03, 4, 1, 3, 3)); // sc.d x3,x4,(x1)
+                code.putInt(0x0000006f); // jal zero,0
+                code.flip();
+                ram.store(0, code);
+
+                final ByteBuffer initial = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+                initial.putLong(1L).flip();
+                ram.store(0x800, initial);
+
+                board.getCpu().setXLEN(R5.XLEN_64);
+                final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+                registers[1] = RAM_BASE + 0x800;
+                registers[4] = 0x1122334455667788L;
+                board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+                board.setRunning(true);
+                board.step(1);
+
+                if (nativeCpu) {
+                    require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                            "Native engine initializes before DMA reservation test");
+                }
+
+                final ByteBuffer dma = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+                dma.putLong(0x8877665544332211L).flip();
+                // This is the MemoryMaps bulk-copy path used by VirtIO DescriptorChain.put().
+                MemoryMaps.store(board.getMemoryMap(), RAM_BASE + 0x800, dma);
+                board.step(1);
+
+                require(registers[2] == 1L,
+                        "DMA invalidates the LR/SC reservation before SC.D (nativeCpu="
+                                + nativeCpu + ")");
+                require(ram.load(0x800, 3) == 0x8877665544332211L,
+                        "DMA data remains visible after the failed SC.D (nativeCpu="
+                                + nativeCpu + ")");
+            } finally {
+                if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                    cpu.close();
+                }
+                ram.close();
+            }
         }
     }
 
