@@ -210,9 +210,14 @@ bypasses the adapter.
 - The scheduler owns interrupt arbitration and trap entry. A zero-progress
   Native yield returns control to Sedna; Sedna rechecks deliverable pending
   interrupts before allowing the interpreter to execute the current PC.
-- The DBT must not hold Java locks while executing guest code. The current
-  wrapper serializes run/state mutation and uses a separate lifecycle lock so
-  requestStop can run concurrently with execution and close cannot race it.
+- NativeR5Cpu holds the CPU monitor across tryStepNative() so CPU state,
+  interpreter fallback stores, debugger stepping and external RAM writes are
+  serialized. R5CPUBase.step() and debugger single-step use the same monitor.
+  Asynchronous interrupt/stop requests do not acquire this monitor: they use
+  the NativeRv64Dbt stop/lifecycle path and can still request an instruction-
+  boundary exit while Native execution is in progress. The NativeRv64Dbt owner
+  uses its separate lifecycle synchronization so requestStop can race run
+  safely and close cannot race an active native call.
 - Native handles are closed before their RAM owner or classloader is released.
 
 ## Sedna adapter progress and scheduler accounting
