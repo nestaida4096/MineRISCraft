@@ -145,8 +145,10 @@ jobs:
           $stage = "native-dbt-windows-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $release = "native/build/Release"
+          $nativeDlls = @()
           if (Test-Path $release) {
-            Get-ChildItem $release -Filter "mineriscraft_rv64_dbt*.dll" | Copy-Item -Destination $stage -Force
+            $nativeDlls = @(Get-ChildItem $release -Filter "mineriscraft_rv64_dbt*.dll")
+            $nativeDlls | Copy-Item -Destination $stage -Force
             Get-ChildItem $release -Filter "rv64-dbt-benchmark.exe" | Copy-Item -Destination $stage -Force
           }
           $llvmBin = Join-Path $env:LLVM_PREFIX "Library\bin"
@@ -162,9 +164,9 @@ jobs:
             "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
             "LLVM: $env:LLVM_VERSION"
             "Architecture: Windows x64"
-            "Native JNI library: mineriscraft_rv64_dbt_jni.dll"
-            "Native C ABI library: mineriscraft_rv64_dbt.dll"
-            "Copy all staged DLLs beside each other and set java.library.path to this directory."
+            "Native DLL build status: $(if ($nativeDlls.Count -ge 2) { 'BUILT' } else { 'NOT BUILT' })"
+            "Native DLL count: $($nativeDlls.Count)"
+            "Native DLLs are usable only after the build and JNI verification steps pass."
           ) | Out-File (Join-Path $stage "BUILD-MANIFEST.txt") -Encoding utf8
 
       - name: Upload Windows DLLs and verification logs
