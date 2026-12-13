@@ -174,7 +174,11 @@ public final class NativeSednaCpuDifferential {
                         + " native=0x" + Long.toHexString(accelerated.pc()));
         require(reference.retired() == accelerated.retired(),
                 "guest-exception minstret mismatch: reference=" + reference.retired()
-                        + " native=" + accelerated.retired());
+                        + " native=" + accelerated.retired()
+                        + " phases(reference/native): setup=" + reference.setupRetired() + "/"
+                        + accelerated.setupRetired() + ", native-block=" + reference.blockRetired()
+                        + "/" + accelerated.blockRetired() + ", trap-handler="
+                        + reference.finalRetired() + "/" + accelerated.finalRetired());
         require(reference.mcycle() == accelerated.mcycle(),
                 "guest-exception mcycle mismatch: reference=" + reference.mcycle()
                         + " native=" + accelerated.mcycle());
@@ -218,11 +222,13 @@ public final class NativeSednaCpuDifferential {
 
             // Configure mtvec through the interpreter before comparing the faulting run.
             board.getCpu().getDebugInterface().step();
+            final long setupRetired = board.getCpu().getInstructionsRetired();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
             // Use the scheduler in both cases so cycle accounting and trace-boundary behavior
             // are comparable. The native block contains ADDI followed by JAL, so it may retire
             // both and carry one cycle of debt. Pay that debt before requesting the C.EBREAK block.
             board.step(1);
+            final long blockRetired = board.getCpu().getInstructionsRetired();
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
@@ -231,6 +237,7 @@ public final class NativeSednaCpuDifferential {
                         "native execution yields before the C.EBREAK instruction");
             }
             board.step(Math.max(1, readIntField("cycleDebt", board.getCpu()) + 1));
+            final long finalRetired = board.getCpu().getInstructionsRetired();
 
             NativeRv64Dbt.GuestException nativeFault = null;
             if (nativeCpu) {
@@ -265,7 +272,10 @@ public final class NativeSednaCpuDifferential {
                     board.getCpu().getDebugInterface().getProgramCounter(),
                     board.getCpu().getInstructionsRetired(),
                     readLongField("mcycle", board.getCpu()),
-                    readIntField("cycleDebt", board.getCpu()));
+                    readIntField("cycleDebt", board.getCpu()),
+                    setupRetired,
+                    blockRetired,
+                    finalRetired);
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
@@ -770,7 +780,8 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
-    private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt) {
+    private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt,
+                                     long setupRetired, long blockRetired, long finalRetired) {
     }
 
     private record InterruptSnapshot(long[] registers, long pc, long retired,
