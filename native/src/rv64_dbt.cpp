@@ -403,19 +403,26 @@ struct Rv64Dbt::Impl {
         bool interpreter_required{};
     };
 
+    struct CompiledRegion {
+        std::uint64_t id{};
+        bool scheduler_block{};
+        RegionFn function{};
+        std::unordered_set<std::uint64_t> block_starts;
+        llvm::orc::ResourceTrackerSP tracker;
+        std::uint64_t last_used{};
+    };
+
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
-    std::unordered_set<std::uint64_t> region_blocks;
     static constexpr std::size_t max_region_blocks = 128;
+    static constexpr std::size_t max_cached_regions = 16;
+    std::vector<std::unique_ptr<CompiledRegion>> regions;
     std::string triple;
     std::string dump_directory;
     std::shared_ptr<RamSync> ram_sync;
     std::uint64_t region_id{};
-    std::uint64_t active_region_id{};
+    std::uint64_t region_use_clock{};
     bool trace_regions{};
-    bool region_scheduler_block{};
-    RegionFn region{};
-    llvm::orc::ResourceTrackerSP region_tracker;
 
     Impl() {
         if (const auto* trace = std::getenv("MINE_RV64_DBT_TRACE_REGIONS");
@@ -450,6 +457,26 @@ struct Rv64Dbt::Impl {
                 return std::move(object);
             });
         }
+    }
+
+    CompiledRegion* find_region(std::uint64_t pc, bool scheduler_block) {
+        for (auto& candidate : regions) {
+            if (candidate->scheduler_block == scheduler_block
+                    && candidate->block_starts.contains(pc)) {
+                candidate->last_used = ++region_use_clock;
+                return candidate.get();
+            }
+        }
+        return nullptr;
+    }
+
+    void discard_region(std::vector<std::unique_ptr<CompiledRegion>>::iterator item) {
+        if ((*item)->tracker) {
+            if (auto error = (*item)->tracker->remove()) {
+                llvm::consumeError(std::move(error));
+            }
+        }
+        regions.erase(item);
     }
 
     Block decode(const CpuState& state) const {
@@ -577,8 +604,8 @@ struct Rv64Dbt::Impl {
         auto* i64 = llvm::Type::getInt64Ty(context);
         auto* pointer = llvm::PointerType::getUnqual(context);
         auto* function_type = llvm::FunctionType::get(i64, {pointer, i64}, false);
-        active_region_id = region_id++;
-        const auto function_name = "rv64_region_" + std::to_string(active_region_id);
+        const auto built_region_id = region_id++;
+        const auto function_name = "rv64_region_" + std::to_string(built_region_id);
         auto* function = llvm::Function::Create(
                 function_type, llvm::Function::ExternalLinkage, function_name, module.get());
         auto argument = function->arg_begin();
@@ -1214,27 +1241,27 @@ struct Rv64Dbt::Impl {
             }
             throw std::runtime_error("ORC region lookup failed: " + error_text(symbol.takeError()));
         }
-        const auto new_region = symbol->toPtr<RegionFn>();
-        if (region_tracker) {
-            if (auto error = region_tracker->remove()) {
-                llvm::consumeError(std::move(error));
-            }
+        auto compiled = std::make_unique<CompiledRegion>();
+        compiled->id = built_region_id;
+        compiled->scheduler_block = scheduler_block;
+        compiled->function = symbol->toPtr<RegionFn>();
+        compiled->block_starts = std::move(selected_blocks);
+        compiled->tracker = std::move(tracker);
+        compiled->last_used = ++region_use_clock;
+
+        if (regions.size() >= max_cached_regions) {
+            auto oldest = std::min_element(regions.begin(), regions.end(),
+                    [](const auto& left, const auto& right) {
+                        return left->last_used < right->last_used;
+                    });
+            discard_region(oldest);
         }
-        region_tracker = std::move(tracker);
-        region_blocks = std::move(selected_blocks);
-        region = new_region;
-        region_scheduler_block = scheduler_block;
+        regions.push_back(std::move(compiled));
     }
 
     void clear_region() {
-        region = nullptr;
-        region_scheduler_block = false;
-        region_blocks.clear();
-        if (region_tracker) {
-            if (auto error = region_tracker->remove()) {
-                llvm::consumeError(std::move(error));
-            }
-            region_tracker.reset();
+        while (!regions.empty()) {
+            discard_region(regions.begin());
         }
     }
 };
@@ -1275,19 +1302,20 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::StopRequested);
             break;
         }
-        auto found = impl_->cache.find(state.pc);
-        if (found == impl_->cache.end()) {
-            auto decoded = impl_->decode(state);
-            impl_->cache.emplace(state.pc, std::move(decoded));
-        }
-        if (!impl_->region || !impl_->region_blocks.contains(state.pc)
-                || impl_->region_scheduler_block != scheduler_block) {
+        auto* selected_region = impl_->find_region(state.pc, scheduler_block);
+        if (!selected_region) {
+            auto found = impl_->cache.find(state.pc);
+            if (found == impl_->cache.end()) {
+                auto decoded = impl_->decode(state);
+                impl_->cache.emplace(state.pc, std::move(decoded));
+            }
             impl_->rebuild_region(state.pc, scheduler_block);
+            selected_region = impl_->find_region(state.pc, scheduler_block);
         }
-        if (!impl_->region) throw std::runtime_error("native region is not available");
+        if (!selected_region) throw std::runtime_error("native region is not available");
 
         const auto input_pc = state.pc;
-        const auto executed = impl_->region(&state, instruction_count - total);
+        const auto executed = selected_region->function(&state, instruction_count - total);
         if (impl_->trace_regions) {
             const auto reason = static_cast<ExitReason>(state.exit_reason);
             const char* reason_name = "unknown";
@@ -1307,11 +1335,11 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
                     "executed=%llu blocks=%zu reason=%s\n",
-                    static_cast<unsigned long long>(impl_->active_region_id),
+                    static_cast<unsigned long long>(selected_region->id),
                     static_cast<unsigned long long>(input_pc),
                     static_cast<unsigned long long>(state.pc),
                     static_cast<unsigned long long>(executed),
-                    impl_->region_blocks.size(), reason_name);
+                    selected_region->block_starts.size(), reason_name);
         }
         if (state.x[0] != 0) throw std::runtime_error("translation region corrupted x0");
         if (executed > instruction_count - total) {
