@@ -140,7 +140,7 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().setXLEN(R5.XLEN_64);
             final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
             registers[5] = RAM_BASE + 0x100;
-            registers[6] = deliverable ? R5.MSIP_MASK : 0;
+            registers[6] = R5.MSIP_MASK; // Pending is enabled in mie in both cases.
             registers[7] = deliverable ? R5.STATUS_MIE_MASK : 0;
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             board.setRunning(true);
