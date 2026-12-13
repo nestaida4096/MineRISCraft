@@ -600,29 +600,36 @@ int main() try {
             s.x[2]=0x0123456789abcdefULL;
         }
 
-        constexpr std::uint64_t budget=16'384U;
-        constexpr unsigned phase_discovery_runs=45U;
-        constexpr unsigned reuse_runs=45U;
-        constexpr std::uint64_t total_runs=phase_discovery_runs+reuse_runs;
+        constexpr std::uint64_t native_budget=16'384U;
+        constexpr std::uint64_t scheduler_budget=250'000U;
+        constexpr unsigned phase_discovery_intervals=45U;
+        constexpr unsigned reuse_intervals=45U;
+        constexpr std::uint64_t total_intervals=phase_discovery_intervals+reuse_intervals;
+        auto run_scheduler_interval = [&]() {
+            std::uint64_t remaining=scheduler_budget;
+            while (remaining) {
+                const auto slice=std::min(native_budget,remaining);
+                require(dbt.run(s,slice)==slice,
+                        "scheduler/native budget slice retires exact count");
+                remaining-=slice;
+            }
+        };
         const auto builds_before=dbt.region_build_count();
-        for (unsigned run=0;run<phase_discovery_runs;++run) {
-            require(dbt.run(s,budget)==budget,
-                    "non-aligned budget phase discovery retires exact count");
-        }
+        for (unsigned interval=0;interval<phase_discovery_intervals;++interval)
+            run_scheduler_interval();
         const auto builds_after_discovery=dbt.region_build_count();
         require(builds_after_discovery-builds_before==expected_phases,
-                "each reachable budget phase compiles exactly one reusable region");
+                "each reachable scheduler/native budget phase compiles one reusable region");
         require(dbt.cached_region_count()==expected_phases,
-                "resident region count matches the distinct budget phases");
+                "resident region count matches the distinct scheduler/native budget phases");
         require(dbt.cached_blocks()==expected_phases,
                 "decoded block cache stops growing after all budget phases are discovered");
-        for (unsigned run=0;run<reuse_runs;++run) {
-            require(dbt.run(s,budget)==budget,
-                    "non-aligned budget region reuse retires exact count");
+        for (unsigned interval=0;interval<reuse_intervals;++interval) {
+            run_scheduler_interval();
             require(dbt.region_build_count()==builds_after_discovery,
-                    "revisiting known budget phases does not rebuild ORC regions");
+                    "revisiting known scheduler/native budget phases does not rebuild ORC regions");
         }
-        const auto retired=budget*total_runs;
+        const auto retired=scheduler_budget*total_intervals;
         require(s.retired==retired&&s.pc==base,
                 "budget-phase loop preserves exact retired count and final PC");
         const auto loops=retired/program.size();
