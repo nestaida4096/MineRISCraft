@@ -215,8 +215,8 @@ public final class NativeSednaCpuDifferential {
                 require(nativeFault.pc() == RAM_BASE + 0x24,
                         "native guest exception retains the exact faulting PC");
                 require(nativeFault.cause() == 3, "native guest exception reports breakpoint cause");
-                require(nativeFault.instruction() == 0x00100073,
-                        "native guest exception retains the original C.EBREAK instruction");
+                require(nativeFault.instruction() == 0x9002,
+                        "native guest exception retains the original 16-bit C.EBREAK instruction");
             }
 
             require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x100,
