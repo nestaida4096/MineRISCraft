@@ -1223,15 +1223,8 @@ public final class NativeSednaCpuDifferential {
             board.step(5);
 
             if (nativeCpu) {
-                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
-                require(cpu.isNativeEngineAvailable(),
+                require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
                         "native engine initialized over mapped Sedna RAM");
-                final NativeRv64Dbt engine = readNativeEngine(cpu);
-                require(engine.cachedBlockCount() > 0,
-                        "native translations are populated before Sedna cache invalidation");
-                cpu.invalidateCaches();
-                require(engine.cachedBlockCount() == 0,
-                        "Sedna invalidateCaches clears Native translations");
             }
 
             // The interpreter may retire beyond board.step()'s cycle budget when it
@@ -1244,7 +1237,20 @@ public final class NativeSednaCpuDifferential {
             final ByteBuffer replacement = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
             replacement.putInt(0x00700213); // addi x4, x0, 7
             replacement.flip();
-            ram.store(16, replacement);
+            if (nativeCpu) {
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                cpu.withExternalRamWrite(() -> {
+                    try {
+                        ram.store(16, replacement);
+                    } catch (final Exception error) {
+                        throw new IllegalStateException("external guest RAM write failed", error);
+                    }
+                });
+                require(readNativeEngine(cpu).cachedBlockCount() == 0,
+                        "serialized external RAM write invalidates Native translations");
+            } else {
+                ram.store(16, replacement);
+            }
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 16);
             if (nativeCpu) {
                 // Pay the scheduler debt carried by the previous native batch, then
@@ -1257,6 +1263,15 @@ public final class NativeSednaCpuDifferential {
             }
 
             final Snapshot afterPatch = snapshot(board, ram);
+            if (nativeCpu) {
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                final NativeRv64Dbt engine = readNativeEngine(cpu);
+                require(engine.cachedBlockCount() > 0,
+                        "patched Native instruction is translated before explicit cache invalidation");
+                cpu.invalidateCaches();
+                require(engine.cachedBlockCount() == 0,
+                        "Sedna invalidateCaches clears Native translations");
+            }
             require(afterPatch.registers()[4] == 7,
                     "code-patch phase executes the replacement instruction: x4="
                             + afterPatch.registers()[4]);
