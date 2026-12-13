@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(mineriscraft_rv64_dbt LANGUAGES CXX)
 
+# LLVM's exported LLVMSupport target references ZLIB::ZLIB. Resolve the
+# conda-forge dependency before importing LLVM's exported targets.
+find_package(ZLIB REQUIRED)
 find_package(LLVM REQUIRED CONFIG)
 find_package(Threads REQUIRED)
 # The JNI bridge only needs the JNI headers. Requiring the AWT component
