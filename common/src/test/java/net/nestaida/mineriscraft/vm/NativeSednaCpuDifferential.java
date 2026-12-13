@@ -51,6 +51,7 @@ public final class NativeSednaCpuDifferential {
         verifyStopRequestDoesNotPoisonNextNativeRun();
         verifyPendingInterruptDeliveryMatchesInterpreter();
         verifyBreakpointFallsBackToInterpreter();
+        verifyGuestExceptionFallsBackToInterpreter();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -139,6 +140,101 @@ public final class NativeSednaCpuDifferential {
                     "only the native setup and interpreter instruction retire");
             require(engine.instructionsRetired() == 1,
                     "native DBT does not execute through an active breakpoint");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    private static void verifyGuestExceptionFallsBackToInterpreter() throws Exception {
+        final ExceptionSnapshot reference = executeGuestExceptionScenario(false);
+        final ExceptionSnapshot accelerated = executeGuestExceptionScenario(true);
+
+        require(Arrays.equals(reference.registers(), accelerated.registers()),
+                "guest-exception integer registers differ: reference="
+                        + Arrays.toString(reference.registers()) + " native="
+                        + Arrays.toString(accelerated.registers()));
+        require(reference.pc() == accelerated.pc(),
+                "guest-exception PC mismatch: reference=0x" + Long.toHexString(reference.pc())
+                        + " native=0x" + Long.toHexString(accelerated.pc()));
+        require(reference.retired() == accelerated.retired(),
+                "guest-exception minstret mismatch: reference=" + reference.retired()
+                        + " native=" + accelerated.retired());
+        require(reference.mcycle() == accelerated.mcycle(),
+                "guest-exception mcycle mismatch: reference=" + reference.mcycle()
+                        + " native=" + accelerated.mcycle());
+        require(reference.cycleDebt() == accelerated.cycleDebt(),
+                "guest-exception cycleDebt mismatch: reference=" + reference.cycleDebt()
+                        + " native=" + accelerated.cycleDebt());
+        require(accelerated.registers()[1] == 42,
+                "native instruction before the fault remains committed");
+        require(accelerated.registers()[10] == 3,
+                "interpreter trap handler observes breakpoint mcause");
+        require(accelerated.registers()[11] == 0,
+                "interpreter trap handler observes breakpoint mtval");
+        require(accelerated.registers()[12] == RAM_BASE + 0x24,
+                "interpreter trap handler observes the precise faulting PC in mepc");
+        require(accelerated.registers()[13] == 1,
+                "interpreter continues executing after guest exception delivery");
+    }
+
+    private static ExceptionSnapshot executeGuestExceptionScenario(final boolean nativeCpu) throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map guest-exception differential test RAM");
+            final ByteBuffer code = ByteBuffer.allocate(0x110).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
+            code.putInt(0x20, 0x02a00093); // addi x1, x0, 42
+            code.putInt(0x24, 0x00100073); // ebreak
+            code.putInt(0x100, encodeCsrrs(10, 0x342)); // csrrs x10, mcause, x0
+            code.putInt(0x104, encodeCsrrs(11, 0x343)); // csrrs x11, mtval, x0
+            code.putInt(0x108, encodeCsrrs(12, 0x341)); // csrrs x12, mepc, x0
+            code.putInt(0x10c, 0x00100693); // addi x13, x0, 1
+            code.position(0);
+            code.limit(code.capacity());
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[5] = RAM_BASE + 0x100;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+
+            // Configure mtvec through the interpreter before comparing the faulting run.
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
+            board.step(2);
+
+            if (nativeCpu) {
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
+                final NativeRv64Dbt.GuestException fault = readNativeEngine(cpu).guestException();
+                require(fault != null, "native DBT reports the EBREAK guest exception before fallback");
+                require(fault.pc() == RAM_BASE + 0x24,
+                        "native guest exception retains the exact faulting PC");
+                require(fault.cause() == 3, "native guest exception reports breakpoint cause");
+                require(fault.instruction() == 0x00100073,
+                        "native guest exception retains the original EBREAK instruction");
+            }
+
+            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x100,
+                    "Sedna interpreter delivers the native guest exception to mtvec");
+            require(registers[1] == 42,
+                    "instruction before the guest exception commits exactly once");
+
+            for (int i = 0; i < 4; i++) {
+                board.getCpu().getDebugInterface().step();
+            }
+
+            return new ExceptionSnapshot(
+                    registers.clone(),
+                    board.getCpu().getDebugInterface().getProgramCounter(),
+                    board.getCpu().getInstructionsRetired(),
+                    readLongField("mcycle", board.getCpu()),
+                    readIntField("cycleDebt", board.getCpu()));
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
@@ -404,7 +500,7 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
-    private record InterruptSnapshot(long[] registers, long pc, long retired,
+    private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt) {\n    }\n\n    private record InterruptSnapshot(long[] registers, long pc, long retired,
                                      long mcycle, int cycleDebt, int pending) {
     }
 
