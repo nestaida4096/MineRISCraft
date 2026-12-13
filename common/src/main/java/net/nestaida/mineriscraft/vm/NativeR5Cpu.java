@@ -27,6 +27,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private boolean invalidateBeforeNextRun;
     private volatile boolean nativeExecutionActive;
     private long lastCycleLimit = Long.MIN_VALUE;
+    private long nativeRunCount;
+    private long nativeInstructionsRetired;
+    private long interpreterFallbackCount;
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
         super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
@@ -36,11 +39,13 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     @Override
     protected synchronized boolean tryStepNative() {
         if (!isNativePhysicalExecutionAllowed() || hasNativeExecutionBreakpoints()) {
+            interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
         }
 
         if (!ensureNativeEngine()) {
+            interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
         }
@@ -81,6 +86,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         } finally {
             nativeExecutionActive = false;
         }
+        nativeRunCount++;
+        nativeInstructionsRetired += executed;
         for (int i = 1; i < nativeRegisters.length; i++) {
             nativeRegisters[i] = dbt.register(i);
         }
@@ -90,6 +97,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         minstret += executed;
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.GUEST_EXCEPTION) {
+            interpreterFallbackCount++;
             // Do not synthesize traps here. Re-execute the faulting instruction through Sedna,
             // which owns MMIO dispatch, page faults and architectural trap delivery.
             invalidateBeforeNextRun = true;
@@ -101,6 +109,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
+            interpreterFallbackCount++;
             // The Sedna hook contract permits true only after architectural progress. Let
             // Sedna handle the current boundary (including pending-interrupt arbitration)
             // rather than reporting a zero-instruction native step as progress.
@@ -109,6 +118,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         // An untranslated instruction/target must be handled by Sedna at the current PC.
+        interpreterFallbackCount++;
         invalidateBeforeNextRun = true;
         return false;
     }
@@ -174,6 +184,19 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     public boolean isNativeEngineAvailable() {
         return dbt != null;
+    }
+
+    /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
+    public synchronized NativeExecutionMetrics executionMetrics() {
+        final NativeRv64Dbt engine = dbt;
+        return new NativeExecutionMetrics(true, engine != null, nativeRunCount,
+                nativeInstructionsRetired, interpreterFallbackCount,
+                engine == null ? 0 : engine.cachedBlockCount());
+    }
+
+    public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
+                                         long nativeRunCount, long nativeInstructionsRetired,
+                                         long interpreterFallbackCount, long cachedBlockCount) {
     }
 
     /** Visible to the package-local concurrency regression while JNI execution is in flight. */
