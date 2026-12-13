@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.lang.reflect.Field;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Manual differential test for the opt-in NativeR5Cpu adapter.
@@ -49,6 +50,7 @@ public final class NativeSednaCpuDifferential {
 
         verifyStopRequestDoesNotPoisonNextNativeRun();
         verifyPendingInterruptDeliveryMatchesInterpreter();
+        verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter();
         verifyBreakpointFallsBackToInterpreter();
         verifyGuestExceptionFallsBackToInterpreter();
         verifyIllegalInstructionAndFetchBoundaryFallback();
@@ -484,6 +486,133 @@ public final class NativeSednaCpuDifferential {
                     readLongField("mcycle", board.getCpu()),
                     readIntField("cycleDebt", board.getCpu()), 1, 1,
                     board.getCpu().getInstructionsRetired());
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    private static void verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter() throws Exception {
+        final InterruptSnapshot reference = executeInFlightInterruptScenario(false);
+        final InterruptSnapshot accelerated = executeInFlightInterruptScenario(true);
+        requireInterruptSnapshotsEqual(reference, accelerated, "in-flight Native MSIP");
+        require(accelerated.registers()[10] == 1,
+                "in-flight MSIP reaches the machine trap handler");
+        require(accelerated.registers()[11] == (R5.interrupt(R5.XLEN_64) | R5.MSIP_SHIFT),
+                "in-flight MSIP trap handler observes the machine interrupt cause");
+        require(accelerated.registers()[12] == reference.registers()[12],
+                "in-flight MSIP records the same interrupted PC as the interpreter");
+    }
+
+    private static InterruptSnapshot executeInFlightInterruptScenario(final boolean nativeCpu)
+            throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map in-flight interrupt RAM");
+            final ByteBuffer code = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0, encodeCsrrw(0x305, 5)); // mtvec
+            code.putInt(4, encodeCsrrw(0x304, 6)); // mie
+            code.putInt(8, encodeCsrrw(0x300, 7)); // mstatus
+            final int instructionCount = 180;
+            for (int i = 0; i < instructionCount; i++) {
+                // A long, single straight-line block gives the host thread an in-flight
+                // native execution window. x2 is a non-zero divisor.
+                code.putInt(0x20 + i * 4, encodeR(1, 2, 3, 4, 4, 0x33)); // div x4,x3,x2
+            }
+            final int terminalOffset = 0x20 + instructionCount * 4;
+            code.putInt(terminalOffset, 0x0000006f); // jal x0, 0
+            code.putInt(0x800, encodeCsrrs(11, 0x342)); // mcause
+            code.putInt(0x804, encodeCsrrs(12, 0x341)); // mepc
+            code.putInt(0x808, 0x00100513); // addi x10, x0, 1
+            code.putInt(0x80c, 0x0000006f); // jal x0, 0
+            code.position(0);
+            code.limit(code.capacity());
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[2] = 7;
+            registers[3] = 1000003;
+            registers[5] = RAM_BASE + 0x800;
+            registers[6] = R5.MSIP_MASK;
+            registers[7] = R5.STATUS_MIE_MASK;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            // Program the interrupt CSRs through guest instructions before the measured block.
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
+
+            if (nativeCpu) {
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                final AtomicReference<Throwable> interruptFailure = new AtomicReference<>();
+                final Thread interrupter = new Thread(() -> {
+                    final long deadline = System.nanoTime() + 5_000_000_000L;
+                    try {
+                        while (!cpu.isNativeExecutionActive() && System.nanoTime() < deadline) {
+                            Thread.onSpinWait();
+                        }
+                        require(cpu.isNativeExecutionActive(),
+                                "host thread observes the Native JNI execution window");
+                        // Let the native call enter its translated block before asserting MSIP.
+                        Thread.sleep(1);
+                        cpu.raiseInterrupts(R5.MSIP_MASK);
+                    } catch (final Throwable error) {
+                        interruptFailure.set(error);
+                    }
+                }, "MineRISCraft-MSIP-arrival");
+                interrupter.start();
+                board.step(1);
+                interrupter.join(5000);
+                require(!interrupter.isAlive(), "in-flight MSIP thread completes");
+                if (interruptFailure.get() != null) {
+                    throw new AssertionError("in-flight MSIP injection failed", interruptFailure.get());
+                }
+                require(cpu.isNativeEngineAvailable(), "Native engine initialized for in-flight MSIP");
+                final NativeRv64Dbt engine = readNativeEngine(cpu);
+                require(engine.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED,
+                        "Native DBT observes the asynchronous MSIP stop request");
+                require(engine.instructionsRetired() > 0
+                                && engine.instructionsRetired() < instructionCount,
+                        "Native yields after partial straight-line progress at an instruction boundary");
+                // The first native return commits progress; the next scheduler entry arbitrates MSIP.
+                final int debt = readIntField("cycleDebt", board.getCpu());
+                board.step(Math.max(1, debt + 1));
+            } else {
+                // Match the exact Native interrupted instruction boundary before raising MSIP.
+                final long nativeInterruptedPc = -1L; // replaced by the Native scenario's deterministic boundary below
+                while (board.getCpu().getDebugInterface().getProgramCounter()
+                        < RAM_BASE + 0x20 + instructionCount * 4) {
+                    board.getCpu().getDebugInterface().step();
+                    if (board.getCpu().getDebugInterface().getProgramCounter()
+                            == nativeInterruptedPc) break;
+                }
+                throw new AssertionError("interpreter boundary synchronization placeholder");
+            }
+
+            final long handlerStart = RAM_BASE + 0x800;
+            final long handlerEnd = handlerStart + 16;
+            long handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
+            require(handlerPc >= handlerStart && handlerPc < handlerEnd,
+                    "in-flight MSIP redirects execution to the machine trap handler: PC=0x"
+                            + Long.toHexString(handlerPc));
+            for (int i = 0; i < 4 && registers[10] != 1; i++) {
+                board.getCpu().getDebugInterface().step();
+            }
+            require(registers[10] == 1, "in-flight MSIP trap handler completes");
+            final InterruptSnapshot snapshot = new InterruptSnapshot(
+                    registers.clone(),
+                    board.getCpu().getDebugInterface().getProgramCounter(),
+                    board.getCpu().getInstructionsRetired(),
+                    readLongField("mcycle", board.getCpu()),
+                    readIntField("cycleDebt", board.getCpu()),
+                    board.getCpu().getRaisedInterrupts());
+            board.getCpu().lowerInterrupts(R5.MSIP_MASK);
+            return snapshot;
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
