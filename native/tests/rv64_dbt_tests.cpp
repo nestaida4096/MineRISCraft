@@ -56,6 +56,30 @@ int main() try {
     require(dbt.run(s,3)==3&&s.retired==5,"resume partial block");
     require(s.pc==base&&s.x[3]==12&&s.x[4]==5,"partial block resume results");
 
+    // Sedna scheduler mode yields after one decoded guest block, not one instruction.
+    // A basic block containing an operation and a taken branch must retire both.
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00700093U);  // ADDI x1,x0,7
+    emit(ram,4,0x00108463U);  // BEQ x1,x1,+8
+    emit(ram,8,0x00100113U);  // skipped ADDI x2,x0,1
+    emit(ram,12,0x00200113U); // branch target
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run_scheduler_block(s,256)==2&&s.retired==2,
+            "scheduler mode retires operation and terminating branch as one block");
+    require(s.pc==base+12&&s.x[1]==7&&s.x[2]==0,
+            "scheduler mode yields at taken branch target");
+    // The ordinary DBT API still chains blocks and consumes the caller budget.
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,4)==4&&s.retired==4&&s.x[2]==2,
+            "ordinary run retains multi-block region execution");
+
+    // A self-looping JAL must yield after one control-flow block for Sedna.
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0000006fU); // JAL x0,0
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run_scheduler_block(s,256)==1&&s.retired==1&&s.pc==base,
+            "scheduler mode yields from a self-loop after one JAL");
+
     // Stop requests are observed before the next guest instruction.
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     dbt.request_stop(s);
