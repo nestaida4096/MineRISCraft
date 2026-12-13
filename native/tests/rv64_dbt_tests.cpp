@@ -69,6 +69,8 @@ int main() try {
             "scheduler mode retires operation and terminating branch as one block");
     require(s.pc==base+12&&s.x[1]==7&&s.x[2]==0,
             "scheduler mode yields at taken branch target");
+    require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::SchedulerYield),
+            "scheduler mode reports a distinct yield reason");
     // The ordinary DBT API still chains blocks and consumes the caller budget.
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,3)==3&&s.retired==3&&s.x[2]==2,
