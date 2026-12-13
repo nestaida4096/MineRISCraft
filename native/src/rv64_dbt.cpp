@@ -1152,7 +1152,11 @@ std::uint64_t Rv64Dbt::run(CpuState& state, std::uint64_t instruction_count) {
 
     std::uint64_t total = 0;
     while (total < instruction_count && !state.halted) {
-        if (std::atomic_ref<std::uint8_t>(state.stop_requested).load(std::memory_order_acquire) != 0) {
+        // Consume each stop request exactly once. A request racing with this
+        // exchange is either consumed here or remains set for the generated
+        // region's acquire load / the next loop iteration.
+        if (std::atomic_ref<std::uint8_t>(state.stop_requested)
+                    .exchange(0, std::memory_order_acq_rel) != 0) {
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::StopRequested);
             break;
         }
