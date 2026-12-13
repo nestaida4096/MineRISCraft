@@ -595,10 +595,14 @@ public final class NativeSednaCpuDifferential {
                 // Match the exact Native interrupted instruction boundary with interpreter
                 // single-steps, then inject MSIP at that same architectural PC.
                 final long targetPc = inFlightInterruptPc;
+                // The scheduler block may finish the final DIV and observe MSIP
+                // at the following terminal JAL boundary. That PC is valid too: the
+                // interrupt is taken before the terminal instruction executes.
                 require(targetPc >= RAM_BASE + 0x20
-                                && targetPc < RAM_BASE + 0x20 + instructionCount * 4,
+                                && targetPc <= RAM_BASE + terminalOffset,
                         "interpreter receives a valid Native interrupted-PC target: mepc=0x"
                                 + Long.toHexString(targetPc)
+                                + ", terminal PC=0x" + Long.toHexString(RAM_BASE + terminalOffset)
                                 + ", handler PC=0x"
                                 + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter()));
                 while (board.getCpu().getDebugInterface().getProgramCounter() < targetPc) {
