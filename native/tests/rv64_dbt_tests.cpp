@@ -531,6 +531,46 @@ int main() try {
             "self-modifying code updated guest RAM bytes");
 
 
+    // Ordinary RAM stores remain in the generated region while each store
+    // still advances the shared LR/SC reservation epoch.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00108093U); // ADDI x1,x1,1
+    emit(ram,4,0x00153023U); // SD x1,0(x10)
+    emit(ram,8,0xffff8f93U); // ADDI x31,x31,-1
+    auto encode_bne = [](unsigned rs1, unsigned rs2, int offset) {
+        const auto value=static_cast<std::uint32_t>(offset)&0x1fffU;
+        return (((value>>12U)&1U)<<31U) | (((value>>5U)&0x3fU)<<25U)
+                | (rs2<<20U) | (rs1<<15U) | (1U<<12U)
+                | (((value>>1U)&0xfU)<<8U) | (((value>>11U)&1U)<<7U) | 0x63U;
+    };
+    emit(ram,12,encode_bne(31,0,-12)); // BNE x31,x0,-12
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[10]=base+256;s.x[31]=1000;
+    require(dbt.run(s,4000)==4000&&s.retired==4000,
+            "ordinary data-store loop retires exact instruction budget");
+    require(s.x[1]==1000&&s.x[31]==0&&s.pc==base+16,
+            "ordinary data-store loop architectural register state");
+    require(ram[256]==0xe8&&ram[257]==0x03
+            &&s.memory_write_size==0
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::BudgetExhausted),
+            "ordinary data stores stay in JIT and commit final RAM value");
+
+    // A native data store invalidates an LR/SC reservation even when it does
+    // not overlap the reserved word or translated instruction bytes.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_atomic(0x02,0,1,3,3)); // LR.D x3,(x1)
+    emit(ram,4,0x00253023U);             // SD x2,0(x10)
+    emit(ram,8,enc_atomic(0x03,4,1,3,5)); // SC.D x5,x4,(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=base+128;s.x[2]=0x55;s.x[4]=0x1234;s.x[10]=base+256;
+    require(dbt.run(s,3)==3&&s.x[5]==1&&s.reservation_valid==0,
+            "native ordinary store invalidates an outstanding LR/SC reservation");
+    require(ram[256]==0x55&&ram[128]==0,
+            "non-overlapping native store commits while SC fails");
+
     // FENCE is accepted as an ordering point for the coherent RAM-only backend.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
