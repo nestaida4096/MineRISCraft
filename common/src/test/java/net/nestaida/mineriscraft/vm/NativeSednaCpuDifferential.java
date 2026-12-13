@@ -142,8 +142,9 @@ public final class NativeSednaCpuDifferential {
                 require(metrics.interpreterFallbackCount() > 0
                                 && metrics.fallbackRate() > 0.0 && metrics.fallbackRate() <= 1.0,
                         "MineRISCraft VM reports MMIO interpreter fallback rate");
-                require(metrics.peakCachedBlockCount() >= metrics.cachedBlockCount(),
-                        "Native translation cache peak is not below its current size");
+                require(metrics.peakCachedBlockCount() > 0
+                                && metrics.peakCachedBlockCount() >= metrics.cachedBlockCount(),
+                        "Native translation cache growth and peak size are observable");
                 require(vm.generalRegisters()[3] == 7,
                         "Native execution resumes after MMIO interpreter fallback");
             }
