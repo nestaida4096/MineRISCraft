@@ -399,6 +399,7 @@ struct Rv64Dbt::Impl {
         std::uint64_t fault_value{};
         std::uint32_t fault_instruction{};
         std::uint32_t exception_cause{};
+        bool interpreter_required{};
     };
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
@@ -471,6 +472,16 @@ struct Rv64Dbt::Impl {
                     block.fault=true; block.fault_pc=pc; block.fault_value=pc;
                     block.fault_instruction=half; block.exception_cause=1; break;
                 }
+            }
+            // SYSTEM instructions require Sedna's complete CSR, privilege, trap,
+            // and MMU state. Do not misreport a legal-but-unsupported CSR/MRET/SRET/
+            // WFI/SFENCE.VMA as an illegal-instruction exception in the DBT.
+            // Stop before the instruction so the platform interpreter can decide
+            // whether it is legal in the current architectural state.
+            if ((ins & 0x7fU) == 0x73U && ins != 0x00100073U) {
+                block.interpreter_required = true;
+                block.fault_pc = pc;
+                break;
             }
             if(!valid_encoding(ins)) {
                 block.fault=true; block.fault_pc=pc; block.fault_value=raw;
@@ -1026,7 +1037,12 @@ struct Rv64Dbt::Impl {
                 builder.CreateStore(ci(guest_pc), pc_slot);
             }
 
-            if (!terminated && block.fault) {
+            if (!terminated && block.interpreter_required) {
+                builder.CreateStore(constant(builder, block.fault_pc), pc_slot);
+                builder.CreateStore(llvm::ConstantInt::get(i32,
+                        static_cast<std::uint32_t>(ExitReason::InterpreterRequired)), exit_reason_slot);
+                builder.CreateBr(exit);
+            } else if (!terminated && block.fault) {
                 builder.CreateStore(constant(builder, block.fault_pc), pc_slot);
                 auto* executed_at_fault = builder.CreateLoad(i64, executed_slot);
                 auto* within_budget = builder.CreateICmpULT(executed_at_fault, budget);
@@ -1236,6 +1252,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                 case ExitReason::Fence: reason_name = "fence"; break;
                 case ExitReason::Atomic: reason_name = "atomic"; break;
                 case ExitReason::SchedulerYield: reason_name = "scheduler-yield"; break;
+                case ExitReason::InterpreterRequired: reason_name = "interpreter-required"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
@@ -1251,7 +1268,8 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("translation region exceeded instruction budget");
         }
         total += executed;
-        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)) {
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)
+                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)) {
             break;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::Atomic)) {
