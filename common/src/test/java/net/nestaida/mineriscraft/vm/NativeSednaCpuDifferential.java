@@ -572,6 +572,7 @@ public final class NativeSednaCpuDifferential {
                     }
                 }, "MineRISCraft-MSIP-arrival");
                 interrupter.start();
+                final long nativeStartRetired = board.getCpu().getInstructionsRetired();
                 board.step(1);
                 interrupter.join(5000);
                 require(!interrupter.isAlive(), "in-flight MSIP thread completes");
@@ -586,7 +587,12 @@ public final class NativeSednaCpuDifferential {
                 // execution preserves partial architectural progress. At this Java boundary,
                 // also accept a request that wins the final JNI-entry race and is consumed
                 // before the first guest instruction; both cases must return precisely.
-                inFlightNativeInstructionsRetired = engine.instructionsRetired();
+                // The DBT state reports the most recent JNI invocation only. Sedna may
+                // invoke the hook again at the same scheduler boundary to consume a late stop
+                // request, replacing that per-call count with zero. Its architectural minstret
+                // delta across this board.step is cumulative for the whole scheduler entry.
+                inFlightNativeInstructionsRetired =
+                        board.getCpu().getInstructionsRetired() - nativeStartRetired;
                 require(inFlightNativeInstructionsRetired < instructionCount + 2,
                         "Native stop request prevents unbounded straight-line execution");
                 // Capture the interrupted guest PC before the next scheduler entry.
