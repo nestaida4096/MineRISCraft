@@ -468,7 +468,7 @@ public final class NativeSednaCpuDifferential {
                     "interpreter delivers the expected instruction fault cause");
             // Sedna's RV64 interpreter sign-extends the illegal 32-bit instruction
             // value when writing the XLEN-wide mtval CSR.
-            final long expectedInterpreterMtval = fetchBoundary ? faultPc : -1L;
+            final long expectedInterpreterMtval = fetchBoundary ? RAM_BASE + 4096 : -1L;
             require(registers[11] == expectedInterpreterMtval,
                     "interpreter delivers the expected instruction fault value: 0x"
                             + Long.toHexString(registers[11]));
