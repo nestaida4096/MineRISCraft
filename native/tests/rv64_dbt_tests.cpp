@@ -70,6 +70,16 @@ int main() try {
     require(ram[128]==0xf0&&ram[135]==0x12,
             "SC.D after code-only invalidation commits the stored value");
 
+    // Restore the arithmetic program after the LR/SC fixture overwrote RAM.
+    // This is an external guest-memory update, so invalidate translations as well.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00500093U);  // ADDI x1,x0,5
+    emit(ram,4,0x00700113U);  // ADDI x2,x0,7
+    emit(ram,8,0x002081b3U);  // ADD x3,x1,x2
+    emit(ram,12,0x40218233U); // SUB x4,x3,x2
+    emit(ram,16,0xff1ff06fU); // JAL x0,-16
+
     // A budget may end in the middle of a translated block without overshooting.
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,2)==2&&s.retired==2,"partial block budget count");
