@@ -66,6 +66,21 @@ int main() try {
     require(dbt.run(s,1)==1&&s.retired==1&&s.pc==base+4,
             "execution resumes without an external clear after consumed stop");
 
+    // Repeated run-boundary requests must each be consumed once and must not
+    // poison the following native run.
+    for (unsigned iteration = 0; iteration < 64; ++iteration) {
+        s.pc = base;
+        const auto retired_before_stop = s.retired;
+        dbt.request_stop(s);
+        require(dbt.run(s,1)==0&&s.retired==retired_before_stop&&s.pc==base,
+                "repeated run-boundary stop is precise");
+        require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
+                "repeated run-boundary stop reason");
+        require(s.stop_requested==0,"repeated run-boundary stop is consumed once");
+        require(dbt.run(s,1)==1&&s.retired==retired_before_stop+1&&s.pc==base+4,
+                "native run resumes after each consumed boundary stop");
+    }
+
     // Range invalidation removes a block when any byte of its instruction span is written.
     dbt.invalidate_all();
     s.pc=base; // Invalidate bytes inside the block that is about to be translated.
