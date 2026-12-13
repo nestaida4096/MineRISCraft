@@ -25,19 +25,28 @@ if(WIN32)
         message(FATAL_ERROR "diaguids.lib was not found under DIA_SDK_LIB_DIR='${DIA_SDK_LIB_DIR}'.")
     endif()
     get_property(_llvm_imported_targets DIRECTORY PROPERTY IMPORTED_TARGETS)
+    set(_llvm_link_properties
+        INTERFACE_LINK_LIBRARIES
+        IMPORTED_LINK_INTERFACE_LIBRARIES
+        IMPORTED_LINK_INTERFACE_LIBRARIES_RELEASE
+        IMPORTED_LINK_INTERFACE_LIBRARIES_RELWITHDEBINFO
+        IMPORTED_LINK_INTERFACE_LIBRARIES_MINSIZEREL
+        IMPORTED_LINK_INTERFACE_LIBRARIES_DEBUG)
     foreach(_llvm_target IN LISTS _llvm_imported_targets)
-        get_target_property(_llvm_links ${_llvm_target} INTERFACE_LINK_LIBRARIES)
-        if(_llvm_links)
-            string(REPLACE "\\DIA SDK\\lib\\amd64\\diaguids.lib"
-                "${MINERISCRAFT_DIA_GUIDS_LIBRARY}" _llvm_links_fixed "${_llvm_links}")
-            string(REPLACE "/DIA SDK/lib/amd64/diaguids.lib"
-                "${MINERISCRAFT_DIA_GUIDS_LIBRARY}" _llvm_links_fixed "${_llvm_links_fixed}")
-            if(NOT _llvm_links_fixed STREQUAL _llvm_links)
-                set_property(TARGET ${_llvm_target} PROPERTY
-                    INTERFACE_LINK_LIBRARIES "${_llvm_links_fixed}")
-                message(STATUS "Repaired stale DIA SDK dependency on ${_llvm_target}: ${MINERISCRAFT_DIA_GUIDS_LIBRARY}")
+        foreach(_link_property IN LISTS _llvm_link_properties)
+            get_target_property(_llvm_links \${_llvm_target} \${_link_property})
+            if(_llvm_links)
+                string(REPLACE "\\DIA SDK\\lib\\amd64\\diaguids.lib"
+                    "\${MINERISCRAFT_DIA_GUIDS_LIBRARY}" _llvm_links_fixed "\${_llvm_links}")
+                string(REPLACE "/DIA SDK/lib/amd64/diaguids.lib"
+                    "\${MINERISCRAFT_DIA_GUIDS_LIBRARY}" _llvm_links_fixed "\${_llvm_links_fixed}")
+                if(NOT _llvm_links_fixed STREQUAL _llvm_links)
+                    set_property(TARGET \${_llvm_target} PROPERTY
+                        \${_link_property} "\${_llvm_links_fixed}")
+                    message(STATUS "Repaired stale DIA SDK dependency on \${_llvm_target} (\${_link_property}): \${MINERISCRAFT_DIA_GUIDS_LIBRARY}")
+                endif()
             endif()
-        endif()
+        endforeach()
     endforeach()
 endif()
 if(LLVM_PACKAGE_VERSION VERSION_LESS 18)
