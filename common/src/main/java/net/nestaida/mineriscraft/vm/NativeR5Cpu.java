@@ -170,9 +170,15 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         } finally {
             // Debugger writes bypass guest instruction stores. Serialize them with
             // tryStepNative() and invalidate both translated code and LR/SC reservations.
-            if (dbt != null) {
-                dbt.invalidateAllCode();
-            }
+            invalidateReservation();
+        }
+    }
+
+    @Override
+    public synchronized void invalidateReservation() {
+        super.invalidateReservation();
+        if (dbt != null) {
+            dbt.invalidateAllCode();
         }
     }
 
@@ -194,9 +200,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         try {
             writer.run();
         } finally {
-            if (dbt != null) {
-                dbt.invalidateAllCode();
-            }
+            invalidateReservation();
         }
     }
 
