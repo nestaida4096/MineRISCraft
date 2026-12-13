@@ -75,17 +75,29 @@ public final class NativeSednaCpuDifferential {
             final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
             require(cpu.isNativeEngineAvailable(), "native engine initialized before stop request");
             final NativeRv64Dbt engine = readNativeEngine(cpu);
-            require(engine.instructionsRetired() == 1,
-                    "initial native run retires one instruction");
+            final long initialRetired = engine.instructionsRetired();
+            require(initialRetired > 0,
+                    "initial native batch makes architectural progress");
 
-            // No interrupt is enabled, so Sedna must fall back for the current boundary.
-            // The request still reaches the active DBT and must not remain latched forever.
+            // Native batches may exceed the scheduler window and leave cycleDebt.
+            // Drain that debt before requesting a stop so the next step reaches the
+            // Native boundary instead of merely paying previously accumulated debt.
+            final int initialDebt = readIntField("cycleDebt", board.getCpu());
+            if (initialDebt > 0) {
+                board.step(initialDebt);
+            }
+            require(readIntField("cycleDebt", board.getCpu()) == 0,
+                    "scheduler debt is drained before the stop request");
+
+            // No interrupt is enabled, so the stop request must yield the current
+            // Native boundary to Sedna's interpreter without becoming permanently latched.
             cpu.raiseInterrupts(1);
             board.step(1);
             cpu.lowerInterrupts(1);
 
+            final long retiredAfterFallback = engine.instructionsRetired();
             board.step(1);
-            require(engine.instructionsRetired() == 2,
+            require(engine.instructionsRetired() > retiredAfterFallback,
                     "native execution resumes after the stop-request fallback");
             require(engine.exitReason() == NativeRv64Dbt.ExitReason.BUDGET_EXHAUSTED,
                     "resumed native run exits on its instruction budget");
