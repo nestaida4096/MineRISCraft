@@ -55,6 +55,7 @@ public final class NativeSednaCpuDifferential {
                 "native executes the patched instruction within its batch");
 
         verifyStopRequestDoesNotPoisonNextNativeRun();
+        verifyCpuResetClearsSchedulerDebt();
         verifyPendingInterruptDeliveryMatchesInterpreter();
         verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter();
         verifyBreakpointFallsBackToInterpreter();
@@ -816,6 +817,16 @@ public final class NativeSednaCpuDifferential {
         long value() {
             return value;
         }
+    }
+
+    private static void verifyCpuResetClearsSchedulerDebt() {
+        final R5Board board = new R5Board();
+        writeIntField("cycleDebt", board.getCpu(), 17);
+        board.getCpu().reset(true, RAM_BASE);
+        require(readIntField("cycleDebt", board.getCpu()) == 0,
+                "hard CPU reset clears pending scheduler cycle debt");
+        require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE,
+                "hard CPU reset applies the requested reset PC");
     }
 
     private static void verifyStopRequestDoesNotPoisonNextNativeRun() throws Exception {
@@ -2068,6 +2079,16 @@ public final class NativeSednaCpuDifferential {
             return field.getLong(target);
         } catch (final ReflectiveOperationException error) {
             throw new AssertionError("Unable to inspect Sedna " + name, error);
+        }
+    }
+
+    private static void writeIntField(final String name, final Object target, final int value) {
+        try {
+            final Field field = R5CPUBase.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setInt(target, value);
+        } catch (final ReflectiveOperationException error) {
+            throw new AssertionError("Unable to update Sedna " + name, error);
         }
     }
 
