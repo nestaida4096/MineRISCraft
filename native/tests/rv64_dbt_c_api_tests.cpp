@@ -56,7 +56,7 @@ int main() try {
             && state.exit_reason == 9, "C ABI scheduler block yield reason");
     require(mcrv64_dbt_cached_blocks(dbt) == 2, "C ABI caches both decoded block entries");
     mcrv64_dbt_invalidate_range(dbt, base + 1, 1);
-    require(mcrv64_dbt_cached_blocks(dbt) == 0, "C ABI range invalidation");
+    require(mcrv64_dbt_cached_blocks(dbt) == 1, "C ABI range invalidation preserves non-overlapping translation");
 
     // External RAM writers must notify the DBT before executing changed code.
     state.pc = base;
@@ -67,8 +67,8 @@ int main() try {
             "C ABI cache original instruction before host rewrite");
     ram[0] = 0x93; ram[1] = 0x00; ram[2] = 0x90; ram[3] = 0x00; // ADDI x1,x0,9
     mcrv64_dbt_invalidate_range(dbt, base, 4);
-    require(mcrv64_dbt_cached_blocks(dbt) == 0,
-            "C ABI external write clears overlapping translation");
+    require(mcrv64_dbt_cached_blocks(dbt) == 1,
+            "C ABI external write preserves non-overlapping translation");
     state.pc = base;
     status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));
     require(status == 0 && executed == 1 && state.x[1] == 9,
