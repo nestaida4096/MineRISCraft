@@ -86,8 +86,9 @@ public final class NativeSednaCpuDifferential {
      * Native translation executable on the next tick.
      */
     private static void verifyDmaCodeWriteInvalidatesNativeTranslations() throws Exception {
-        final PhysicalMemory ram = Memory.create(4096);
         final R5Board board = new R5Board(NativeR5Cpu::new);
+        final CoherentPhysicalMemory ram =
+                new CoherentPhysicalMemory(Memory.create(4096), board.getCpu());
         try {
             require(board.addDevice(RAM_BASE, ram), "map DMA coherence RAM");
             final ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
@@ -105,6 +106,8 @@ public final class NativeSednaCpuDifferential {
             require(cpu.isNativeEngineAvailable(), "Native engine initialized for DMA coherence test");
             require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 1,
                     "initial translated code writes a0=1");
+            require(cpu.executionMetrics().cachedBlockCount() > 0,
+                    "coherent RAM retains its first Native translation across the scheduler boundary");
 
             // Native now obeys the exact Sedna scheduler budget. The first one-cycle
             // step retires only ADDI, leaving PC at the loop's JAL. Retire that JAL in
@@ -114,6 +117,8 @@ public final class NativeSednaCpuDifferential {
                     "scheduler slice returns to the code address before the DMA write");
             require(readIntField("cycleDebt", board.getCpu()) == 0,
                     "exact Native scheduler budget leaves no cycle debt");
+            require(cpu.executionMetrics().cachedBlockCount() > 0,
+                    "Native translations are reused across consecutive scheduler windows");
 
             // This is the same physical-memory write route used by VirtIO descriptor chains.
             final ByteBuffer dmaCode = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
@@ -121,6 +126,8 @@ public final class NativeSednaCpuDifferential {
             dmaCode.flip();
             // VirtIO DescriptorChain.put(ByteBuffer) uses this exact bulk-copy path.
             MemoryMaps.store(board.getMemoryMap(), RAM_BASE, dmaCode);
+            require(cpu.executionMetrics().cachedBlockCount() == 0,
+                    "coherent DMA write explicitly invalidates the Native translation cache");
             board.step(1);
 
             require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 2,
