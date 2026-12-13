@@ -204,7 +204,11 @@ public final class NativeSednaCpuDifferential {
             // Configure mtvec through the interpreter before comparing the faulting run.
             board.getCpu().getDebugInterface().step();
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
-            board.step(2);
+            // Debug single-step exactly the ADDI and C.EBREAK. board.step(2) advances
+            // machine cycles and may continue through the trap handler into the next
+            // unmapped/zero-filled instruction, overwriting the original trap CSRs.
+            board.getCpu().getDebugInterface().step();
+            board.getCpu().getDebugInterface().step();
 
             NativeRv64Dbt.GuestException nativeFault = null;
             if (nativeCpu) {
