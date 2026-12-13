@@ -258,7 +258,8 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.hasNetworkDevice(),
                 vm.hasKeyboardDevice(),
                 vm.hasFramebufferDevice(),
-                vm.hasAudioDevice()));
+                vm.hasAudioDevice(),
+                vm.nativeExecutionMetrics()));
     }
 
     public synchronized Optional<SednaVm.ExecutionSnapshot> getExecutionSnapshot(UUID guestId) {
@@ -509,7 +510,8 @@ public final class VmRuntimeManager implements AutoCloseable {
                             SednaVm.ExecutionMetrics executionMetrics,
                             boolean firmwareInstalled, boolean isoAttached,
                             boolean networkAttached, boolean keyboardAttached,
-                            boolean framebufferAttached, boolean audioAttached) {
+                            boolean framebufferAttached, boolean audioAttached,
+                            NativeR5Cpu.NativeExecutionMetrics nativeExecutionMetrics) {
     }
 
     private record RunningGuest(VmReservationManager.Reservation reservation, SednaVm vm,
