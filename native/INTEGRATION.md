@@ -120,9 +120,16 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
 The C ABI does not own guest RAM. Calls sharing the same RAM pointer are serialized by a per-RAM execution lock, giving the current atomic-instruction implementation a single total order. This is not parallel multi-hart execution. LR/SC reservation state is carried in CpuState across calls, and ordinary CPU stores plus explicit range or full invalidations invalidate reservations for that RAM backing. The caller guarantees that the RAM pointer is
 valid and stable during run. The DBT caches decoded instruction bytes and native code. Translated CPU stores
 are checked automatically after the JIT region returns; overlapping blocks are
-invalidated before execution resumes. Direct C ABI users must call
-invalidate_range(address, size) or invalidate_all() after external writes.
-NativeR5Cpu uses scheduler-boundary full invalidation for sequential writes.
+invalidated before execution resumes. FENCE.I clears instruction translations
+without clearing LR/SC reservations. Misaligned ordinary loads/stores leave the
+native path with precise load/store-misaligned metadata so Sedna can apply the
+platform's execution-environment policy; the DBT does not force byte-wise
+unaligned behavior. Out-of-range and cross-end accesses similarly return to
+Sedna rather than touching memory beyond the borrowed RAM span. Direct C ABI
+users must call invalidate_range(address, size) or invalidate_all() after
+external writes. NativeR5Cpu uses scheduler-boundary full invalidation for
+sequential device/host writes, and Sedna invalidateCaches() also clears Native
+translations.
 
 The current adapter uses scheduler-boundary full invalidation as a conservative
 interim measure. A future adapter should centralize write notification at the
