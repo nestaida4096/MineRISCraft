@@ -238,7 +238,12 @@ public final class SednaVmParityBenchmark {
             }
         }
         if ("--memory".equals(workload)) {
-            byte[] stored = vm.debugInterface().loadDebug(BASE + 0x1000L, Long.BYTES);
+            byte[] stored;
+            try {
+                stored = vm.debugInterface().loadDebug(BASE + 0x1000L, Long.BYTES);
+            } catch (Exception exception) {
+                throw new IllegalStateException("Could not inspect benchmark RAM side effect.", exception);
+            }
             long memoryWord = 0L;
             for (int i = 0; i < stored.length; i++) memoryWord |= (stored[i] & 0xffL) << (i * 8);
             if (memoryWord != total / 6L) {
