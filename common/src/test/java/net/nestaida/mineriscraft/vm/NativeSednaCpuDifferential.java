@@ -539,7 +539,7 @@ public final class NativeSednaCpuDifferential {
                                                               final R5Board nativeBoard,
                                                               final PhysicalMemory referenceRam,
                                                               final PhysicalMemory nativeRam,
-                                                              final String scenario) {
+                                                              final String scenario) throws Exception {
         final long[] reference = referenceBoard.getCpu().getDebugInterface()
                 .getGeneralRegisters().clone();
         final long[] accelerated = nativeBoard.getCpu().getDebugInterface()
