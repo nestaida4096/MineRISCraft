@@ -65,6 +65,7 @@ public final class NativeSednaCpuDifferential {
         verifyDmaCodeWriteInvalidatesNativeTranslations();
         verifyDebuggerMemoryWriteInvalidatesNativeTranslations();
         verifyMisalignedRamAccessFallsBackToInterpreter();
+        verifyOutOfRangeRamLoadFallsBackToInterpreter();
         verifyNonContiguousMemoryFallback();
         verifySednaVmOptInDiagnostics();
 
@@ -222,6 +223,85 @@ public final class NativeSednaCpuDifferential {
             }
             referenceRam.close();
             nativeRam.close();
+        }
+    }
+
+    /** A native RAM-end data fault must be re-executed by Sedna for precise trap delivery. */
+    private static void verifyOutOfRangeRamLoadFallsBackToInterpreter() throws Exception {
+        final ExceptionSnapshot reference = executeOutOfRangeRamLoadScenario(false);
+        final ExceptionSnapshot accelerated = executeOutOfRangeRamLoadScenario(true);
+        require(Arrays.equals(reference.registers(), accelerated.registers()),
+                "RAM-end load fallback preserves the complete interpreter architectural state");
+        require(reference.pc() == accelerated.pc(),
+                "RAM-end load fallback reaches the same trap-handler PC");
+        require(reference.registers()[10] == 5,
+                "RAM-end load is delivered as a load access fault");
+        require(reference.registers()[11] == RAM_BASE + 4096,
+                "interpreter reports the first unmapped byte in mtval");
+        require(reference.registers()[12] == RAM_BASE + 0x20,
+                "RAM-end load trap retains the faulting instruction PC");
+        require(reference.registers()[13] == 1,
+                "interpreter trap handler completes after the RAM-end load fault");
+    }
+
+    private static ExceptionSnapshot executeOutOfRangeRamLoadScenario(final boolean nativeCpu)
+            throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map RAM-end load test memory");
+            final ByteBuffer code = ByteBuffer.allocate(0x114).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
+            code.putInt(0x20, 0x0000b103); // ld x2,0(x1): spans beyond mapped RAM
+            code.putInt(0x24, 0x0000006f); // jal zero,0
+            code.putInt(0x100, encodeCsrrs(10, 0x342)); // read mcause
+            code.putInt(0x104, encodeCsrrs(11, 0x343)); // read mtval
+            code.putInt(0x108, encodeCsrrs(12, 0x341)); // read mepc
+            code.putInt(0x10c, 0x00100693); // addi x13, x0, 1
+            code.putInt(0x110, 0x0000006f); // jal zero,0
+            code.position(0);
+            code.limit(code.capacity());
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            registers[5] = RAM_BASE + 0x100;
+            registers[1] = RAM_BASE + 4092;
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.getCpu().getDebugInterface().step(); // configure mtvec through Sedna
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
+
+            if (nativeCpu) {
+                board.step(1); // Native detects the range fault, Sedna delivers the architectural trap.
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                require(cpu.isNativeEngineAvailable(),
+                        "Native engine initialized before RAM-end data fallback");
+                final NativeRv64Dbt.GuestException fault = readNativeEngine(cpu).guestException();
+                require(fault != null && fault.cause() == 5,
+                        "Native reports a precise load access fault at the RAM boundary");
+                require(fault.pc() == RAM_BASE + 0x20 && fault.value() == RAM_BASE + 4092,
+                        "Native retains the original load PC and effective address");
+            } else {
+                board.getCpu().getDebugInterface().step();
+            }
+
+            for (int i = 0; i < 5 && registers[13] != 1; i++) {
+                board.getCpu().getDebugInterface().step();
+            }
+            require(registers[13] == 1,
+                    "interpreter trap handler completes after RAM-end load fallback");
+            return new ExceptionSnapshot(registers.clone(),
+                    board.getCpu().getDebugInterface().getProgramCounter(),
+                    board.getCpu().getInstructionsRetired(),
+                    readLongField("mcycle", board.getCpu()),
+                    readIntField("cycleDebt", board.getCpu()), 1, 1,
+                    board.getCpu().getInstructionsRetired());
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
         }
     }
 
