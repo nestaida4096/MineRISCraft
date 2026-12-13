@@ -16,6 +16,9 @@ class VmRuntimeManagerTest {
             assertEquals(1, manager.activeCount());
             assertEquals(16, manager.reservedRamMiB());
             assertTrue(manager.getVm(handle.id()).orElseThrow().hasNetworkDevice());
+            assertFalse(manager.getGuestInfo(handle.id()).orElseThrow()
+                    .nativeExecutionMetrics().optInEnabled(),
+                    "runtime diagnostics report the interpreter as the default engine");
 
             SednaVm vm = manager.getVm(handle.id()).orElseThrow();
             vm.writePhysicalMemory(SednaVm.RAM_BASE,
