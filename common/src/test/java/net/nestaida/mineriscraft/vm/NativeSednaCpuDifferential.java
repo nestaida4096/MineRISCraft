@@ -155,6 +155,19 @@ public final class NativeSednaCpuDifferential {
                 board.setRunning(true);
                 board.step(1);
 
+                require(registers[2] == 1L,
+                        "LR.D must retire and load the initial value before DMA (nativeCpu="
+                                + nativeCpu + ", pc=0x"
+                                + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter())
+                                + ", retired=" + board.getCpu().getInstructionsRetired() + ")");
+                require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 4,
+                        "one scheduler cycle must stop after LR.D (nativeCpu=" + nativeCpu
+                                + ", pc=0x" + Long.toHexString(
+                                board.getCpu().getDebugInterface().getProgramCounter()) + ")");
+                require(readLongField("reservation_set", board.getCpu()) == RAM_BASE + 0x800,
+                        "LR.D must establish the expected reservation before DMA (nativeCpu="
+                                + nativeCpu + ")");
+
                 if (nativeCpu) {
                     require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
                             "Native engine initializes before DMA reservation test");
@@ -164,11 +177,18 @@ public final class NativeSednaCpuDifferential {
                 dma.putLong(0x8877665544332211L).flip();
                 // This is the MemoryMaps bulk-copy path used by VirtIO DescriptorChain.put().
                 MemoryMaps.store(board.getMemoryMap(), RAM_BASE + 0x800, dma);
+                require(readLongField("reservation_set", board.getCpu()) == -1L,
+                        "MemoryMaps DMA write must clear the reservation before guest resumes "
+                                + "(nativeCpu=" + nativeCpu + ")");
                 board.step(1);
 
+                require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 8,
+                        "one scheduler cycle must retire SC.D after DMA (nativeCpu=" + nativeCpu
+                                + ", pc=0x" + Long.toHexString(
+                                board.getCpu().getDebugInterface().getProgramCounter()) + ")");
                 require(registers[3] == 1L,
                         "DMA invalidates the LR/SC reservation before SC.D (nativeCpu="
-                                + nativeCpu + ")");
+                                + nativeCpu + ", scResult=" + registers[3] + ")");
                 require(ram.load(0x800, 3) == 0x8877665544332211L,
                         "DMA data remains visible after the failed SC.D (nativeCpu="
                                 + nativeCpu + ")");
