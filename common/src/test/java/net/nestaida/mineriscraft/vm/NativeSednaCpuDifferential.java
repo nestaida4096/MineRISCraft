@@ -624,8 +624,8 @@ public final class NativeSednaCpuDifferential {
     private static void verifyPrivilegeAndSv39InterpreterHandoff() throws Exception {
         final PrivilegeSnapshot reference = runPrivilegeAndSv39Scenario(false);
         final PrivilegeSnapshot accelerated = runPrivilegeAndSv39Scenario(true);
-        requireRegistersEqual(reference.registers(), accelerated.registers(),
-                "Sv39 S/U privilege-transition architectural registers");
+        require(Arrays.equals(reference.registers(), accelerated.registers()),
+                "Sv39 S/U privilege-transition integer registers differ");
         require(reference.pc() == accelerated.pc(),
                 "Sv39 privilege-transition PC differs: reference=0x"
                         + Long.toHexString(reference.pc()) + " native=0x"
@@ -671,10 +671,10 @@ public final class NativeSednaCpuDifferential {
             pte.putLong((0x80003L << 10) | 0x1L).flip();
             ram.store(0x2000, pte);
             pte.clear();
-            pte.putLong((0x80004L << 10) | 0xcfL).flip();
+            pte.putLong((0x80004L << 10) | 0x4bL).flip();
             ram.store(0x3000, pte);
             pte.clear();
-            pte.putLong((0x80005L << 10) | 0xdfL).flip();
+            pte.putLong((0x80005L << 10) | 0x5bL).flip();
             ram.store(0x3008, pte);
 
             final ByteBuffer boot = ByteBuffer.allocate(0x100).order(ByteOrder.LITTLE_ENDIAN);
