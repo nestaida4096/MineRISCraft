@@ -41,6 +41,7 @@ jobs:
           create-args: >-
             -c conda-forge
             llvmdev=22.1.8
+            zlib
 
       - name: Locate LLVM development package
         shell: pwsh
@@ -71,7 +72,7 @@ jobs:
       - name: Configure Windows x64 Native DBT
         shell: pwsh
         run: |
-          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR"
+          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Native DLLs and C++ tests
