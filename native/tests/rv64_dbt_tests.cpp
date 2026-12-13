@@ -58,11 +58,13 @@ int main() try {
 
     // Stop requests are observed before the next guest instruction.
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    s.stop_requested=true;
+    dbt.request_stop(s);
     require(dbt.run(s,10)==0&&s.retired==0&&s.pc==base,"precise host stop point");
     require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
             "stop exit reason");
-    s.stop_requested=false;
+    require(s.stop_requested==0,"stop request consumed exactly once");
+    require(dbt.run(s,1)==1&&s.retired==1&&s.pc==base+4,
+            "execution resumes without an external clear after consumed stop");
 
     // Range invalidation removes a block when any byte of its instruction span is written.
     dbt.invalidate_all();
