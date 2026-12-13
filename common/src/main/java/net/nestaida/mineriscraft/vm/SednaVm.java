@@ -22,7 +22,6 @@ import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5Board;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
@@ -95,7 +94,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         board = Boolean.getBoolean("mineriscraft.nativeDbt")
                 ? new R5Board(NativeR5Cpu::new)
                 : new R5Board();
-        ram = Memory.create((int) bytes);
+        ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpu());
         uart = new UART16550A();
 
         if (!board.addDevice(RAM_BASE, ram)) {
@@ -188,23 +187,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
                 || data.length > ram.getLength() - offset) {
             throw new IllegalArgumentException("Guest memory write is outside mapped RAM.");
         }
-        final Runnable write = () -> {
-            try {
-                ram.store((int) offset, ByteBuffer.wrap(data));
-            } catch (IOException exception) {
-                throw new UncheckedIOException(exception);
-            }
-        };
         try {
-            if (board.getCpu() instanceof NativeR5Cpu nativeCpu) {
-                nativeCpu.withExternalRamWrite(write);
-            } else {
-                write.run();
-            }
-        } catch (UncheckedIOException exception) {
-            throw new IllegalStateException("Could not write guest physical memory.", exception.getCause());
-        } finally {
-            board.getCpu().invalidateCaches();
+            ram.store((int) offset, ByteBuffer.wrap(data));
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not write guest physical memory.", exception);
         }
     }
 
