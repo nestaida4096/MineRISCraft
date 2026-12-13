@@ -156,7 +156,8 @@ tasks.register("benchmarkVmParity", JavaExec) {
             providers.gradleProperty("benchmarkWorkload").getOrElse("--integer"),
             providers.gradleProperty("benchmarkWarmup").getOrElse("1000000"),
             providers.gradleProperty("benchmarkInstructions").getOrElse("10000000"),
-            providers.gradleProperty("benchmarkBatch").getOrElse("250000")
+            providers.gradleProperty("benchmarkBatch").getOrElse("250000"),
+            providers.gradleProperty("benchmarkSamples").getOrElse("7")
 }
 
 tasks.register("benchmarkVmParityNative", JavaExec) {
