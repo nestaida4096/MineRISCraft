@@ -61,6 +61,7 @@ public final class NativeSednaCpuDifferential {
         verifyLegalUnsupportedInstructionFallsBack();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
         verifyNonContiguousMemoryFallback();
+        verifySednaVmOptInDiagnostics();
 
         System.out.println("Native Sedna CPU differential test: PASS");
     }
@@ -105,6 +106,58 @@ public final class NativeSednaCpuDifferential {
                 ram.close();
             }
         }
+    }
+
+    private static void verifySednaVmOptInDiagnostics() throws Exception {
+        final String previous = System.getProperty("mineriscraft.nativeDbt");
+        final VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64,
+                100_000, 4096, 4096);
+        try {
+            System.setProperty("mineriscraft.nativeDbt", "false");
+            try (SednaVm vm = new SednaVm(16, limits)) {
+                require(!vm.nativeExecutionMetrics().optInEnabled(),
+                        "Native remains disabled by default in the MineRISCraft VM");
+                vm.writePhysicalMemory(RAM_BASE, wordsForVm(0x02a00093, 0x0000006f));
+                vm.debugInterface().setProgramCounter(RAM_BASE);
+                vm.executeInstructions(4);
+                require(vm.generalRegisters()[1] == 42,
+                        "default MineRISCraft VM executes through the Sedna interpreter");
+            }
+
+            System.setProperty("mineriscraft.nativeDbt", "true");
+            try (SednaVm vm = new SednaVm(16, limits)) {
+                // The UART load is outside contiguous guest RAM and must return to Sedna.
+                vm.writePhysicalMemory(RAM_BASE,
+                        wordsForVm(0x100000b7, 0x00008103, 0x00700193, 0x0000006f));
+                vm.debugInterface().setProgramCounter(RAM_BASE);
+                vm.executeInstructions(8);
+                vm.executeInstructions(8);
+                final NativeR5Cpu.NativeExecutionMetrics metrics = vm.nativeExecutionMetrics();
+                require(metrics.optInEnabled() && metrics.engineAvailable(),
+                        "opt-in MineRISCraft VM exposes an available Native engine");
+                require(metrics.nativeRunCount() > 0 && metrics.nativeInstructionsRetired() > 0,
+                        "MineRISCraft VM reports Native run and retired-instruction counters");
+                require(metrics.interpreterFallbackCount() > 0,
+                        "MineRISCraft VM reports MMIO interpreter fallback");
+                require(vm.generalRegisters()[3] == 7,
+                        "Native execution resumes after MMIO interpreter fallback");
+            }
+        } finally {
+            if (previous == null) {
+                System.clearProperty("mineriscraft.nativeDbt");
+            } else {
+                System.setProperty("mineriscraft.nativeDbt", previous);
+            }
+        }
+    }
+
+    private static byte[] wordsForVm(int... instructions) {
+        final ByteBuffer bytes = ByteBuffer.allocate(instructions.length * 4)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        for (int instruction : instructions) {
+            bytes.putInt(instruction);
+        }
+        return bytes.array();
     }
 
     private static final class ProbeMmioDevice implements MemoryMappedDevice {
