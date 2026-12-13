@@ -101,8 +101,9 @@ public final class NativeSednaCpuDifferential {
         final R5Board board = new R5Board(NativeR5Cpu::new);
         try {
             require(board.addDevice(RAM_BASE, ram), "map breakpoint test RAM");
-            final ByteBuffer code = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+            final ByteBuffer code = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0x00100093); // addi x1, x0, 1
+            code.putInt(0x00300193); // addi x3, x0, 3
             code.putInt(0x00200113); // addi x2, x0, 2
             code.putInt(0x0000006f); // jal x0, 0
             code.flip();
@@ -110,28 +111,33 @@ public final class NativeSednaCpuDifferential {
 
             board.getCpu().setXLEN(R5.XLEN_64);
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
-            final int[] breakpointHits = {0};
-            board.getCpu().getDebugInterface().addBreakpointListener(address -> {
-                require(address == RAM_BASE + 4, "breakpoint callback reports the instruction address");
-                breakpointHits[0]++;
-            });
-            board.getCpu().getDebugInterface().addBreakpoint(RAM_BASE + 4);
             board.setRunning(true);
 
             board.step(1);
-
             final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
-            require(cpu.isNativeEngineAvailable(), "native engine initialized before breakpoint fallback");
+            require(cpu.isNativeEngineAvailable(), "native engine initialized before breakpoint is added");
+            final NativeRv64Dbt engine = readNativeEngine(cpu);
+            require(engine.instructionsRetired() == 1, "native engine retires the setup instruction");
+
+            final int[] breakpointHits = {0};
+            board.getCpu().getDebugInterface().addBreakpointListener(address -> {
+                require(address == RAM_BASE + 8, "breakpoint callback reports the instruction address");
+                breakpointHits[0]++;
+            });
+            board.getCpu().getDebugInterface().addBreakpoint(RAM_BASE + 8);
+
+            board.step(1);
+
             require(breakpointHits[0] == 1, "Sedna interpreter observes the native-bypassing breakpoint");
-            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 4,
+            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 8,
                     "breakpoint leaves the PC on the unexecuted instruction");
-            require(board.getCpu().getDebugInterface().getGeneralRegisters()[1] == 1,
-                    "instruction before the breakpoint executes through the interpreter");
-            require(board.getCpu().getDebugInterface().getGeneralRegisters()[2] == 0,
-                    "breakpoint instruction is not executed");
-            require(board.getCpu().getInstructionsRetired() == 1,
-                    "only the instruction before the breakpoint retires");
-            require(readNativeEngine(cpu).instructionsRetired() == 0,
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            require(registers[1] == 1, "native instruction before the breakpoint remains committed");
+            require(registers[3] == 3, "instruction before the breakpoint executes through the interpreter");
+            require(registers[2] == 0, "breakpoint instruction is not executed");
+            require(board.getCpu().getInstructionsRetired() == 2,
+                    "only the native setup and interpreter instruction retire");
+            require(engine.instructionsRetired() == 1,
                     "native DBT does not execute through an active breakpoint");
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
