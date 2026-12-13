@@ -19,7 +19,8 @@ extern "C" {
 typedef struct mcrv64_dbt mcrv64_dbt;
 
 /* exit_reason: 0 none, 1 budget, 2 host stop, 3 untranslated PC, 4 guest exception,
- * 5 internal code-write safe point, 6 FENCE.I, 7 FENCE safe point, 8 atomic safe point.
+ * 5 internal code-write safe point, 6 FENCE.I, 7 FENCE safe point, 8 atomic safe point,
+ * 9 Sedna scheduler basic-block yield.
  * exception_cause uses RISC-V synchronous exception codes when exit_reason == 4:
  * 0 instruction-address-misaligned, 1 instruction-access-fault, 2 illegal-instruction,
  * 5 load-access-fault, 6 store/AMO-address-misaligned, 7 store/AMO-access-fault. */
