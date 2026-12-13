@@ -14,7 +14,8 @@ enum class ExitReason : std::uint32_t {
     CodeWrite = 5,
     FenceI = 6,
     Fence = 7,
-    Atomic = 8
+    Atomic = 8,
+    SchedulerYield = 9
 };
 
 struct CpuState {
