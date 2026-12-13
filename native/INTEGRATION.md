@@ -128,12 +128,21 @@ external raw-pointer write that bypasses the adapter.
 
 ## Scheduler and state contract
 
-- A call executes at most the requested instruction budget.
+- A call executes no more than the requested instruction budget. The scheduler-block
+  entry additionally yields after one guest basic block, even when budget remains.
 - The returned retired count is exact; partial execution is valid on stop.
 - Registers, PC and retired count are committed at every native exit.
 - x0 is always zero.
-- A stop request is polled atomically at each guest instruction boundary.\n- Illegal instruction, instruction access fault and instruction-address\n  misalignment return a precise guest exception exit without retiring the faulting instruction.
-- The scheduler owns interrupt arbitration and trap entry.
+- A stop request is checked with an acquire load before every guest instruction.
+  The run loop also consumes a request at each region-entry boundary with an
+  atomic exchange. A request racing with that exchange is either consumed there
+  or remains visible to the generated instruction-boundary check / next region.
+- Illegal instruction, instruction access fault and instruction-address
+  misalignment return a precise guest exception exit without retiring the
+  faulting instruction.
+- The scheduler owns interrupt arbitration and trap entry. A zero-progress
+  Native yield returns control to Sedna; Sedna rechecks deliverable pending
+  interrupts before allowing the interpreter to execute the current PC.
 - The DBT must not hold Java locks while executing guest code. The current
   wrapper serializes run/state mutation and uses a separate lifecycle lock so
   requestStop can run concurrently with execution and close cannot race it.
@@ -159,20 +168,35 @@ was called:
   adapter. The adapter preserves completed work, then re-executes the faulting
   instruction through Sedna. Sedna remains authoritative for `mepc`,
   `mcause`, `mtval`, privilege transitions, delegation, MMIO and page faults.
-- `R5CPUBase.step(cycles)` first pays prior `cycleDebt`, then establishes a
-  `cycleLimit`. After execution it records any `mcycle - cycleLimit`
-  overshoot as new debt. This debt is scheduler bookkeeping, not an
-  architectural CPU register; it must not be compared as if it were part of
-  the guest architectural state.
+- `R5CPUBase.step(cycles)` first pays prior `cycleDebt`. If debt consumes
+  the whole requested slice, no guest execution is needed for that slice.
+  Otherwise Sedna establishes `cycleLimit = mcycle + remainingCycles`.
+  After execution it records any `mcycle - cycleLimit` overshoot as new
+  debt. Thus, across scheduler slices, `mcycle - cycleDebt` tracks the
+  accumulated requested cycle budget. Debt is scheduler bookkeeping, not an
+  architectural CPU register; two engines need not have equal debt at an
+  arbitrary instruction boundary.
+- The Native adapter must not clamp its instruction budget to the remaining
+  scheduler cycles: Native yields at a guest block boundary and may legitimately
+  overshoot the cycle limit; Sedna carries that overshoot as `cycleDebt`.
 - Native Sedna mode deliberately yields after the current guest basic block.
   The ordinary DBT `run()` API may chain multiple blocks, but the adapter uses
   `run_scheduler_block()` so Sedna can regain control between blocks for
   scheduler and interrupt arbitration.
 
 Differential tests should compare architectural state at a common instruction
-boundary. When comparing scheduler progress, account for interpreter trace
-overshoot through `cycleDebt`; do not assume one `board.step(n)` call retires
-the same number of instructions in both engines.
+boundary: PC, all integer registers, `mcycle`, `minstret`, relevant CSRs,
+and memory side effects. The generated Sedna differential harness runs four
+fixed-seed RV64I/M/A/C streams with varied scheduler budgets. It includes
+division-by-zero and signed-overflow cases, signed/unsigned load extension,
+LR/SC success and reservation-failure paths, compressed arithmetic and
+compressed memory operations, branches, and repeated scheduler slices.
+For Native, each slice checks `mcycle - cycleDebt` against the accumulated
+requested cycle budget. The interpreter reference is single-stepped to the
+same retired-instruction boundary, because one `board.step(n)` can retire an
+entire interpreter trace while Native deliberately yields at each basic block.
+Do not compare `cycleDebt` as if it were architectural state; validate its
+payment/overshoot accounting instead.
 
 ## Native packaging
 
@@ -193,7 +217,12 @@ GitHub Actions remain opt-in; no automatic CI workflow is introduced by this pla
 - Multi-block region tests prove direct control-flow edges and PHI-based register
   merges, including loops and both sides of conditional branches.
 - Arbitrary instruction budgets stop exactly at the requested guest instruction.
-- Stop requests from another host thread produce a precise PC and retired count.\n- Illegal instruction, instruction access fault and instruction-address\n  misalignment produce precise fault metadata and do not retire the faulting instruction.
+- Stop requests from another host thread produce a precise PC and retired count,
+  including a request racing the run-return boundary and a request consumed once
+  without poisoning the next run.
+- Illegal instruction, instruction access fault and instruction-address
+  misalignment produce precise fault metadata and do not retire the faulting
+  instruction.
 - Code range invalidation covers partial overlap, multiple blocks and a block
   whose bytes are changed while another block remains cached.
 - Differential tests match Sedna on every supported instruction and control-flow
