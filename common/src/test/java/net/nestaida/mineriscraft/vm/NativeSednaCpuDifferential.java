@@ -81,7 +81,7 @@ public final class NativeSednaCpuDifferential {
             require(board.addDevice(RAM_BASE, ram), "map DMA coherence RAM");
             final ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0x00100513); // addi a0, zero, 1
-            code.putInt(0x0000006f); // jal zero, 0
+            code.putInt(0xffdff06f); // jal zero, -4
             code.flip();
             ram.store(0, code);
 
