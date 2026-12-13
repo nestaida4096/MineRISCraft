@@ -63,6 +63,8 @@ public final class NativeSednaCpuDifferential {
         verifyLegalUnsupportedInstructionFallsBack();
         verifyGeneratedSchedulerBudgetsMatchInterpreter();
         verifyDmaCodeWriteInvalidatesNativeTranslations();
+        verifyDebuggerMemoryWriteInvalidatesNativeTranslations();
+        verifyMisalignedRamAccessFallsBackToInterpreter();
         verifyNonContiguousMemoryFallback();
         verifySednaVmOptInDiagnostics();
 
@@ -119,6 +121,107 @@ public final class NativeSednaCpuDifferential {
                 cpu.close();
             }
             ram.close();
+        }
+    }
+
+    /** Debugger memory writes bypass guest stores and must still serialize/invalidate Native RAM. */
+    private static void verifyDebuggerMemoryWriteInvalidatesNativeTranslations() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map debugger-write RAM");
+            final ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0x00100513); // addi a0, zero, 1
+            code.putInt(0xffdff06f); // jal zero, -4
+            code.flip();
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.step(1);
+
+            final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+            final NativeRv64Dbt engine = readNativeEngine(cpu);
+            require(engine.cachedBlockCount() > 0,
+                    "Native translation exists before debugger code patch");
+            require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 1,
+                    "original translated code executes before debugger patch");
+
+            final ByteBuffer replacement = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+            replacement.putInt(0x00200513); // addi a0, zero, 2
+            final int written = board.getCpu().getDebugInterface()
+                    .storeDebug(RAM_BASE, replacement.array());
+            require(written == 4, "debugger writes the complete replacement instruction");
+            require(engine.cachedBlockCount() == 0,
+                    "debugger RAM write serializes and invalidates Native translations");
+
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.step(1);
+            require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 2,
+                    "Native executes the debugger-replaced instruction");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
+    /** Misaligned RAM accesses are deliberately re-executed by Sedna's interpreter. */
+    private static void verifyMisalignedRamAccessFallsBackToInterpreter() throws Exception {
+        final PhysicalMemory referenceRam = Memory.create(4096);
+        final PhysicalMemory nativeRam = Memory.create(4096);
+        final R5Board referenceBoard = new R5Board();
+        final R5Board nativeBoard = new R5Board(NativeR5Cpu::new);
+        try {
+            require(referenceBoard.addDevice(RAM_BASE, referenceRam), "map misaligned reference RAM");
+            require(nativeBoard.addDevice(RAM_BASE, nativeRam), "map misaligned Native RAM");
+
+            final ByteBuffer program = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+            program.putInt(0x800000b7); // lui x1, 0x80000
+            program.putInt(0x10108093); // addi x1, x1, 0x101 (misaligned 8-byte accesses)
+            program.putInt(0x0000b103); // ld x2, 0(x1)
+            program.putInt(0x05a00193); // addi x3, x0, 0x5a
+            program.putInt(encodeS(8, 3, 1, 3)); // sd x3, 8(x1), also misaligned
+            program.putInt(0x0000006f); // jal zero, 0
+            program.flip();
+            referenceRam.store(0, program.duplicate());
+            nativeRam.store(0, program.duplicate());
+
+            final ByteBuffer initialData = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            initialData.putLong(0x8877665544332211L).flip();
+            referenceRam.store(0x101, initialData.duplicate());
+            nativeRam.store(0x101, initialData.duplicate());
+
+            referenceBoard.getCpu().setXLEN(R5.XLEN_64);
+            nativeBoard.getCpu().setXLEN(R5.XLEN_64);
+            referenceBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            nativeBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            referenceBoard.setRunning(true);
+            nativeBoard.setRunning(true);
+            referenceBoard.step(5);
+            nativeBoard.step(5);
+
+            final long[] reference = referenceBoard.getCpu().getDebugInterface().getGeneralRegisters();
+            final long[] accelerated = nativeBoard.getCpu().getDebugInterface().getGeneralRegisters();
+            require(reference[2] == 0x8877665544332211L && accelerated[2] == reference[2],
+                    "misaligned LD is re-executed by Sedna and matches the interpreter");
+            require(reference[3] == 0x5a && accelerated[3] == reference[3],
+                    "integer state remains equal after misaligned load/store fallback");
+            require(referenceRam.load(0x109, 3) == 0x5a && nativeRam.load(0x109, 3) == 0x5a,
+                    "misaligned SD is committed identically by the interpreter fallback");
+            final NativeR5Cpu cpu = (NativeR5Cpu) nativeBoard.getCpu();
+            require(cpu.executionMetrics().interpreterFallbackCount() >= 2,
+                    "Native yields both misaligned RAM accesses to Sedna");
+            require(cpu.isNativeEngineAvailable(),
+                    "misaligned memory fallback does not disable the Native engine");
+        } finally {
+            if (nativeBoard.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            referenceRam.close();
+            nativeRam.close();
         }
     }
 
