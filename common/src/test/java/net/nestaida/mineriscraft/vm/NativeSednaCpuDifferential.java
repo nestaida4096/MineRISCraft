@@ -634,6 +634,9 @@ public final class NativeSednaCpuDifferential {
                 "Native runtime workload records execution and MMIO fallback");
         require(accelerated.nativeMetrics().peakCachedBlockCount() > 0,
                 "Native runtime workload records translated-block cache growth");
+        require(!"NONE".equals(accelerated.nativeMetrics().lastExitReason())
+                        && !"DISABLED".equals(accelerated.nativeMetrics().lastExitReason()),
+                "Native runtime workload exposes its last exit reason for diagnostics");
     }
 
     private static RuntimeWorkloadSnapshot runMineRiscraftRuntimeWorkload(boolean nativeEnabled)
