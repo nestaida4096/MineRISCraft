@@ -699,6 +699,20 @@ struct Rv64Dbt::Impl {
                             : sext((((instruction >> 25) & 0x7fU) << 5)
                                     | ((instruction >> 7) & 0x1fU), 12);
                     auto* address = builder.CreateAdd(lhs, ci(static_cast<std::uint64_t>(immediate)));
+                    // Misaligned accesses are delegated to Sedna. The EEI may support them,
+                    // so the native engine must not impose its byte-wise implementation as
+                    // an architectural policy.
+                    auto* alignment_bits = builder.CreateAnd(address, ci(width - 1U));
+                    auto* aligned = builder.CreateICmpEQ(alignment_bits, ci(0));
+                    auto* aligned_access = llvm::BasicBlock::Create(context,
+                            "memory.aligned." + std::to_string(guest_pc), function);
+                    auto* alignment_fault = llvm::BasicBlock::Create(context,
+                            "memory.misaligned." + std::to_string(guest_pc), function);
+                    builder.CreateCondBr(aligned, aligned_access, alignment_fault);
+                    builder.SetInsertPoint(alignment_fault);
+                    emit_memory_fault(builder, address, guest_pc, raw_instruction,
+                            is_load ? 4U : 6U);
+                    builder.SetInsertPoint(aligned_access);
                     auto* ram_base = load_integer(builder, state, i8, i64, offsetof(CpuState, ram_base));
                     auto* ram_size = load_integer(builder, state, i8, i64, offsetof(CpuState, ram_size));
                     auto* ram_pointer = load_integer(builder, state, i8, pointer, offsetof(CpuState, ram));
