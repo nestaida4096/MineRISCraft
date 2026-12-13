@@ -32,16 +32,30 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Install LLVM 18
+      - name: Locate or repair LLVM 20
         shell: pwsh
         run: |
-          choco install llvm --version=18.1.8 --yes --no-progress
-          $llvmDir = Join-Path $env:ProgramFiles "LLVM\lib\cmake\llvm"
-          if (!(Test-Path (Join-Path $llvmDir "LLVMConfig.cmake"))) {
-            throw "LLVMConfig.cmake was not found at $llvmDir"
+          # Windows hosted images may already contain LLVM. The previous job
+          # failed because Chocolatey refused to downgrade that installation.
+          $searchRoots = @($env:ProgramFiles, [Environment]::GetFolderPath("ProgramFilesX86"), "D:\\a\\_tool")
+          $llvmConfig = Get-ChildItem -Path $searchRoots -Filter LLVMConfig.cmake -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$llvmConfig) {
+            choco install llvm --version=20.1.8 --force --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $llvmConfig = Get-ChildItem -Path $searchRoots -Filter LLVMConfig.cmake -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (!$llvmConfig) {
+            throw "LLVMConfig.cmake was not found after searching the Windows runner and repairing LLVM."
+          }
+          $llvmDir = $llvmConfig.DirectoryName
+          $versionLine = Select-String -Path $llvmConfig.FullName -Pattern '^set\\(LLVM_PACKAGE_VERSION'
+          $llvmVersion = [regex]::Match($versionLine.Line, '[0-9]+\\.[0-9]+\\.[0-9]+').Value
+          if (!$llvmVersion -or [version]$llvmVersion -lt [version]"18.0") {
+            throw "LLVM 18 or newer is required; detected '$llvmVersion' at $llvmDir."
           }
           "LLVM_DIR=$llvmDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Using LLVM from $llvmDir"
+          "LLVM_VERSION=$llvmVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using LLVM $llvmVersion from $llvmDir"
 
       - name: Configure Windows x64 Native DBT
         shell: pwsh
@@ -135,7 +149,7 @@ jobs:
             "MineRISCraft branch: $env:GITHUB_REF_NAME"
             "MineRISCraft commit: $env:GITHUB_SHA"
             "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
-            "LLVM: 18.1.8"
+            "LLVM: $env:LLVM_VERSION"
             "Architecture: Windows x64"
             "Native JNI library: mineriscraft_rv64_dbt_jni.dll"
             "Native C ABI library: mineriscraft_rv64_dbt.dll"
