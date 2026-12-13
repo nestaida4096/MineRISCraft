@@ -86,14 +86,13 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
         }
 
         // R5CPUBase.step() uses the same monitor, so interpreter execution and
-        // external writes cannot overlap. The reservation and interpreter TLB are
+        // external writes cannot overlap. The interpreter reservation is
         // invalidated even when a bounded write reports a partial failure.
         synchronized (cpu) {
             try {
                 write.run();
             } finally {
                 cpu.invalidateReservation();
-                cpu.invalidateCaches();
             }
         }
     }
