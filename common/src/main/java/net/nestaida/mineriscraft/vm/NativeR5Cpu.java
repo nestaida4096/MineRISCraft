@@ -38,6 +38,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private boolean invalidateBeforeNextRun;
     private volatile boolean nativeExecutionActive;
     private long lastCycleLimit = Long.MIN_VALUE;
+    private boolean externalWritesCoherent;
     private long nativeHookCount;
     private long nativeRunCount;
     private long nativeInstructionsRetired;
@@ -66,10 +67,15 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             return false;
         }
 
-        // R5Board steps the CPU before its devices. A new cycle window therefore marks a
-        // scheduler boundary: invalidate translations so RAM writes/DMA from the previous
-        // device phase cannot leave stale translated code behind.
-        if (lastCycleLimit != cycleLimit) {
+        // MineRISCraft maps RAM through CoherentPhysicalMemory. Its Java/DMA writes
+        // synchronously invalidate Native translations, and interpreter stores notify the
+        // CPU through onInterpreterMemoryWrite(). Clearing the whole DBT cache at every
+        // scheduler window would therefore discard valid JIT code for no coherence benefit.
+        //
+        // Keep the conservative scheduler-boundary flush for raw PhysicalMemory mappings:
+        // callers that do not provide the write-notification contract may modify RAM through
+        // a device phase that Native cannot observe until the next CPU window.
+        if (!externalWritesCoherent && lastCycleLimit != cycleLimit) {
             dbt.invalidateCodeTranslations();
             lastCycleLimit = cycleLimit;
         }
@@ -168,6 +174,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         if (range == null || range.start != RAM_BASE || !(range.device instanceof PhysicalMemory ram)) {
             return false;
         }
+        externalWritesCoherent = range.device instanceof CoherentPhysicalMemory;
         if (ram.getHostAddress() == 0 || ram.getLength() <= 0 || range.size() < ram.getLength()) {
             return false;
         }
