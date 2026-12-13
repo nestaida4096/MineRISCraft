@@ -98,6 +98,14 @@ public final class SednaVmParityBenchmark {
             registers[31] = (warmup + (long) measure) / 16L;
         } else if ("--region".equals(workload)) {
             registers[31] = warmup / 5L;
+        } else if ("--memory".equals(workload)) {
+            registers[2] = BASE + 0x1000L;
+            registers[31] = (warmup + (long) measure) / 6L;
+            vm.writePhysicalMemory(BASE + 0x1000L, new byte[Long.BYTES]);
+        } else if ("--m-mul-paired".equals(workload)) {
+            registers[1] = 0xf123456789abcdefL;
+            registers[2] = 0x123456789abcdefL;
+            registers[31] = (warmup + (long) measure) / 9L;
         }
         for (int i = 1; i < registers.length; i++) {
             vm.setGeneralRegister(i, registers[i]);
@@ -162,6 +170,19 @@ public final class SednaVmParityBenchmark {
             expected[2] = loops;
             expected[3] = loops;
             expectedPc = BASE;
+        } else if ("--memory".equals(workload)) {
+            loops = total / 6L;
+            expected[1] = loops;
+            expected[2] = BASE + 0x1000L;
+            expected[3] = loops;
+            expected[4] = loops + 1L;
+            expected[31] = 0L;
+            expectedPc = BASE + 24L;
+        } else if ("--m-mul-paired".equals(workload)) {
+            loops = total / 9L;
+            expected[31] = 0L;
+            expectedPc = BASE + 36L;
+            verifyMultiplyPaired(actual, expected);
         } else if ("--mixed".equals(workload)) {
             loops = total / 16L;
             expected[31] = 0L;
@@ -192,13 +213,22 @@ public final class SednaVmParityBenchmark {
             expectedPc = BASE;
         }
 
-        if (!"--mixed".equals(workload)) {
+        if (!"--mixed".equals(workload) && !"--m-mul-paired".equals(workload)) {
             for (int i = 0; i < 32; i++) {
                 if (actual[i] != expected[i]) {
                     throw new IllegalStateException("Register x" + i + " mismatch: expected "
                             + expected[i] + " but got " + actual[i]);
                 }
             }
+        }
+        if ("--memory".equals(workload)) {
+            byte[] stored = vm.debugInterface().loadDebug(BASE + 0x1000L, Long.BYTES);
+            long memoryWord = 0L;
+            for (int i = 0; i < stored.length; i++) memoryWord |= (stored[i] & 0xffL) << (i * 8);
+            if (memoryWord != total / 6L) {
+                throw new IllegalStateException("RAM store/load side effect mismatch: " + memoryWord);
+            }
+            System.out.printf("memoryWord=%d%n", memoryWord);
         }
         if (measured != requested || vm.programCounter() != expectedPc) {
             throw new IllegalStateException("Final CPU state mismatch: retired=" + measured
@@ -265,6 +295,29 @@ public final class SednaVmParityBenchmark {
                 sorted[0], sorted[sorted.length - 1]);
     }
 
+    private static void verifyMultiplyPaired(long[] actual, long[] expected) {
+        java.math.BigInteger signedA = java.math.BigInteger.valueOf(0xf123456789abcdefL);
+        java.math.BigInteger signedB = java.math.BigInteger.valueOf(0x123456789abcdefL);
+        java.math.BigInteger unsignedA = new java.math.BigInteger("17375808098319191535");
+        java.math.BigInteger unsignedB = signedB;
+        java.math.BigInteger mask64 = java.math.BigInteger.ONE.shiftLeft(64).subtract(java.math.BigInteger.ONE);
+        java.math.BigInteger mask32 = java.math.BigInteger.ONE.shiftLeft(32).subtract(java.math.BigInteger.ONE);
+        expected[3] = signedA.multiply(signedB).shiftRight(64).longValue();
+        expected[4] = signedA.multiply(signedB).and(mask64).longValue();
+        expected[5] = signedA.multiply(unsignedB).shiftRight(64).longValue();
+        expected[6] = signedA.multiply(unsignedB).and(mask64).longValue();
+        expected[7] = unsignedA.multiply(unsignedB).shiftRight(64).longValue();
+        expected[8] = unsignedA.multiply(unsignedB).and(mask64).longValue();
+        expected[9] = (long) (int) ((0xf123456789abcdefL & 0xffffffffL)
+                * (0x123456789abcdefL & 0xffffffffL));
+        for (int register = 3; register <= 9; register++) {
+            if (actual[register] != expected[register]) {
+                throw new IllegalStateException("RV64M reference mismatch x" + register
+                        + ": expected " + expected[register] + " got " + actual[register]);
+            }
+        }
+    }
+
     private static void verifyMixed(long[] actual, long iterations) {
         long[] expected = new long[32];
         expected[31] = 0L;
@@ -293,6 +346,27 @@ public final class SednaVmParityBenchmark {
     }
 
     private static byte[] program(String workload) {
+        if ("--memory".equals(workload)) {
+            return words(
+                    encI(1, 1, 0, 1),
+                    encS(0, 1, 2, 3),
+                    encLoad(0, 2, 3, 3),
+                    encI(1, 3, 0, 4),
+                    encI(0xfff, 31, 0, 31),
+                    encB(-20, 0, 31, 1));
+        }
+        if ("--m-mul-paired".equals(workload)) {
+            return words(
+                    encR(1, 2, 1, 1, 3),
+                    encR(1, 2, 1, 0, 4),
+                    encR(1, 2, 1, 2, 5),
+                    encR(1, 2, 1, 0, 6),
+                    encR(1, 2, 1, 3, 7),
+                    encR(1, 2, 1, 0, 8),
+                    encR(1, 2, 1, 0, 9) | 0x08,
+                    encI(0xfff, 31, 0, 31),
+                    encB(-32, 0, 31, 1));
+        }
         if ("--integer".equals(workload)) {
             return words(0x00108093, 0x00110113, 0x00118193, 0xff5ff06f);
         }
@@ -324,6 +398,17 @@ public final class SednaVmParityBenchmark {
         return result;
     }
 
+    private static int encS(int imm, int rs2, int rs1, int funct3) {
+        int value = imm & 0xfff;
+        return (((value >>> 5) & 0x7f) << 25) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | ((value & 0x1f) << 7) | 0x23;
+    }
+
+    private static int encLoad(int imm, int rs1, int funct3, int rd) {
+        return ((imm & 0xfff) << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x03;
+    }
+
     private static int encI(int imm, int rs1, int funct3, int rd) {
         return ((imm & 0xfff) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | 0x13;
     }
@@ -351,6 +436,8 @@ public final class SednaVmParityBenchmark {
         if ("--integer".equals(workload)) return 4;
         if ("--mixed".equals(workload)) return 16;
         if ("--region".equals(workload)) return 5;
+        if ("--memory".equals(workload)) return 6;
+        if ("--m-mul-paired".equals(workload)) return 9;
         throw new IllegalArgumentException("Unknown workload: " + workload);
     }
 
@@ -371,7 +458,9 @@ public final class SednaVmParityBenchmark {
     private static String workloadName(String workload) {
         if ("--integer".equals(workload)) return "integer-loop";
         if ("--mixed".equals(workload)) return "mixed-dependent-alu-branch";
-        return "multi-block-ssa-diamond-loop";
+        if ("--region".equals(workload)) return "multi-block-ssa-diamond-loop";
+        if ("--memory".equals(workload)) return "ram-load-store-loop";
+        return "rv64m-mulh-mulhsu-mulhu-mulw-paired";
     }
 
     private static String argument(String[] args, int index, String fallback) {
