@@ -17,6 +17,51 @@ struct mcrv64_dbt {
 };
 
 namespace {
+int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
+        uint64_t instruction_budget, uint64_t* executed,
+        char* error_message, size_t error_capacity, bool scheduler_block) {
+    if (executed) *executed = 0;
+    if (!dbt || !state || !executed) {
+        write_error(error_message, error_capacity, "null DBT, state, or executed pointer");
+        return -1;
+    }
+
+    std::lock_guard<std::mutex> lock(dbt->run_mutex);
+    copy_in(dbt->active_state, *state);
+    const auto starting_retired = dbt->active_state.retired;
+    dbt->active.store(&dbt->active_state, std::memory_order_release);
+    if (dbt->pending_stop.exchange(false, std::memory_order_acq_rel)) {
+        dbt->engine.request_stop(dbt->active_state);
+    }
+
+    try {
+        *executed = scheduler_block
+                ? dbt->engine.run_scheduler_block(dbt->active_state, instruction_budget)
+                : dbt->engine.run(dbt->active_state, instruction_budget);
+        copy_out(dbt->active_state, *state);
+        // Consume stop requests delivered to this run before publishing idle.
+        dbt->pending_stop.store(false, std::memory_order_release);
+        dbt->active.store(nullptr, std::memory_order_release);
+        if (error_message && error_capacity) error_message[0] = '\0';
+        return 0;
+    } catch (const std::exception& exception) {
+        *executed = dbt->active_state.retired - starting_retired;
+        copy_out(dbt->active_state, *state);
+        dbt->pending_stop.store(false, std::memory_order_release);
+        dbt->active.store(nullptr, std::memory_order_release);
+        write_error(error_message, error_capacity, exception.what());
+        return -1;
+    } catch (...) {
+        *executed = dbt->active_state.retired - starting_retired;
+        copy_out(dbt->active_state, *state);
+        dbt->pending_stop.store(false, std::memory_order_release);
+        dbt->active.store(nullptr, std::memory_order_release);
+        write_error(error_message, error_capacity, "unknown native DBT failure");
+        return -1;
+    }
+}
+
+
 void copy_in(mineriscraft::dbt::CpuState& destination, const mcrv64_cpu_state& source) {
     for (unsigned i = 0; i < 32; ++i) destination.x[i] = source.x[i];
     destination.ram = source.ram;
@@ -93,43 +138,15 @@ void mcrv64_dbt_destroy(mcrv64_dbt* dbt) {
 int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
         char* error_message, size_t error_capacity) {
-    if (executed) *executed = 0;
-    if (!dbt || !state || !executed) {
-        write_error(error_message, error_capacity, "null DBT, state, or executed pointer");
-        return -1;
-    }
+    return run_common(dbt, state, instruction_budget, executed,
+            error_message, error_capacity, false);
+}
 
-    std::lock_guard<std::mutex> lock(dbt->run_mutex);
-    copy_in(dbt->active_state, *state);
-    const auto starting_retired = dbt->active_state.retired;
-    dbt->active.store(&dbt->active_state, std::memory_order_release);
-    if (dbt->pending_stop.exchange(false, std::memory_order_acq_rel)) {
-        dbt->engine.request_stop(dbt->active_state);
-    }
-
-    try {
-        *executed = dbt->engine.run(dbt->active_state, instruction_budget);
-        copy_out(dbt->active_state, *state);
-        // Consume stop requests delivered to this run before publishing idle.
-        dbt->pending_stop.store(false, std::memory_order_release);
-        dbt->active.store(nullptr, std::memory_order_release);
-        if (error_message && error_capacity) error_message[0] = '\0';
-        return 0;
-    } catch (const std::exception& exception) {
-        *executed = dbt->active_state.retired - starting_retired;
-        copy_out(dbt->active_state, *state);
-        dbt->pending_stop.store(false, std::memory_order_release);
-        dbt->active.store(nullptr, std::memory_order_release);
-        write_error(error_message, error_capacity, exception.what());
-        return -1;
-    } catch (...) {
-        *executed = dbt->active_state.retired - starting_retired;
-        copy_out(dbt->active_state, *state);
-        dbt->pending_stop.store(false, std::memory_order_release);
-        dbt->active.store(nullptr, std::memory_order_release);
-        write_error(error_message, error_capacity, "unknown native DBT failure");
-        return -1;
-    }
+int mcrv64_dbt_run_scheduler_block(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
+        uint64_t instruction_budget, uint64_t* executed,
+        char* error_message, size_t error_capacity) {
+    return run_common(dbt, state, instruction_budget, executed,
+            error_message, error_capacity, true);
 }
 
 void mcrv64_dbt_request_stop(mcrv64_dbt* dbt) {
