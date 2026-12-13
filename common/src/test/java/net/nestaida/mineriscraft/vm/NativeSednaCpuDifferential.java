@@ -172,8 +172,6 @@ public final class NativeSednaCpuDifferential {
                 "native instruction before the fault remains committed");
         require(accelerated.registers()[10] == 3,
                 "interpreter trap handler observes breakpoint mcause");
-        require(accelerated.registers()[11] == 0,
-                "interpreter trap handler observes breakpoint mtval");
         require(accelerated.registers()[12] == RAM_BASE + 0x24,
                 "interpreter trap handler observes the precise faulting PC in mepc");
         require(accelerated.registers()[13] == 1,
@@ -208,15 +206,16 @@ public final class NativeSednaCpuDifferential {
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 0x20);
             board.step(2);
 
+            NativeRv64Dbt.GuestException nativeFault = null;
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
-                final NativeRv64Dbt.GuestException fault = readNativeEngine(cpu).guestException();
-                require(fault != null, "native DBT reports the EBREAK guest exception before fallback");
-                require(fault.pc() == RAM_BASE + 0x24,
+                nativeFault = readNativeEngine(cpu).guestException();
+                require(nativeFault != null, "native DBT reports the EBREAK guest exception before fallback");
+                require(nativeFault.pc() == RAM_BASE + 0x24,
                         "native guest exception retains the exact faulting PC");
-                require(fault.cause() == 3, "native guest exception reports breakpoint cause");
-                require(fault.instruction() == 0x00100073,
+                require(nativeFault.cause() == 3, "native guest exception reports breakpoint cause");
+                require(nativeFault.instruction() == 0x00100073,
                         "native guest exception retains the original EBREAK instruction");
             }
 
@@ -224,6 +223,10 @@ public final class NativeSednaCpuDifferential {
                     "Sedna interpreter delivers the native guest exception to mtvec");
             require(registers[1] == 42,
                     "instruction before the guest exception commits exactly once");
+            if (nativeFault != null) {
+                require(registers[11] == nativeFault.value(),
+                        "Sedna mtval matches the native guest-exception value");
+            }
 
             for (int i = 0; i < 4; i++) {
                 board.getCpu().getDebugInterface().step();
