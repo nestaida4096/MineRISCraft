@@ -643,9 +643,14 @@ public final class NativeSednaCpuDifferential {
                 "both engines must retain the same Sv39 SATP state");
         require(reference.mcause() == 8 && accelerated.mcause() == 8,
                 "U-mode ECALL must be delivered as machine cause 8");
+        require(reference.dataPte() == accelerated.dataPte()
+                        && (accelerated.dataPte() & 0x80L) != 0,
+                "U-mode store must set the Sv39 leaf PTE dirty bit identically");
         require(accelerated.registers()[5] == 42 && accelerated.registers()[7] == 99
                         && accelerated.registers()[9] == 1 && accelerated.registers()[11] == 77,
                 "S-mode, U-mode, and M-mode trap-handler code must all complete");
+        require(accelerated.registers()[13] == 0,
+                "S-mode load from a U=1 page must page-fault without modifying rd");
         require(accelerated.registers()[12] == 0x4000133702a00293L,
                 "MPRV S-mode load must translate through Sv39 to the mapped physical code page");
         require(accelerated.nativeRuns() > 0 && accelerated.nativeRetired() > 0,
@@ -676,6 +681,9 @@ public final class NativeSednaCpuDifferential {
             pte.clear();
             pte.putLong((0x80005L << 10) | 0x5bL).flip();
             ram.store(0x3008, pte);
+            pte.clear();
+            pte.putLong((0x80007L << 10) | 0x57L).flip(); // U-mode RW data page, D initially clear.
+            ram.store(0x3010, pte);
 
             final ByteBuffer boot = ByteBuffer.allocate(0x100).order(ByteOrder.LITTLE_ENDIAN);
             boot.putInt(0x80000137); // lui x2,0x80000
@@ -700,18 +708,22 @@ public final class NativeSednaCpuDifferential {
             boot.flip();
             ram.store(0, boot);
 
-            final ByteBuffer supervisor = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            final ByteBuffer supervisor = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
             supervisor.putInt(encodeI(42, 0, 0, 5, 0x13)); // addi x5,x0,42
-            supervisor.putInt(0x40001337); // lui x6,0x40001 -> U-mode entry
+            supervisor.putInt(0x40001337); // lui x6,0x40001 -> U-mode page
+            supervisor.putInt(encodeI(0, 6, 3, 13, 0x03)); // ld x13,0(x6): S->U page permission fault
             supervisor.putInt(encodeCsrrw(0x141, 6)); // csrw sepc,x6
             supervisor.putInt(0x10200073); // sret -> U-mode
             supervisor.flip();
             ram.store(0x4000, supervisor);
 
-            final ByteBuffer user = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            final ByteBuffer user = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN);
             user.putInt(encodeI(99, 0, 0, 7, 0x13)); // addi x7,x0,99
             user.putInt(0x00000073); // ecall -> M-mode trap
             user.putInt(encodeI(77, 0, 0, 11, 0x13)); // addi x11,x0,77 after mret
+            user.putInt(0x40002337); // lui x6,0x40002 -> U-mode data page
+            user.putInt(encodeI(0x5a, 0, 0, 8, 0x13)); // addi x8,x0,0x5a
+            user.putInt(encodeS(0, 8, 6, 3)); // sd x8,0(x6), sets PTE.D
             user.putInt(0x0000006f); // jal x0,0
             user.flip();
             ram.store(0x5000, user);
@@ -734,13 +746,14 @@ public final class NativeSednaCpuDifferential {
             final int privilege = readIntField("priv", board.getCpu());
             final long satp = readLongField("satp", board.getCpu());
             final long mcause = readLongField("mcause", board.getCpu());
+            final long dataPte = ram.load(0x3010, 3);
             if (!nativeCpu) {
                 return new PrivilegeSnapshot(registers,
                         board.getCpu().getDebugInterface().getProgramCounter(),
                         board.getCpu().getInstructionsRetired(),
                         readLongField("mcycle", board.getCpu()),
                         readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
-                        0, 0, 0);
+                        dataPte, 0, 0, 0);
             }
 
             final NativeR5Cpu.NativeExecutionMetrics metrics =
@@ -750,7 +763,7 @@ public final class NativeSednaCpuDifferential {
                     board.getCpu().getInstructionsRetired(),
                     readLongField("mcycle", board.getCpu()),
                     readIntField("cycleDebt", board.getCpu()), privilege, satp, mcause,
-                    metrics.nativeRunCount(), metrics.nativeInstructionsRetired(),
+                    dataPte, metrics.nativeRunCount(), metrics.nativeInstructionsRetired(),
                     metrics.interpreterFallbackCount());
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
@@ -2261,7 +2274,7 @@ public final class NativeSednaCpuDifferential {
 
     private record PrivilegeSnapshot(long[] registers, long pc, long retired, long mcycle,
                                      int cycleDebt, int privilege, long satp, long mcause,
-                                     long nativeRuns, long nativeRetired, long fallbacks) {
+                                     long dataPte, long nativeRuns, long nativeRetired, long fallbacks) {
     }
 
     private record ExceptionSnapshot(long[] registers, long pc, long retired, long mcycle, int cycleDebt,
