@@ -68,6 +68,7 @@ int main() try {
 
     // Range invalidation removes a block when any byte of its instruction span is written.
     dbt.invalidate_all();
+    s.pc=base; // Invalidate bytes inside the block that is about to be translated.
     require(dbt.run(s,1)==1&&dbt.cached_blocks()==1,"compile block for range invalidation");
     dbt.invalidate_range(base+2,1);
     require(dbt.cached_blocks()==0,"overlapping code range invalidation");
