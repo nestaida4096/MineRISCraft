@@ -36,9 +36,8 @@ int main() try {
     mcrv64_dbt_request_stop(dbt);
     int status = mcrv64_dbt_run(dbt, &state, 2, &executed, error, sizeof(error));
     require(status == 0 && executed == 0
-            && state.exit_reason == 2 && state.stop_requested == 1,
-            "C ABI precise stop request");
-    mcrv64_dbt_clear_stop(dbt);
+            && state.exit_reason == 2 && state.stop_requested == 0,
+            "C ABI precise stop request is consumed at the run boundary");
     status = mcrv64_dbt_run(dbt, &state, 2, &executed, error, sizeof(error));
     if (status != 0) {
         mcrv64_dbt_destroy(dbt);
