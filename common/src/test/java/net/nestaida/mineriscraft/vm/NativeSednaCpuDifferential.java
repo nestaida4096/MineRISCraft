@@ -445,32 +445,39 @@ public final class NativeSednaCpuDifferential {
             referenceBoard.setRunning(true);
             nativeBoard.setRunning(true);
 
-            // The sequence covers short and multi-cycle scheduler windows. Budget 1 is
-            // paired with another budget-1 call to return to a common trace boundary.
+            // Exercise varied scheduler budgets on Native, but align the interpreter reference
+            // by architectural instruction count. Sedna's normal interpreter step() can run an
+            // entire trace (many instructions) before returning, whereas Native deliberately
+            // yields at each guest basic-block boundary. Comparing board.step(budget) on both
+            // sides therefore compares different execution positions, not different engines.
             final int[] budgets = {
                     1, 2, 4, 1, 4, 2, 1, 2, 4, 4, 1, 2, 1, 1, 4, 2
             };
+            long requestedCycles = 0;
             for (int i = 0; i < budgets.length; i++) {
                 final int budget = budgets[i];
-                referenceBoard.step(budget);
+                requestedCycles += budget;
                 nativeBoard.step(budget);
-                if (i == 0) {
-                    logGeneratedSchedulerSlice("group 0 after first budget=1 slice",
-                            referenceBoard, nativeBoard);
-                }
-                if (budget == 1) {
-                    referenceBoard.step(1);
-                    nativeBoard.step(1);
-                    if (i == 0) {
-                        logGeneratedSchedulerSlice("group 0 after second budget=1 slice",
-                                referenceBoard, nativeBoard);
-                    }
+                final long nativeRetired = nativeBoard.getCpu().getInstructionsRetired();
+                final long referenceRetired = referenceBoard.getCpu().getInstructionsRetired();
+                require(nativeRetired >= referenceRetired,
+                        "generated Native scheduler does not retire behind the interpreter reference"
+                                + " (group=" + i + ", reference=" + referenceRetired
+                                + ", native=" + nativeRetired + ")");
+                while (referenceBoard.getCpu().getInstructionsRetired() < nativeRetired) {
+                    referenceBoard.getCpu().getDebugInterface().step();
                 }
                 require(((NativeR5Cpu) nativeBoard.getCpu()).isNativeEngineAvailable(),
                         "generated differential initialized the native engine");
                 assertGeneratedSchedulerStatesEqual(referenceBoard, nativeBoard,
                         referenceRam, nativeRam, "generated scheduler group " + i
                                 + " (budget=" + budget + ")");
+                final long nativeMcycle = readLongField("mcycle", nativeBoard.getCpu());
+                final int nativeDebt = readIntField("cycleDebt", nativeBoard.getCpu());
+                require(nativeMcycle - nativeDebt == requestedCycles,
+                        "generated Native scheduler accounts for requested cycle budget"
+                                + " (group=" + i + ", requested=" + requestedCycles
+                                + ", mcycle=" + nativeMcycle + ", cycleDebt=" + nativeDebt + ")");
             }
         } finally {
             if (nativeBoard.getCpu() instanceof NativeR5Cpu cpu) {
@@ -623,11 +630,9 @@ public final class NativeSednaCpuDifferential {
                 scenario + " mcycle mismatch: reference="
                         + readLongField("mcycle", referenceBoard.getCpu())
                         + " native=" + readLongField("mcycle", nativeBoard.getCpu()));
-        require(readIntField("cycleDebt", referenceBoard.getCpu())
-                        == readIntField("cycleDebt", nativeBoard.getCpu()),
-                scenario + " cycleDebt mismatch: reference="
-                        + readIntField("cycleDebt", referenceBoard.getCpu())
-                        + " native=" + readIntField("cycleDebt", nativeBoard.getCpu()));
+        // cycleDebt is scheduler bookkeeping, not architectural state. The two engines
+        // intentionally yield at different boundaries, so it is validated against the
+        // Native requested-cycle accounting by the caller rather than compared directly.
         final long[] reference = referenceBoard.getCpu().getDebugInterface()
                 .getGeneralRegisters().clone();
         final long[] accelerated = nativeBoard.getCpu().getDebugInterface()
