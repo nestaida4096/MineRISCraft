@@ -12,8 +12,9 @@ import java.util.Objects;
  * external-memory synchronization and reservation/cache invalidation contract.
  *
  * <p>Native guest stores use the DBT's direct pointer and perform their own precise
- * code-write invalidation. Interpreter stores, debugger writes, VirtIO DMA and host
- * writes reach this wrapper through Sedna's MemoryMap.</p>
+ * code-write invalidation. Interpreter-side stores notify the CPU through Sedna's
+ * store hook. External Java-side writes (debugger, VirtIO DMA and host writes) reach
+ * this wrapper through Sedna's MemoryMap.</p>
  */
 final class CoherentPhysicalMemory extends PhysicalMemory {
     @FunctionalInterface
