@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class NativeSednaCpuDifferential {
     private static final long RAM_BASE = 0x80000000L;
+    private static volatile long inFlightInterruptPc = -1L;
 
     private NativeSednaCpuDifferential() {
     }
@@ -495,8 +496,11 @@ public final class NativeSednaCpuDifferential {
     }
 
     private static void verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter() throws Exception {
-        final InterruptSnapshot reference = executeInFlightInterruptScenario(false);
+        inFlightInterruptPc = -1L;
         final InterruptSnapshot accelerated = executeInFlightInterruptScenario(true);
+        require(inFlightInterruptPc >= RAM_BASE + 0x20,
+                "Native in-flight interrupt records its interrupted PC");
+        final InterruptSnapshot reference = executeInFlightInterruptScenario(false);
         requireInterruptSnapshotsEqual(reference, accelerated, "in-flight Native MSIP");
         require(accelerated.registers()[10] == 1,
                 "in-flight MSIP reaches the machine trap handler");
@@ -579,19 +583,25 @@ public final class NativeSednaCpuDifferential {
                 require(engine.instructionsRetired() > 0
                                 && engine.instructionsRetired() < instructionCount,
                         "Native yields after partial straight-line progress at an instruction boundary");
-                // The first native return commits progress; the next scheduler entry arbitrates MSIP.
+                // Save the exact committed instruction boundary. The following scheduler
+                // entry pays cycleDebt before arbitrating the pending interrupt.
+                inFlightInterruptPc = board.getCpu().getDebugInterface().getProgramCounter();
                 final int debt = readIntField("cycleDebt", board.getCpu());
                 board.step(Math.max(1, debt + 1));
             } else {
-                // Match the exact Native interrupted instruction boundary before raising MSIP.
-                final long nativeInterruptedPc = -1L; // replaced by the Native scenario's deterministic boundary below
-                while (board.getCpu().getDebugInterface().getProgramCounter()
-                        < RAM_BASE + 0x20 + instructionCount * 4) {
+                // Match the exact Native interrupted instruction boundary with interpreter
+                // single-steps, then inject MSIP at that same architectural PC.
+                final long targetPc = inFlightInterruptPc;
+                require(targetPc >= RAM_BASE + 0x20
+                                && targetPc < RAM_BASE + 0x20 + instructionCount * 4,
+                        "interpreter receives a valid Native interrupted-PC target");
+                while (board.getCpu().getDebugInterface().getProgramCounter() < targetPc) {
                     board.getCpu().getDebugInterface().step();
-                    if (board.getCpu().getDebugInterface().getProgramCounter()
-                            == nativeInterruptedPc) break;
                 }
-                throw new AssertionError("interpreter boundary synchronization placeholder");
+                require(board.getCpu().getDebugInterface().getProgramCounter() == targetPc,
+                        "interpreter reaches the exact Native interrupted instruction boundary");
+                board.getCpu().raiseInterrupts(R5.MSIP_MASK);
+                board.step(1);
             }
 
             final long handlerStart = RAM_BASE + 0x800;
