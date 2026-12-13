@@ -153,7 +153,14 @@ public final class NativeSednaCpuDifferential {
                 registers[4] = 0x1122334455667788L;
                 board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
                 board.setRunning(true);
-                board.step(1);
+                // Sedna's interpreter may finish its current trace after the requested
+                // cycle budget. Use the debugger's exact single-step for the reference
+                // engine; the Native scheduler path has an instruction-bounded exit.
+                if (nativeCpu) {
+                    board.step(1);
+                } else {
+                    board.getCpu().getDebugInterface().step();
+                }
 
                 require(registers[2] == 1L,
                         "LR.D must retire and load the initial value before DMA (nativeCpu="
@@ -161,7 +168,7 @@ public final class NativeSednaCpuDifferential {
                                 + Long.toHexString(board.getCpu().getDebugInterface().getProgramCounter())
                                 + ", retired=" + board.getCpu().getInstructionsRetired() + ")");
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 4,
-                        "one scheduler cycle must stop after LR.D (nativeCpu=" + nativeCpu
+                        "single-step must stop after LR.D (nativeCpu=" + nativeCpu
                                 + ", pc=0x" + Long.toHexString(
                                 board.getCpu().getDebugInterface().getProgramCounter()) + ")");
                 require(readLongField("reservation_set", board.getCpu()) == RAM_BASE + 0x800,
@@ -180,10 +187,14 @@ public final class NativeSednaCpuDifferential {
                 require(readLongField("reservation_set", board.getCpu()) == -1L,
                         "MemoryMaps DMA write must clear the reservation before guest resumes "
                                 + "(nativeCpu=" + nativeCpu + ")");
-                board.step(1);
+                if (nativeCpu) {
+                    board.step(1);
+                } else {
+                    board.getCpu().getDebugInterface().step();
+                }
 
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 8,
-                        "one scheduler cycle must retire SC.D after DMA (nativeCpu=" + nativeCpu
+                        "single-step must retire SC.D after DMA (nativeCpu=" + nativeCpu
                                 + ", pc=0x" + Long.toHexString(
                                 board.getCpu().getDebugInterface().getProgramCounter()) + ")");
                 require(registers[3] == 1L,
