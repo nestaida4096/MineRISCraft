@@ -151,11 +151,12 @@ switched to this prototype yet.
 
 CMake also builds `libmineriscraft_rv64_dbt_jni`, a JNI adapter over the C ABI.
 The Java owner is `common/src/main/java/net/nestaida/mineriscraft/vm/NativeRv64Dbt.java`.
-It requires a writable direct `ByteBuffer` for guest RAM and keeps that buffer
-strongly reachable for the lifetime of the native handle. The caller must not
-mutate RAM concurrently with `run()`; external writes require code-range or
-full invalidation. A stop request may be issued from another thread. The owner
-must be closed only after all execution has stopped.
+It accepts either a writable direct `ByteBuffer` or Sedna's
+`PhysicalMemory` native allocation and retains the owning object for the
+lifetime of the native handle. The caller must not mutate RAM concurrently
+with `run()`; external writes require code-range or full invalidation. A stop
+request may be issued from another thread. The owner must be closed only after
+all execution has stopped.
 
 The Java owner is integrated through the opt-in `NativeR5Cpu` adapter.
 The matching Sedna fork exposes the CPU factory hook, and MineRISCraft retains
