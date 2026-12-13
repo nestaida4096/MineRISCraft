@@ -86,7 +86,12 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         final long executed;
         nativeExecutionActive = true;
         try {
-            executed = dbt.runSchedulerBlock(MAX_NATIVE_BATCH);
+            // Use the bounded multi-block runner rather than runSchedulerBlock().
+            // The latter deliberately yields at every guest branch/jump, so a tight loop
+            // re-enters JNI once per iteration. run() still checks the atomic stop request
+            // at every guest instruction, and exits on budget exhaustion, guest exceptions,
+            // code writes, FENCE.I, atomics, or other precise DBT boundaries.
+            executed = dbt.run(MAX_NATIVE_BATCH);
         } finally {
             nativeExecutionActive = false;
         }
