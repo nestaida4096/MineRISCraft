@@ -129,7 +129,14 @@ Sedna rather than touching memory beyond the borrowed RAM span. Direct C ABI
 users must call invalidate_range(address, size) or invalidate_all() after
 external writes. NativeR5Cpu uses scheduler-boundary full invalidation for
 sequential device/host writes, and Sedna invalidateCaches() also clears Native
-translations.
+translations. Host-side or asynchronous writers that can overlap CPU execution
+must use `NativeR5Cpu.withExternalRamWrite(Runnable)`: the synchronized adapter
+waits for an in-flight Native block to return, performs the callback while a new
+block is excluded, and invalidates code plus LR/SC reservations in a finally
+block before execution can resume. The callback must write only this CPU's
+mapped guest RAM. Device DMA performed in the normal R5Board device phase is
+serialized by the board scheduler and is observed by the next cycle-window
+invalidation.
 
 The current adapter uses scheduler-boundary full invalidation as a conservative
 interim measure. A future adapter should centralize write notification at the
