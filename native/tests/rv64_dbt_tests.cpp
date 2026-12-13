@@ -49,6 +49,27 @@ int main() try {
     require(dbt.cached_blocks()==1,"translation cache");
     dbt.invalidate_all();require(dbt.cached_blocks()==0,"cache invalidation");
 
+    // A scheduler/cache-only invalidation must not discard an LR/SC reservation.
+    // LR.D and SC.D are separate scheduler blocks, just as they are in Sedna.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    auto enc_atomic = [](unsigned funct5, unsigned rs2, unsigned rs1,
+            unsigned funct3, unsigned rd) {
+        return (funct5 << 27) | (rs2 << 20) | (rs1 << 15)
+                | (funct3 << 12) | (rd << 7) | 0x2fU;
+    };
+    emit(ram,0,enc_atomic(0x02,0,1,3,3)); // LR.D x3,(x1)
+    emit(ram,4,enc_atomic(0x03,2,1,3,4)); // SC.D x4,x2,(x1)
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=base+128;s.x[2]=0x123456789abcdef0ULL;
+    require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+4&&s.reservation_valid,
+            "LR.D establishes reservation at scheduler boundary");
+    dbt.invalidate_code_translations();
+    require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+8&&s.x[4]==0,
+            "code-only invalidation preserves LR/SC reservation across scheduler blocks");
+    require(ram[128]==0xf0&&ram[135]==0x12,
+            "SC.D after code-only invalidation commits the stored value");
+
     // A budget may end in the middle of a translated block without overshooting.
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,2)==2&&s.retired==2,"partial block budget count");
