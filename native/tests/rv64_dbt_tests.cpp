@@ -49,6 +49,36 @@ int main() try {
     require(dbt.cached_blocks()==1,"translation cache");
     dbt.invalidate_all();require(dbt.cached_blocks()==0,"cache invalidation");
 
+    // Legal-but-unsupported SYSTEM instructions must yield to the platform
+    // interpreter without being mislabeled as illegal-instruction traps.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00500093U); // ADDI x1,x0,5
+    emit(ram,4,0x30009073U); // CSRW mstatus,x1
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,8)==1&&s.retired==1&&s.pc==base+4,
+            "SYSTEM instruction handoff preserves the exact faulting PC");
+    require(s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::InterpreterRequired)
+            &&s.exception_cause==0,
+            "CSR handoff is distinct from an architectural illegal-instruction exception");
+    require(dbt.run(s,8)==0&&s.pc==base+4
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::InterpreterRequired),
+            "an entry-point CSR instruction yields without retiring");
+
+    // EBREAK is different: it is a real architectural breakpoint exception.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00100073U);
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==0&&s.retired==0
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::GuestException)
+            &&s.exception_cause==3&&s.fault_pc==base,
+            "EBREAK remains a precise breakpoint exception");
+
+
     // A scheduler/cache-only invalidation must not discard an LR/SC reservation.
     // LR.D and SC.D are separate scheduler blocks, just as they are in Sedna.
     dbt.invalidate_all();
