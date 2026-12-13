@@ -178,9 +178,7 @@ public final class NativeSednaCpuDifferential {
             require(referenceBoard.addDevice(RAM_BASE, referenceRam), "map misaligned reference RAM");
             require(nativeBoard.addDevice(RAM_BASE, nativeRam), "map misaligned Native RAM");
 
-            final ByteBuffer program = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
-            program.putInt(0x800000b7); // lui x1, 0x80000
-            program.putInt(0x10108093); // addi x1, x1, 0x101 (misaligned 8-byte accesses)
+            final ByteBuffer program = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
             program.putInt(0x0000b103); // ld x2, 0(x1)
             program.putInt(0x05a00193); // addi x3, x0, 0x5a
             program.putInt(encodeS(8, 3, 1, 3)); // sd x3, 8(x1), also misaligned
@@ -196,12 +194,14 @@ public final class NativeSednaCpuDifferential {
 
             referenceBoard.getCpu().setXLEN(R5.XLEN_64);
             nativeBoard.getCpu().setXLEN(R5.XLEN_64);
+            referenceBoard.getCpu().getDebugInterface().getGeneralRegisters()[1] = RAM_BASE + 0x101;
+            nativeBoard.getCpu().getDebugInterface().getGeneralRegisters()[1] = RAM_BASE + 0x101;
             referenceBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             nativeBoard.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             referenceBoard.setRunning(true);
             nativeBoard.setRunning(true);
-            referenceBoard.step(5);
-            nativeBoard.step(5);
+            referenceBoard.step(3);
+            nativeBoard.step(3);
 
             final long[] reference = referenceBoard.getCpu().getDebugInterface().getGeneralRegisters();
             final long[] accelerated = nativeBoard.getCpu().getDebugInterface().getGeneralRegisters();
