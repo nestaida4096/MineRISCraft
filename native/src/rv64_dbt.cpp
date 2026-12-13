@@ -1319,13 +1319,19 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
     }
 }
 
+void Rv64Dbt::invalidate_code_translations() {
+    // Scheduler/cache maintenance is not a guest memory write and must not
+    // spuriously invalidate a reservation established by LR.D/LR.W.
+    impl_->cache.clear();
+    impl_->clear_region();
+}
+
 void Rv64Dbt::invalidate_all() {
     // Public full invalidation is also the notification path for external RAM writes.
     if (impl_->ram_sync) {
         impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
     }
-    impl_->cache.clear();
-    impl_->clear_region();
+    invalidate_code_translations();
 }
 
 std::size_t Rv64Dbt::cached_blocks() const noexcept {
