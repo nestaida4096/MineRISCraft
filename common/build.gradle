@@ -13,6 +13,11 @@ dependencies {
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+tasks.register("cleanSednaCompositeBuild") {
+    group = "build"
+    description = "Cleans the included Sedna composite build as part of a clean integration rebuild."
+    dependsOn gradle.includedBuild("sedna").task(":clean")
+}
 tasks.register("verifySednaCompositeBuild") {
     group = "verification"
     description = "Verifies the sibling Sedna fork checkout used by this composite build."
@@ -20,8 +25,10 @@ tasks.register("verifySednaCompositeBuild") {
         def configuredSednaDir = rootProject.providers.gradleProperty("sednaDir")
                 .getOrElse("../sedna")
         def sednaDir = rootProject.file(configuredSednaDir)
-        if (!sednaDir.isDirectory()
-                || !new File(sednaDir, "settings.gradle").isFile()
+        def sednaSettings = ["settings.gradle", "settings.gradle.kts"]
+                .collect { new File(sednaDir, it) }
+                .find { it.isFile() }
+        if (!sednaDir.isDirectory() || sednaSettings == null
                 || !new File(sednaDir, "build.gradle").isFile()) {
             throw new GradleException("Sedna composite build is incomplete at ${sednaDir}.")
         }
