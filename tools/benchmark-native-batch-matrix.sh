@@ -9,6 +9,39 @@ ROUNDS="${ROUNDS:-5}"
 WARMUP="${WARMUP:-1000000}"
 INSTRUCTIONS="${INSTRUCTIONS:-10000000}"
 
+case "$WORKLOAD" in
+  --integer) BLOCK_SIZE=4 ;;
+  --mixed) BLOCK_SIZE=16 ;;
+  --region) BLOCK_SIZE=5 ;;
+  --memory) BLOCK_SIZE=6 ;;
+  --m-mul-paired) BLOCK_SIZE=9 ;;
+  --m-mul-separate) BLOCK_SIZE=8 ;;
+  *)
+    echo "Unsupported workload: $WORKLOAD" >&2
+    exit 2
+    ;;
+esac
+
+round_up_to_block() {
+  local value="$1"
+  if (( value <= 0 )); then
+    echo "Instruction counts must be positive: $value" >&2
+    exit 2
+  fi
+  echo $(( ((value + BLOCK_SIZE - 1) / BLOCK_SIZE) * BLOCK_SIZE ))
+}
+
+REQUESTED_WARMUP="$WARMUP"
+REQUESTED_INSTRUCTIONS="$INSTRUCTIONS"
+WARMUP="$(round_up_to_block "$WARMUP")"
+INSTRUCTIONS="$(round_up_to_block "$INSTRUCTIONS")"
+
+if [[ "$WARMUP" != "$REQUESTED_WARMUP" || "$INSTRUCTIONS" != "$REQUESTED_INSTRUCTIONS" ]]; then
+  echo "Adjusted instruction counts for $WORKLOAD (block size $BLOCK_SIZE):"
+  echo "  warmup: $REQUESTED_WARMUP -> $WARMUP"
+  echo "  measured: $REQUESTED_INSTRUCTIONS -> $INSTRUCTIONS"
+fi
+
 if [[ ! -x "$GRADLE_CMD" ]] && ! command -v "$GRADLE_CMD" >/dev/null 2>&1; then
   echo "Gradle executable not found: $GRADLE_CMD" >&2
   exit 2
