@@ -122,9 +122,10 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
 
 The opt-in VM exposes Native diagnostics through
 `SednaVm.nativeExecutionMetrics()` and `VmRuntimeManager.GuestInfo`: engine
-availability, Native run count, Native retired instructions, interpreter
-fallback count, and current translated-block count. The counters are snapshots
-and do not alter the guest architectural state. Native remains disabled unless
+availability, Native hook/run counts, Native retired instructions, interpreter
+fallback count and rate, current translated-block count, and peak translated
+block count. These are cumulative/snapshot counters and do not alter guest
+architectural state. Native remains disabled unless
 `-Dmineriscraft.nativeDbt=true` is supplied before VM construction.
 
 For a repeatable same-workload comparison, run
