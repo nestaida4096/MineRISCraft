@@ -168,8 +168,9 @@ every guest register remains in a physical host register at all times.
 
 See [INTEGRATION.md](INTEGRATION.md) for the C ABI/JNI boundary, memory
 coherency contract, scheduler/interrupt handoff, native-library packaging, and
-the staged Sedna fallback strategy. No production Minecraft execution path is
-switched to this prototype yet.
+the staged Sedna fallback strategy. A supported Windows x64 runtime bundled
+in a release JAR is selected automatically; unsupported execution stays on
+Sedna.
 
 
 ## JNI adapter
