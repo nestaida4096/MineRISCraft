@@ -152,7 +152,7 @@ tasks.register("stageNativeRuntimeResources") {
             return
         }
         def platform = manifest.getProperty("platform", "")
-        if (!(platform in ["windows-x86_64"])) {
+        if (!(platform in ["windows-x86_64"]) || manifest.getProperty("machine") != "AMD64") {
             throw new GradleException("Unsupported Native DBT packaging platform: ${platform}")
         }
         def libraries = manifest.getProperty("libraries", "")
@@ -176,6 +176,9 @@ tasks.register("stageNativeRuntimeResources") {
             def expectedHash = manifest.getProperty("sha256.${name}", "")
             if (!(expectedHash ==~ /[0-9a-fA-F]{64}/)) {
                 throw new GradleException("Native DBT manifest has no valid SHA-256 for ${name}")
+            }
+            if (!manifest.getProperty("source.${name}", "").trim()) {
+                throw new GradleException("Native DBT manifest has no dependency source for ${name}")
             }
             def digest = java.security.MessageDigest.getInstance("SHA-256")
                     .digest(source.bytes).encodeHex().toString()
