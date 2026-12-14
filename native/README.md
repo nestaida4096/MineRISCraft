@@ -91,7 +91,7 @@ cmake --build native/build --parallel
 ctest --test-dir native/build --output-on-failure
 
 sudo apt-get install -y pax-utils patchelf
-./tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
+bash tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
 ./gradlew :fabric:remapJar :neoforge:remapJar \
   -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=../sedna
 ```
