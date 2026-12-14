@@ -202,7 +202,7 @@ jobs:
         if: success()
         shell: pwsh
         run: |
-          .\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          .\gradlew.bat :fabric:remapJar :neoforge:remapJar :common:writeNativePackagedSmokeSupportClasspath "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $manifestPath = "native-dbt-windows-x64/native-runtime.properties"
@@ -233,6 +233,15 @@ jobs:
           if (!(Test-Path (Join-Path $testClasses "net/nestaida/mineriscraft/vm/NativeRv64DbtSmoke.class"))) {
             throw "Native JNI smoke test class was not compiled."
           }
+          $supportClasspathFile = "common/build/reports/native-packaged-smoke/support-classpath.txt"
+          if (!(Test-Path $supportClasspathFile)) {
+            throw "Packaged smoke support classpath was not generated."
+          }
+          $supportClasspath = (Get-Content $supportClasspathFile -Raw).Trim()
+          if (!(Test-Path $supportClasspath -PathType Leaf) -or
+              [IO.Path]::GetFileName($supportClasspath) -notlike "log4j-api-*.jar") {
+            throw "Packaged smoke support classpath is not the expected Log4j API JAR."
+          }
           $javaExe = Join-Path $env:JAVA_HOME "bin/java.exe"
           if (!(Test-Path $javaExe)) { throw "Java executable not found: $javaExe" }
 
@@ -260,7 +269,10 @@ jobs:
             $smokeRoot = Join-Path (Resolve-Path ".").Path "packaged-runtime-smoke/$platform"
             if (Test-Path $smokeRoot) { Remove-Item $smokeRoot -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
-            $classpath = "$testClasses;$($jarFile.FullName)"
+            # Log4j API is the one host runtime API required by Sedna's
+            # UnsafeMemory initialization; Minecraft normally supplies it.
+            # No other Gradle runtime dependencies are exposed to this JVM.
+            $classpath = "$testClasses;$($jarFile.FullName);$supportClasspath"
             $savedPath = $env:PATH
             try {
               # Keep only the JDK and Windows system directories. In particular,
