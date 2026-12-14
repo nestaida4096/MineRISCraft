@@ -1274,7 +1274,16 @@ public final class NativeSednaCpuDifferential {
             require(registers[1] == 42,
                     "instruction before the guest exception commits exactly once");
             require(registers[10] == 3,
-                    "interpreter trap handler observes breakpoint mcause");
+                    "interpreter trap handler observes breakpoint mcause: nativeCpu=" + nativeCpu
+                            + ", x10=" + registers[10]
+                            + ", mcause=0x" + Long.toHexString(readLongField("mcause", board.getCpu()))
+                            + ", mepc=0x" + Long.toHexString(readLongField("mepc", board.getCpu()))
+                            + ", mtvec=0x" + Long.toHexString(readLongField("mtvec", board.getCpu()))
+                            + ", pc=0x" + Long.toHexString(
+                                    board.getCpu().getDebugInterface().getProgramCounter())
+                            + ", x11=" + registers[11]
+                            + ", x12=0x" + Long.toHexString(registers[12])
+                            + ", x13=" + registers[13]);
             require(registers[12] == RAM_BASE + 0x28,
                     "interpreter trap handler observes the precise faulting PC in mepc"
                             + " (nativeCpu=" + nativeCpu
