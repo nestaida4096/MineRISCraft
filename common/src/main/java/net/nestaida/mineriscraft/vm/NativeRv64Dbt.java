@@ -34,7 +34,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private static final int RESERVATION_EPOCH = 45;
 
     static {
-        System.loadLibrary("mineriscraft_rv64_dbt_jni");
+        NativeRuntimeLoader.load();
     }
 
     private final ByteBuffer ram;
