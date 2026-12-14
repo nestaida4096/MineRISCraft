@@ -34,9 +34,17 @@ mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd)"
 export LD_LIBRARY_PATH="$release_dir:$CONDA_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# lddtree follows the complete DT_NEEDED closure. Its -l output is a flattened
-# pre-order list; reverse it to put transitive dependencies before dependants.
-mapfile -t closure < <(lddtree -l "$jni" | awk '/^\// { print }')
+# Fail closed if any DT_NEEDED edge cannot be resolved. lddtree -l alone omits
+# unresolved names, which would otherwise produce an incomplete manifest and
+# a runtime failure only after the final JAR was distributed.
+dependency_tree="$(lddtree "$jni")"
+if grep -Eq '=>[[:space:]]+None|not found' <<< "$dependency_tree"; then
+    echo "Unresolved ELF dependency in JNI runtime closure:" >&2
+    printf '%s\n' "$dependency_tree" >&2
+    exit 1
+fi
+dependency_list="$(lddtree -l "$jni")"
+mapfile -t closure < <(printf '%s\n' "$dependency_list" | awk '/^\// { print }')
 (("${#closure[@]}" > 0)) || {
     echo "lddtree did not resolve any ELF dependencies for $jni" >&2
     exit 1
@@ -44,6 +52,7 @@ mapfile -t closure < <(lddtree -l "$jni" | awk '/^\// { print }')
 
 jni_real="$(readlink -f "$jni")"
 declare -A staged_hashes=()
+declare -A staged_input_hashes=()
 declare -A staged_sources=()
 declare -a ordered_libraries=()
 
@@ -54,31 +63,49 @@ is_system_library() {
     esac
 }
 
-stage_library() {
+library_soname() {
     local source="$1"
     local name
+    name="$(patchelf --print-soname "$source" 2>/dev/null || true)"
+    if [[ -z "$name" ]]; then
+        name="$(basename "$source")"
+    fi
+    [[ "$name" != */* && "$name" != *\\* && "$name" != "." && "$name" != ".." ]] || {
+        echo "Invalid ELF SONAME '$name' in $source" >&2
+        exit 1
+    }
+    printf '%s\n' "$name"
+}
+
+stage_library() {
+    local source="$1"
+    local expected_name="${2:-}"
+    local name
     local destination
+    local input_hash
     local hash
-    name="$(basename "$source")"
+    name="$(library_soname "$source")"
+    if [[ -n "$expected_name" && "$name" != "$expected_name" ]]; then
+        echo "Unexpected SONAME for $source: expected '$expected_name', got '$name'" >&2
+        exit 1
+    fi
     destination="$output_dir/$name"
     [[ -f "$source" ]] || { echo "Resolved ELF dependency does not exist: $source" >&2; exit 1; }
+    input_hash="$(sha256sum "$source" | awk '{print $1}')"
 
     if [[ -e "$destination" ]]; then
-        hash="$(sha256sum "$source" | awk '{print $1}')"
-        [[ "${staged_hashes[$name]}" == "$hash" ]] || {
-            echo "Conflicting ELF dependencies share the filename $name" >&2
+        [[ "${staged_input_hashes[$name]}" == "$input_hash" ]] || {
+            echo "Conflicting ELF dependencies share the SONAME '$name'" >&2
             exit 1
         }
         return
     fi
 
-    # Dereference system/package-manager symlinks while preserving the DT_NEEDED
-    # basename. Every staged ELF gets an origin-relative search path so its own
-    # transitive LLVM dependencies resolve beside it after JAR extraction.
     cp -L "$source" "$destination"
     patchelf --set-rpath '$ORIGIN' "$destination"
     hash="$(sha256sum "$destination" | awk '{print $1}')"
     staged_hashes[$name]="$hash"
+    staged_input_hashes[$name]="$input_hash"
     if [[ "$source" == "$CONDA_PREFIX/"* ]]; then
         staged_sources[$name]="LLVMRuntime"
     elif [[ "$source" == "$release_dir/"* ]]; then
@@ -90,9 +117,6 @@ stage_library() {
     echo "Staged Linux dependency: $name <- $source"
 }
 
-# Keep non-system dependencies only. glibc, the ELF interpreter, libstdc++ and
-# other distribution libraries remain host dependencies; conda/LLVM libraries
-# and the MineRISCraft C ABI are bundled.
 for ((index=${#closure[@]}-1; index>=0; index--)); do
     dependency="${closure[index]}"
     dependency_real="$(readlink -f "$dependency")"
@@ -103,13 +127,8 @@ for ((index=${#closure[@]}-1; index>=0; index--)); do
     stage_library "$dependency"
 done
 
-# Ensure the C ABI is present even if the dependency walker emits only canonical
-# targets, and put the JNI bridge last as required by NativeRuntimeLoader.
-c_api_name="$(basename "$c_api")"
-if [[ ! -f "$output_dir/$c_api_name" ]]; then
-    stage_library "$c_api"
-fi
-stage_library "$jni"
+stage_library "$c_api" "libmineriscraft_rv64_dbt.so"
+stage_library "$jni" "libmineriscraft_rv64_dbt_jni.so"
 
 library_list="$(IFS=';'; echo "${ordered_libraries[*]}")"
 [[ "${ordered_libraries[-1]}" == "libmineriscraft_rv64_dbt_jni.so" ]] || {
