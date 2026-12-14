@@ -17,7 +17,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
-import java.util.Set;
 
 /**
  * Extracts and loads the platform Native DBT runtime embedded in the mod JAR.
@@ -164,10 +163,6 @@ final class NativeRuntimeLoader {
 
     private static boolean isSupportedPlatform(String platform) {
         return "windows-x86_64".equals(platform) || "linux-x86_64".equals(platform);
-    }
-
-    private static String nativeExtension(String platform) {
-        return "windows-x86_64".equals(platform) ? ".dll" : ".so";
     }
 
     private static String jniLibraryName(String platform) {
