@@ -172,7 +172,7 @@ jobs:
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          .\gradlew.bat :common:test :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -180,7 +180,7 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ./gradlew :common:testNativeDbtJni :common:testNativeSednaCpu \
+          ./gradlew :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
 
