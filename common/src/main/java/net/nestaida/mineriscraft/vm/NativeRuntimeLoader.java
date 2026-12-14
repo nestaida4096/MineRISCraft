@@ -33,6 +33,15 @@ final class NativeRuntimeLoader {
     private NativeRuntimeLoader() {
     }
 
+    static boolean isBundledRuntimeAvailable() {
+        final String platform = detectPlatform();
+        if (!"windows-x86_64".equals(platform)) {
+            return false;
+        }
+        return NativeRuntimeLoader.class.getResource(
+                WINDOWS_RESOURCE_ROOT + "native-runtime.properties") != null;
+    }
+
     static synchronized void load() {
         if (loaded) {
             return;
