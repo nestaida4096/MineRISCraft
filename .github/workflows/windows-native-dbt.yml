@@ -185,20 +185,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $manifest = Get-Content "native-dbt-windows-x64/native-runtime.properties" -Raw
-          $librariesLine = [regex]::Match($manifest, '(?m)^libraries=(.+)        uses: actions/upload-artifact@v4
-        with:
-          name: mineriscraft-native-dbt-windows-x64
-          path: |
-            native-dbt-windows-x64/**
-            benchmark-interpreter.log
-            benchmark-native.log
-            benchmark-comparison.txt
-            native/build/Testing/Temporary/LastTest.log
-            fabric/build/libs/*-fabric.jar
-            neoforge/build/libs/*-neoforge.jar
-          if-no-files-found: warn
-          retention-days: 14
-)
+          $librariesLine = [regex]::Match($manifest, "(?m)^libraries=(.+)$")
           if (!$librariesLine.Success) { throw "Native runtime manifest has no libraries entry." }
           $libraries = $librariesLine.Groups[1].Value.Split(';')
           $jars = @(
@@ -232,5 +219,7 @@ jobs:
             benchmark-native.log
             benchmark-comparison.txt
             native/build/Testing/Temporary/LastTest.log
+            fabric/build/libs/*-fabric.jar
+            neoforge/build/libs/*-neoforge.jar
           if-no-files-found: warn
           retention-days: 14
