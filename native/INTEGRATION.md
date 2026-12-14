@@ -16,8 +16,9 @@ This adapter is deliberately restricted to RV64 M-mode with MPRV clear and a
 single contiguous PhysicalMemory region beginning at 0x80000000. S/U mode,
 including Sv39, remains entirely on Sedna. M-mode with MPRV set also remains
 on Sedna because data accesses then use MPP's effective privilege and may
-require page translation and permission checks. The native path is experimental
-and must not yet be selected for normal Linux boot workloads.
+require page translation and permission checks. Native selection does not
+change this boundary; a normal Linux boot workload still executes privileged
+and supervisor work through Sedna.
 
 SYSTEM instructions are not partially emulated by the DBT. CSR accesses,
 ECALL/EBREAK, WFI, MRET/SRET, SFENCE.VMA, and other privileged encodings are
