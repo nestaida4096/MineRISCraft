@@ -282,5 +282,6 @@ tasks.register("testNativeDbtJni", JavaExec) {
     dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
-    jvmArgs "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
+    jvmArgs "-Dmineriscraft.nativeDbt.developmentLoadLibrary=true",
+            "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
 }
