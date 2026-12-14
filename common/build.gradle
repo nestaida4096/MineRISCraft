@@ -193,8 +193,8 @@ tasks.register("stageNativeRuntimeResources") {
             resourceDirectory.mkdirs()
             libraries.each { name ->
                 def validName = platform == "windows-x86_64"
-                        ? (name ==~ /[A-Za-z0-9_.+-]+\\.dll/)
-                        : (name ==~ /[A-Za-z0-9_.+-]+\\.so(?:\\.[0-9]+)*/)
+                        ? (name ==~ /[A-Za-z0-9_.+-]+\.dll/)
+                        : (name ==~ /[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*/)
                 if (!validName || name.contains("/") || name.contains("\\")) {
                     throw new GradleException("Invalid native library name in ${platform} manifest: ${name}")
                 }
