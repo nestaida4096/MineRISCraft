@@ -274,7 +274,7 @@ jobs:
               if (!(Test-Path $extractedDll -PathType Leaf)) {
                 throw "Packaged runtime did not extract $library for $($jarFile.Name)."
               }
-              $expectedHash = [regex]::Match($manifest, "(?m)^sha256\\.$([regex]::Escape($library))=([0-9a-fA-F]{64})$")
+              $expectedHash = [regex]::Match($manifest, "(?m)^sha256\.$([regex]::Escape($library))=([0-9a-fA-F]{64})$")
               if (!$expectedHash.Success) { throw "Manifest has no valid hash for $library." }
               $actualHash = (Get-FileHash $extractedDll -Algorithm SHA256).Hash
               if ($actualHash -ne $expectedHash.Groups[1].Value) {
