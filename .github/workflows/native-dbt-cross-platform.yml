@@ -228,13 +228,21 @@ jobs:
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 2>&1 | tee benchmark-native.log
           python3 tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
-      - name: Upload platform runtime and benchmark evidence
+      - name: Upload staged platform runtime
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: native-dbt-${{ matrix.platform }}
+          path: native-dbt-runtimes/${{ matrix.platform }}/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload benchmark and CTest diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-dbt-diagnostics-${{ matrix.platform }}
           path: |
-            native-dbt-runtimes/${{ matrix.platform }}/**
             benchmark-interpreter.log
             benchmark-native.log
             benchmark-comparison.txt
