@@ -155,7 +155,7 @@ jobs:
       - name: Run Java-to-JNI smoke and Sedna differential tests
         shell: pwsh
         run: |
-          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$env:LLVM_DIR" -PnativeRuntimeDir=native-dbt-windows-x64 -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Benchmark Interpreter with fixed workload
