@@ -104,20 +104,20 @@ jobs:
       - name: Inspect Native DLL manifests and runtime imports
         shell: pwsh
         run: |
-          $sdkBin = "${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin"
+          $sdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
           $mt = $null
           if (Test-Path $sdkBin) {
             $mt = Get-ChildItem $sdkBin -Filter mt.exe -Recurse -File -ErrorAction SilentlyContinue |
               Sort-Object { [version]($_.Directory.Parent.Name -replace '^v','') } -Descending |
               Select-Object -First 1 -ExpandProperty FullName
           }
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\\Installer\\vswhere.exe"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
           $dumpbin = $null
           if (Test-Path $vswhere) {
             $vsInstall = & $vswhere -latest -products "*" -property installationPath
             if ($vsInstall) {
-              $dumpbin = Get-ChildItem (Join-Path $vsInstall "VC\\Tools\\MSVC") -Filter dumpbin.exe -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -match "\\Hostx64\\x64\\dumpbin.exe$" } |
+              $dumpbin = Get-ChildItem (Join-Path $vsInstall "VC\Tools\MSVC") -Filter dumpbin.exe -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match "\Hostx64\x64\dumpbin.exe$" } |
                 Sort-Object FullName -Descending |
                 Select-Object -First 1 -ExpandProperty FullName
             }
