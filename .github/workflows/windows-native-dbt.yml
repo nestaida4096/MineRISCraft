@@ -175,6 +175,52 @@ jobs:
             "JNI load order and SHA-256 hashes are recorded in native-runtime.properties."
           ) | Out-File (Join-Path $stage "BUILD-MANIFEST.txt") -Encoding utf8
 
+      - name: Verify JAR-extracted JNI runtime and build both mod JARs
+        if: success()
+        shell: pwsh
+        run: |
+          .\gradlew.bat :common:testNativeDbtJni "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $manifest = Get-Content "native-dbt-windows-x64/native-runtime.properties" -Raw
+          $librariesLine = [regex]::Match($manifest, '(?m)^libraries=(.+)        uses: actions/upload-artifact@v4
+        with:
+          name: mineriscraft-native-dbt-windows-x64
+          path: |
+            native-dbt-windows-x64/**
+            benchmark-interpreter.log
+            benchmark-native.log
+            benchmark-comparison.txt
+            native/build/Testing/Temporary/LastTest.log
+            fabric/build/libs/*-fabric.jar
+            neoforge/build/libs/*-neoforge.jar
+          if-no-files-found: warn
+          retention-days: 14
+)
+          if (!$librariesLine.Success) { throw "Native runtime manifest has no libraries entry." }
+          $libraries = $librariesLine.Groups[1].Value.Split(';')
+          $jars = @(
+            Get-ChildItem "fabric/build/libs" -Filter "*-fabric.jar" -File
+            Get-ChildItem "neoforge/build/libs" -Filter "*-neoforge.jar" -File
+          )
+          if ($jars.Count -ne 2) { throw "Expected exactly one Fabric and one NeoForge release JAR." }
+          foreach ($jarFile in $jars) {
+            $entries = & jar tf $jarFile.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect JAR: $($jarFile.FullName)" }
+            $prefix = "META-INF/native/windows-x86_64/"
+            foreach ($library in $libraries) {
+              if ($entries -notcontains ($prefix + $library)) {
+                throw "JAR is missing bundled Native DBT library $library : $($jarFile.Name)"
+              }
+            }
+            if ($entries -notcontains ($prefix + "native-runtime.properties")) {
+              throw "JAR is missing the Native DBT manifest: $($jarFile.Name)"
+            }
+            Write-Host "Verified bundled Native DBT runtime in $($jarFile.FullName)"
+          }
+
       - name: Upload Windows DLLs and verification logs
         if: always()
         uses: actions/upload-artifact@v4
