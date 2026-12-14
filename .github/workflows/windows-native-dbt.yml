@@ -112,10 +112,9 @@ jobs:
         run: |
           ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # JNI loads the bridge from java.library.path; Windows resolves its
-          # dependent DLLs through PATH. Stage the complete dependency closure
-          # before starting any JVM that loads the native bridge.
-          "native-dbt-windows-x64" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          # NativeRuntimeLoader loads every staged dependency by absolute path.
+          # Do not add the staging directory to PATH; later packaged-JAR smoke
+          # tests intentionally run with a sanitized PATH.
           @(
             "MineRISCraft branch: $env:GITHUB_REF_NAME"
             "MineRISCraft commit: $env:GITHUB_SHA"
@@ -199,24 +198,36 @@ jobs:
             throw "Native DBT did not improve the median MIPS on this runner."
           }
 
-      - name: Verify JAR-extracted JNI runtime and build both mod JARs
+      - name: Build and verify packaged Native runtime in both mod JARs
         if: success()
         shell: pwsh
         run: |
-          .\gradlew.bat :common:testNativeDbtJni "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          .\\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $manifest = Get-Content "native-dbt-windows-x64/native-runtime.properties" -Raw
+          $manifestPath = "native-dbt-windows-x64/native-runtime.properties"
+          if (!(Test-Path $manifestPath)) { throw "Staged Native runtime manifest is missing." }
+          $manifest = Get-Content $manifestPath -Raw
           $librariesLine = [regex]::Match($manifest, "(?m)^libraries=(.+)$")
           if (!$librariesLine.Success) { throw "Native runtime manifest has no libraries entry." }
           $libraries = $librariesLine.Groups[1].Value.Split(';')
+          if ($libraries.Count -lt 3 -or $libraries[-1] -ne "mineriscraft_rv64_dbt_jni.dll") {
+            throw "Native runtime manifest has an invalid dependency list or JNI load order."
+          }
+          $manifestHash = (Get-FileHash $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 24)
           $jars = @(
             Get-ChildItem "fabric/build/libs" -Filter "*-fabric.jar" -File
             Get-ChildItem "neoforge/build/libs" -Filter "*-neoforge.jar" -File
           )
           if ($jars.Count -ne 2) { throw "Expected exactly one Fabric and one NeoForge release JAR." }
+
+          $testClasses = (Resolve-Path "common/build/classes/java/test").Path
+          if (!(Test-Path (Join-Path $testClasses "net/nestaida/mineriscraft/vm/NativeRv64DbtSmoke.class"))) {
+            throw "Native JNI smoke test class was not compiled."
+          }
+          $javaExe = Join-Path $env:JAVA_HOME "bin/java.exe"
+          if (!(Test-Path $javaExe)) { throw "Java executable not found: $javaExe" }
+
           foreach ($jarFile in $jars) {
             $entries = & jar tf $jarFile.FullName
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect JAR: $($jarFile.FullName)" }
@@ -229,7 +240,44 @@ jobs:
             if ($entries -notcontains ($prefix + "native-runtime.properties")) {
               throw "JAR is missing the Native DBT manifest: $($jarFile.Name)"
             }
-            Write-Host "Verified bundled Native DBT runtime in $($jarFile.FullName)"
+
+            # Each platform artifact gets a fresh JVM. The classpath contains
+            # only the test harness and the finished mod JAR: no common main
+            # classes/resources, staged DLL directory, or development loader
+            # property can satisfy the runtime resource lookup.
+            $platform = if ($jarFile.Name -like "*-fabric.jar") { "fabric" } else { "neoforge" }
+            $smokeRoot = Join-Path (Resolve-Path ".").Path "packaged-runtime-smoke/$platform"
+            if (Test-Path $smokeRoot) { Remove-Item $smokeRoot -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+            $classpath = "$testClasses;$($jarFile.FullName)"
+            $savedPath = $env:PATH
+            try {
+              # Keep only the JDK and Windows system directories. In particular,
+              # neither LLVM's bin directory nor the staged DLL directory is visible.
+              $env:PATH = "$env:JAVA_HOME\\bin;$env:SystemRoot\\System32;$env:SystemRoot"
+              & $javaExe "-Duser.dir=$smokeRoot" -cp $classpath "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
+              if ($LASTEXITCODE -ne 0) {
+                throw "Packaged JNI smoke test failed for $($jarFile.Name)."
+              }
+            }
+            finally {
+              $env:PATH = $savedPath
+            }
+
+            $extractedRoot = Join-Path $smokeRoot "config/mineriscraft/native/windows-x86_64/$manifestHash"
+            foreach ($library in $libraries) {
+              $extractedDll = Join-Path $extractedRoot $library
+              if (!(Test-Path $extractedDll -PathType Leaf)) {
+                throw "Packaged runtime did not extract $library for $($jarFile.Name)."
+              }
+              $expectedHash = [regex]::Match($manifest, "(?m)^sha256\\.$([regex]::Escape($library))=([0-9a-fA-F]{64})$")
+              if (!$expectedHash.Success) { throw "Manifest has no valid hash for $library." }
+              $actualHash = (Get-FileHash $extractedDll -Algorithm SHA256).Hash
+              if ($actualHash -ne $expectedHash.Groups[1].Value) {
+                throw "Extracted DLL hash mismatch: $library in $($jarFile.Name)."
+              }
+            }
+            Write-Host "PASS: final $platform JAR extracted, hash-verified, and executed Native JNI without development paths."
           }
 
       - name: Upload Windows DLLs and verification logs
