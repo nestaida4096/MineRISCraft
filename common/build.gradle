@@ -176,7 +176,6 @@ tasks.register("stageNativeRuntimeResources") {
                 throw new GradleException("Duplicate Native DBT runtime platform: ${platform}")
             }
 
-            def extension = platform == "windows-x86_64" ? "dll" : "so"
             def jniLibrary = platform == "windows-x86_64"
                     ? "mineriscraft_rv64_dbt_jni.dll"
                     : "libmineriscraft_rv64_dbt_jni.so"
@@ -196,7 +195,7 @@ tasks.register("stageNativeRuntimeResources") {
                 def validName = platform == "windows-x86_64"
                         ? (name ==~ /[A-Za-z0-9_.+-]+\\.dll/)
                         : (name ==~ /[A-Za-z0-9_.+-]+\\.so(?:\\.[0-9]+)*/)
-                if (!validName || name.contains("/") || name.contains("\\\\")) {
+                if (!validName || name.contains("/") || name.contains("\\")) {
                     throw new GradleException("Invalid native library name in ${platform} manifest: ${name}")
                 }
                 def source = new File(runtimeDirectory, name)
