@@ -82,7 +82,8 @@ final class NativeRuntimeLoader {
         }
 
         if (!"READY".equals(manifest.getProperty("status"))
-                || !"windows-x86_64".equals(manifest.getProperty("platform"))) {
+                || !"windows-x86_64".equals(manifest.getProperty("platform"))
+                || !"AMD64".equals(manifest.getProperty("machine"))) {
             throw new UnsatisfiedLinkError("The bundled Native DBT runtime manifest is not ready.");
         }
 
