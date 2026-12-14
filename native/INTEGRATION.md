@@ -2,13 +2,15 @@
 
 ## Current boundary
 
-The existing Sedna interpreter remains the default and correctness fallback.
-An experimental NativeR5Cpu adapter is now available only when the JVM is
-started with -Dmineriscraft.nativeDbt=true. The adapter is installed through
-R5Board's CPU factory; ordinary launches continue to construct the default
-Sedna CPU. The MineRISCraft Gradle settings use the sibling ../sedna checkout
-(the feature/mineriscraft-cpu-factory-2.1.0 branch) as a composite build. Override
-the location with -PsednaDir=/path/to/sedna when needed.
+The existing Sedna interpreter remains the correctness fallback.
+An experimental NativeR5Cpu adapter is installed through R5Board's CPU
+factory when a supported Native DBT runtime is embedded in the release JAR.
+On unsupported platforms or builds without the runtime, Sedna's default CPU
+is selected. Set -Dmineriscraft.nativeDbt=false to force the interpreter, or
+-Dmineriscraft.nativeDbt=true to explicitly request a Native DBT attempt for
+development/testing. The MineRISCraft Gradle settings use the sibling ../sedna
+checkout (the feature/mineriscraft-cpu-factory-2.1.0 branch) as a composite
+build. Override the location with -PsednaDir=/path/to/sedna when needed.
 
 This adapter is deliberately restricted to RV64 M-mode with MPRV clear and a
 single contiguous PhysicalMemory region beginning at 0x80000000. S/U mode,
