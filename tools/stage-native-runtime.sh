@@ -111,11 +111,12 @@ if [[ ! -f "$output_dir/$c_api_name" ]]; then
 fi
 stage_library "$jni"
 
+library_list="$(IFS=';'; echo "${ordered_libraries[*]}")"
 [[ "${ordered_libraries[-1]}" == "libmineriscraft_rv64_dbt_jni.so" ]] || {
     echo "JNI bridge must be the final library in the load order." >&2
     exit 1
 }
-[[ ";${ordered_libraries[*]};" == *";libmineriscraft_rv64_dbt.so;"* ]] || {
+[[ ";${library_list};" == *";libmineriscraft_rv64_dbt.so;"* ]] || {
     echo "Native DBT C ABI library is missing from the dependency closure." >&2
     exit 1
 }
