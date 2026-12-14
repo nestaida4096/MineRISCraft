@@ -294,3 +294,28 @@ tasks.register("testNativeDbtJni", JavaExec) {
     mainClass = "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
     jvmArgs "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativePackagingDirectory.absolutePath}"
 }
+
+
+/*
+ * The packaged-JAR smoke runs outside Minecraft, so it must supply the
+ * Log4j API that the Minecraft launcher normally provides to Sedna.
+ * Keep this support classpath deliberately narrow: the completed mod JAR
+ * remains responsible for providing MineRISCraft and Sedna classes/resources.
+ */
+tasks.register("writeNativePackagedSmokeSupportClasspath") {
+    group = "verification"
+    description = "Writes the minimal external runtime support classpath for the packaged Native JNI smoke."
+    dependsOn tasks.named("testClasses")
+    doLast {
+        def log4jJars = sourceSets.test.runtimeClasspath.files.findAll {
+            it.isFile() && it.name.startsWith("log4j-api-") && it.name.endsWith(".jar")
+        }
+        if (log4jJars.size() != 1) {
+            throw new GradleException("Expected exactly one Log4j API runtime JAR for the packaged smoke, found ${log4jJars.size()}.")
+        }
+        def outputFile = layout.buildDirectory.file("reports/native-packaged-smoke/support-classpath.txt").get().asFile
+        outputFile.parentFile.mkdirs()
+        outputFile.setText(log4jJars.single().absolutePath, "UTF-8")
+        println "Packaged Native smoke support: ${log4jJars.single().name}"
+    }
+}
