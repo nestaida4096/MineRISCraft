@@ -255,7 +255,7 @@ jobs:
             try {
               # Keep only the JDK and Windows system directories. In particular,
               # neither LLVM's bin directory nor the staged DLL directory is visible.
-              $env:PATH = "$env:JAVA_HOME\\bin;$env:SystemRoot\\System32;$env:SystemRoot"
+              $env:PATH = "$env:JAVA_HOME\bin;$env:SystemRoot\System32;$env:SystemRoot"
               & $javaExe "-Duser.dir=$smokeRoot" -cp $classpath "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
               if ($LASTEXITCODE -ne 0) {
                 throw "Packaged JNI smoke test failed for $($jarFile.Name)."
