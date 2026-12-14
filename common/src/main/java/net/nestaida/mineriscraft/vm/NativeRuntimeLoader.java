@@ -34,12 +34,38 @@ final class NativeRuntimeLoader {
     }
 
     static boolean isBundledRuntimeAvailable() {
-        final String platform = detectPlatform();
-        if (!"windows-x86_64".equals(platform)) {
+        if (!"windows-x86_64".equals(detectPlatform())) {
             return false;
         }
-        return NativeRuntimeLoader.class.getResource(
-                WINDOWS_RESOURCE_ROOT + "native-runtime.properties") != null;
+        try (InputStream input = NativeRuntimeLoader.class.getResourceAsStream(
+                WINDOWS_RESOURCE_ROOT + "native-runtime.properties")) {
+            if (input == null) {
+                return false;
+            }
+            final Properties manifest = new Properties();
+            manifest.load(input);
+            if (!"READY".equals(manifest.getProperty("status"))
+                    || !"windows-x86_64".equals(manifest.getProperty("platform"))
+                    || !"AMD64".equals(manifest.getProperty("machine"))) {
+                return false;
+            }
+            final List<String> libraries = parseLibraries(manifest.getProperty("libraries"));
+            if (libraries.isEmpty()
+                    || !JNI_LIBRARY.equals(libraries.get(libraries.size() - 1))
+                    || !libraries.contains("mineriscraft_rv64_dbt.dll")) {
+                return false;
+            }
+            for (String library : libraries) {
+                if (!manifest.getProperty("sha256." + library, "").matches("[0-9a-fA-F]{64}")
+                        || manifest.getProperty("source." + library, "").isBlank()
+                        || NativeRuntimeLoader.class.getResource(WINDOWS_RESOURCE_ROOT + library) == null) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException | RuntimeException error) {
+            return false;
+        }
     }
 
     static synchronized void load() {
