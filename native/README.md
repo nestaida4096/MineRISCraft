@@ -59,15 +59,15 @@ dependency-first load order, dependency source labels, and SHA-256 hashes. Gradl
 those hashes and embeds the runtime under
 `META-INF/native/windows-x86_64/` in both release JARs.
 
-At runtime, `NativeRuntimeLoader` extracts the verified DLLs to the instance's
-`config/mineriscraft/native/` cache and loads each by absolute path, with
-dependencies loaded before the JNI bridge. A missing or invalid bundled
-runtime causes the existing Sedna Interpreter fallback rather than preventing
-Minecraft from starting.
+At runtime, `NativeRuntimeLoader` extracts the verified native libraries to
+the instance's `config/mineriscraft/native/<platform>/` cache and loads each
+by absolute path, with dependencies loaded before the JNI bridge. A missing
+or invalid bundled runtime causes the existing Sedna Interpreter fallback
+rather than preventing Minecraft from starting.
 
-When a supported runtime is embedded in the release JAR, Native DBT
-is selected automatically on Windows x64. The user does not need to set a
-JVM argument or configure a DLL search path. Set
+When a supported runtime is embedded in the release JAR, Native DBT is selected
+automatically on Windows x64 or Linux x86-64. The user does not need to set a
+JVM argument or configure a native-library search path. Set
 `-Dmineriscraft.nativeDbt=false` to force the Sedna Interpreter; setting it
 to `true` explicitly requests Native DBT for development/testing.
 
@@ -76,6 +76,57 @@ The Gradle JNI test task explicitly enables the development loader fallback;
 production mod JARs do not require a DLL search-path setting. If the bundled
 runtime is absent or fails verification/loading, MineRISCraft logs the failure
 and continues with Sedna.
+
+## Linux x64 build
+
+Use a Linux x86-64 host with CMake 3.20+, a C++20 compiler, Java 21,
+LLVM 18+ development files, and zlib development files. The cross-platform
+manual workflow uses Ubuntu 22.04 as its build baseline and LLVM 22.1.8 from
+conda-forge:
+
+```bash
+export LLVM_DIR="$(llvm-config --cmakedir)"
+cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR"
+cmake --build native/build --parallel
+ctest --test-dir native/build --output-on-failure
+
+sudo apt-get install -y pax-utils patchelf
+./tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
+./gradlew :fabric:remapJar :neoforge:remapJar \
+  -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=../sedna
+```
+
+The Linux staging script resolves the ELF dependency tree, includes the
+MineRISCraft C ABI and non-system LLVM/runtime shared libraries, verifies
+x86-64 ELF files, records dependency-first order and SHA-256 hashes, and sets
+an `$ORIGIN` runtime search path on staged ELF libraries. Distribution-provided
+glibc and other system libraries are intentionally not bundled. The shipped
+Linux runtime therefore requires a compatible glibc baseline; CI builds it
+on Ubuntu 22.04 rather than assuming every Linux distribution has LLVM or the
+same C runtime.
+
+## One JAR for Windows and Linux
+
+Build/stage each platform independently, then point Gradle at the parent
+directory containing both platform subdirectories:
+
+```text
+native-dbt-runtimes/
+  windows-x86_64/native-runtime.properties
+  linux-x86_64/native-runtime.properties
+```
+
+```bash
+./gradlew :fabric:remapJar :neoforge:remapJar \
+  -PnativeRuntimeDir=native-dbt-runtimes -PsednaDir=../sedna
+```
+
+The resulting Fabric and NeoForge JARs contain both
+`META-INF/native/windows-x86_64/` and `META-INF/native/linux-x86_64/`.
+At runtime, the shared Java loader selects only the host's matching directory.
+The manual workflow `.github/workflows/native-dbt-cross-platform.yml` builds,
+benchmarks, packages, and smoke-tests both host platforms. It is
+`workflow_dispatch` only; normal commits do not dispatch native builds.
 
 ## Benchmarks
 
@@ -168,9 +219,9 @@ every guest register remains in a physical host register at all times.
 
 See [INTEGRATION.md](INTEGRATION.md) for the C ABI/JNI boundary, memory
 coherency contract, scheduler/interrupt handoff, native-library packaging, and
-the staged Sedna fallback strategy. A supported Windows x64 runtime bundled
-in a release JAR is selected automatically; unsupported execution stays on
-Sedna.
+the staged Sedna fallback strategy. A supported Windows x64 or Linux x86-64 runtime bundled
+in a release JAR is selected automatically on Windows x64 and Linux x86-64;
+unsupported execution stays on Sedna.
 
 
 ## JNI adapter
@@ -185,8 +236,8 @@ request may be issued from another thread. The owner must be closed only after
 all execution has stopped.
 
 The Java owner is integrated through the `NativeR5Cpu` adapter. When a
-supported Windows x64 runtime is bundled in the release JAR, Native is selected
-automatically. Set `-Dmineriscraft.nativeDbt=false` before VM construction to
+supported Windows x64 or Linux x86-64 runtime is bundled in the release JAR,
+Native is selected automatically. Set `-Dmineriscraft.nativeDbt=false` before VM construction to
 force the Sedna Interpreter. If extraction, hash verification, JNI loading, or
 the Native execution contract fails, the adapter falls back to Sedna.
 
