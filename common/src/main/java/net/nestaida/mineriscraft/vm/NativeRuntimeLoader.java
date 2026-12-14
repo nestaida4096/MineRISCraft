@@ -58,8 +58,10 @@ final class NativeRuntimeLoader {
         try (InputStream input = NativeRuntimeLoader.class.getResourceAsStream(
                 resourceRoot + "native-runtime.properties")) {
             if (input == null) {
-                if (Boolean.getBoolean("mineriscraft.nativeDbt.developmentLoadLibrary")) {
-                    System.loadLibrary("mineriscraft_rv64_dbt_jni");
+                final String developmentDirectory =
+                        System.getProperty("mineriscraft.nativeDbt.developmentRuntimeDir", "");
+                if (!developmentDirectory.isBlank()) {
+                    loadDevelopmentRuntime(Path.of(developmentDirectory));
                     loaded = true;
                     return;
                 }
@@ -105,6 +107,45 @@ final class NativeRuntimeLoader {
             loaded = true;
         } catch (IOException | NoSuchAlgorithmException error) {
             throw linkError("Could not extract the bundled Native DBT runtime.", error);
+        }
+    }
+
+
+    /**
+     * Loads a staged development runtime using the same dependency-first absolute-path
+     * loading strategy as the packaged runtime. This intentionally avoids PATH and
+     * java.library.path so the smoke test exercises the actual Windows loader contract.
+     */
+    private static void loadDevelopmentRuntime(Path directory) {
+        final Path manifestPath = directory.resolve("native-runtime.properties");
+        final Properties manifest = new Properties();
+        try (InputStream input = Files.newInputStream(manifestPath)) {
+            manifest.load(input);
+            if (!"READY".equals(manifest.getProperty("status"))
+                    || !"windows-x86_64".equals(manifest.getProperty("platform"))) {
+                throw new IOException("Development Native DBT manifest is not ready.");
+            }
+            final List<String> libraries = parseLibraries(manifest.getProperty("libraries"));
+            if (libraries.isEmpty()
+                    || !JNI_LIBRARY.equals(libraries.get(libraries.size() - 1))
+                    || !libraries.contains("mineriscraft_rv64_dbt.dll")) {
+                throw new IOException("Development Native DBT manifest has an invalid DLL list.");
+            }
+            for (String library : libraries) {
+                final Path file = directory.resolve(library).toAbsolutePath().normalize();
+                if (!file.getParent().equals(directory.toAbsolutePath().normalize())
+                        || !Files.isRegularFile(file)) {
+                    throw new IOException("Missing or invalid development DLL: " + library);
+                }
+                final String expectedHash = manifest.getProperty("sha256." + library, "");
+                if (!expectedHash.matches("[0-9a-fA-F]{64}")
+                        || !expectedHash.equalsIgnoreCase(sha256(file))) {
+                    throw new IOException("SHA-256 mismatch for development DLL " + library);
+                }
+                System.load(file.toString());
+            }
+        } catch (IOException | NoSuchAlgorithmException error) {
+            throw linkError("Could not load the staged development Native DBT runtime.", error);
         }
     }
 
