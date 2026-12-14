@@ -150,18 +150,22 @@ jobs:
           sudo apt-get install -y pax-utils patchelf
           ./tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
 
-      - name: Build the local Sedna composite dependency
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+      - name: Build the local Sedna composite dependency (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          if ($IsWindows) {
-            Push-Location sedna
-            try {
-              .\gradlew.bat jar --no-daemon --stacktrace --console=plain
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            } finally { Pop-Location }
-          } else {
-            (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
-          }
+          Push-Location sedna
+          try {
+            .\\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+
+      - name: Build the local Sedna composite dependency (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
 
       - name: Run JNI smoke and Sedna differential tests (Windows)
         if: runner.os == 'Windows'
@@ -347,15 +351,19 @@ jobs:
           name: mineriscraft-multi-platform-jars
           path: release
 
-      - name: Build smoke harness and support classpath
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+      - name: Build smoke harness and support classpath (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          if ($IsWindows) {
-            .\gradlew.bat :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            ./gradlew :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
-          }
+          .\\gradlew.bat :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build smoke harness and support classpath (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
 
       - name: Run final packaged-JAR smoke (Windows)
         if: runner.os == 'Windows'
