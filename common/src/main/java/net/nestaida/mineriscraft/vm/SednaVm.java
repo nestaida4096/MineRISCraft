@@ -93,11 +93,18 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(GuestPointerDevice.class, new GuestPointerDeviceProvider());
         DeviceTreeRegistry.putProvider(GuestPcmAudioDevice.class, new GuestPcmAudioDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
-        // Native DBT remains opt-in; the default VM continues to use Sedna's reference CPU.
-        final boolean nativeDbtRequested = Boolean.getBoolean("mineriscraft.nativeDbt");
+        // A release JAR with a bundled runtime uses Native DBT automatically.
+        // An explicit system property still permits developers/users to override that default.
+        final String nativeDbtOverride = System.getProperty("mineriscraft.nativeDbt");
+        final boolean nativeDbtRequested = nativeDbtOverride != null
+                ? Boolean.parseBoolean(nativeDbtOverride)
+                : NativeRuntimeLoader.isBundledRuntimeAvailable();
         board = nativeDbtRequested ? new R5Board(NativeR5Cpu::new) : new R5Board();
-        MineRISCraft.LOGGER.info("MineRISCraft VM CPU selected: mode={}, nativeDbtProperty={}",
-                nativeDbtRequested ? "NativeR5Cpu" : "SednaInterpreter", nativeDbtRequested);
+        MineRISCraft.LOGGER.info(
+                "MineRISCraft VM CPU selected: mode={}, nativeDbtOverride={}, bundledRuntime={}",
+                nativeDbtRequested ? "NativeR5Cpu" : "SednaInterpreter",
+                nativeDbtOverride,
+                NativeRuntimeLoader.isBundledRuntimeAvailable());
         ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpu());
         uart = new UART16550A();
 

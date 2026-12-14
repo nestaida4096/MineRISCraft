@@ -1,6 +1,9 @@
 # RV64 native DBT prototype
 
-This backend is isolated from Minecraft and the existing Sedna execution path. It validates a native RV64 translation engine before any VM integration. Sedna remains the reference/fallback engine.
+This backend is integrated through MineRISCraft's Sedna CPU adapter while
+remaining a conservative execution subset. Sedna remains the architectural
+reference and automatic fallback for unsupported modes, instructions, devices,
+and Native initialization failures.
 
 ## Requirements and build
 
@@ -39,18 +42,40 @@ ctest --test-dir native/build -C Release --output-on-failure
 ~~~
 
 Visual Studio multi-configuration builds place the JNI and C ABI DLLs in
-`native/build/Release`. Keep `mineriscraft_rv64_dbt_jni.dll`,
-`mineriscraft_rv64_dbt.dll`, and any required LLVM runtime DLLs together, and
-set the Minecraft JVM arguments before VM construction:
+`native/build/Release`. For a self-contained Windows x64 release, build the
+native DLLs and create the dependency-closed runtime directory:
 
-~~~text
--Dmineriscraft.nativeDbt=true
--Djava.library.path=<absolute-path-to-native-build-Release>
+~~~powershell
+.\tools\stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:CONDA_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
+.\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=..\sedna
 ~~~
 
-The Native backend is opt-in and is not bundled into the mod JAR. The
-`common/build.gradle` JNI test and benchmark tasks select the Release
-directory automatically on Windows.
+The staging script walks the JNI DLL's PE import dependencies, excludes
+Windows API-set and System32 libraries, and resolves non-system DLLs only from
+the Native Release output, the explicitly supplied LLVM bin directory, the
+matching Visual C++ x64 runtime directory, or an importing DLL's own directory.
+It does not search the process PATH. The manifest records AMD64 architecture,
+dependency-first load order, dependency source labels, and SHA-256 hashes. Gradle verifies
+those hashes and embeds the runtime under
+`META-INF/native/windows-x86_64/` in both release JARs.
+
+At runtime, `NativeRuntimeLoader` extracts the verified DLLs to the instance's
+`config/mineriscraft/native/` cache and loads each by absolute path, with
+dependencies loaded before the JNI bridge. A missing or invalid bundled
+runtime causes the existing Sedna Interpreter fallback rather than preventing
+Minecraft from starting.
+
+When a supported runtime is embedded in the release JAR, Native DBT
+is selected automatically on Windows x64. The user does not need to set a
+JVM argument or configure a DLL search path. Set
+`-Dmineriscraft.nativeDbt=false` to force the Sedna Interpreter; setting it
+to `true` explicitly requests Native DBT for development/testing.
+
+The `java.library.path` setting is only used by local developer JNI tests.
+The Gradle JNI test task explicitly enables the development loader fallback;
+production mod JARs do not require a DLL search-path setting. If the bundled
+runtime is absent or fails verification/loading, MineRISCraft logs the failure
+and continues with Sedna.
 
 ## Benchmarks
 
@@ -143,8 +168,9 @@ every guest register remains in a physical host register at all times.
 
 See [INTEGRATION.md](INTEGRATION.md) for the C ABI/JNI boundary, memory
 coherency contract, scheduler/interrupt handoff, native-library packaging, and
-the staged Sedna fallback strategy. No production Minecraft execution path is
-switched to this prototype yet.
+the staged Sedna fallback strategy. A supported Windows x64 runtime bundled
+in a release JAR is selected automatically; unsupported execution stays on
+Sedna.
 
 
 ## JNI adapter
@@ -158,11 +184,11 @@ with `run()`; external writes require code-range or full invalidation. A stop
 request may be issued from another thread. The owner must be closed only after
 all execution has stopped.
 
-The Java owner is integrated through the opt-in `NativeR5Cpu` adapter.
-The matching Sedna fork exposes the CPU factory hook, and MineRISCraft retains
-Sedna as the default/reference interpreter. Enable Native with
-`-Dmineriscraft.nativeDbt=true` before VM construction; if the DLL or memory
-contract is unavailable, the adapter falls back to Sedna.
+The Java owner is integrated through the `NativeR5Cpu` adapter. When a
+supported Windows x64 runtime is bundled in the release JAR, Native is selected
+automatically. Set `-Dmineriscraft.nativeDbt=false` before VM construction to
+force the Sedna Interpreter. If extraction, hash verification, JNI loading, or
+the Native execution contract fails, the adapter falls back to Sedna.
 
 The current adapter intentionally accelerates only RV64 M-mode with MPRV
 clear, using one contiguous RAM allocation beginning at `0x80000000`.

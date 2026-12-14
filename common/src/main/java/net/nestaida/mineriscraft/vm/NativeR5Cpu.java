@@ -9,8 +9,8 @@ import net.nestaida.mineriscraft.MineRISCraft;
 import java.util.Objects;
 
 /**
- * Opt-in Sedna CPU adapter that accelerates the currently supported physical-RAM subset
- * with MineRISCraft's native RV64 DBT and falls back to Sedna at precise instruction boundaries.
+ * Sedna CPU adapter that accelerates the supported physical-RAM subset with MineRISCraft's
+ * native RV64 DBT when a bundled runtime is available, and falls back to Sedna at precise boundaries.
  *
  * <p>Native execution is restricted to RV64 M-mode with MPRV clear. S/U mode (including Sv39),
  * firmware/MMIO fetches, unsupported instructions and memory accesses outside the contiguous

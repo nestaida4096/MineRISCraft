@@ -81,7 +81,10 @@ instruction sequences:
 - self-modifying code and instruction-cache synchronization
 
 Run the existing Sedna ISA tests and MineRISCraft boot tests against both
-backends. Keep JIT opt-in until differential tests pass.
+backends. The current integration selects the bundled Windows x64 Native
+backend automatically for its supported M-mode RAM subset; unsupported
+privilege, MMU, interrupt, device, and instruction paths remain on Sedna.
+Any expansion beyond that subset remains gated on differential coverage.
 
 ## Phase 3: performance gates
 
@@ -100,5 +103,5 @@ frequency. Do not use synthetic-loop MIPS as the sole acceptance criterion.
 
 - Replacing the whole Sedna CPU implementation at once.
 - Reimplementing the full RV64GC ISA in a second independent emulator.
-- Native/JNI libraries before a portable JVM-bytecode backend is evaluated.
+- Replacing Sedna's complete architectural CPU with a platform-specific Native/JNI backend.
 - Sacrificing architectural correctness to increase the MIPS counter.

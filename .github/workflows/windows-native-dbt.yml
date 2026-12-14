@@ -101,16 +101,108 @@ jobs:
           }
           $dlls | ForEach-Object { Write-Host $_.FullName }
 
+      - name: Inspect Native DLL manifests and runtime imports
+        shell: pwsh
+        run: |
+          $sdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $mt = $null
+          if (Test-Path $sdkBin) {
+            # Select the x64 host tool explicitly. Sorting all SDK copies can
+            # otherwise pick arm64\mt.exe on an x64 runner.
+            $mt = Get-ChildItem $sdkBin -Filter mt.exe -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq "x64" } |
+              Sort-Object { [version]($_.Directory.Parent.Name -replace '^v','') } -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = $null
+          if (Test-Path $vswhere) {
+            $vsInstall = & $vswhere -latest -products "*" -property installationPath
+            if ($vsInstall) {
+              $dumpbin = Get-ChildItem (Join-Path $vsInstall "VC\Tools\MSVC") -Filter dumpbin.exe -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -eq "dumpbin.exe" -and $_.FullName.Contains("\Hostx64\x64\") } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1 -ExpandProperty FullName
+            }
+          }
+          if (!$dumpbin) { throw "dumpbin.exe was not found on the Windows runner." }
+          $dlls = @(
+            "native/build/Release/mineriscraft_rv64_dbt.dll"
+            "native/build/Release/mineriscraft_rv64_dbt_jni.dll"
+          )
+          foreach ($dll in $dlls) {
+            if (!(Test-Path $dll)) { throw "Expected Native DBT DLL is missing: $dll" }
+            Write-Host "`n=== PE imports: $dll ==="
+            & $dumpbin /imports $dll
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin /imports failed for $dll" }
+            if ($mt) {
+              $manifestOut = Join-Path $env:RUNNER_TEMP ((Split-Path $dll -Leaf) + ".manifest")
+              Write-Host "`n=== Embedded manifest: $dll ==="
+              & $mt "-inputresource:$((Resolve-Path $dll).Path);#2" "-out:$manifestOut"
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $manifestOut)) {
+                Get-Content $manifestOut
+              } else {
+                Write-Host "No readable RT_MANIFEST resource (#2) was extracted."
+              }
+            } else {
+              Write-Host "mt.exe is unavailable on this runner; manifest inspection skipped."
+            }
+          }
+
       - name: Run native CTest suite
         shell: pwsh
         run: |
           ctest --test-dir native/build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Stage Native DBT dependencies for JNI tests
+        shell: pwsh
+        run: |
+          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # NativeRuntimeLoader loads every staged dependency by absolute path.
+          # Do not add the staging directory to PATH; later packaged-JAR smoke
+          # tests intentionally run with a sanitized PATH.
+          @(
+            "MineRISCraft branch: $env:GITHUB_REF_NAME"
+            "MineRISCraft commit: $env:GITHUB_SHA"
+            "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
+            "LLVM: $env:LLVM_VERSION"
+            "Architecture: Windows x64"
+            "Runtime DLLs are derived recursively from the JNI DLL PE import table."
+            "API-set and Windows System32 dependencies are not bundled."
+            "JNI load order and SHA-256 hashes are recorded in native-runtime.properties."
+          ) | Out-File (Join-Path "native-dbt-windows-x64" "BUILD-MANIFEST.txt") -Encoding utf8
+
+      - name: Build the local Sedna composite dependency
+        shell: pwsh
+        run: |
+          # Build Sedna from its own checkout so its settings.gradle.kts and wrapper
+          # are used, rather than MineRISCraft's composite-build settings.
+          Push-Location sedna
+          try {
+            .\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          finally {
+            Pop-Location
+          }
+          $sednaJar = "sedna/build/libs/sedna-0.0.0.jar"
+          if (!(Test-Path $sednaJar)) {
+            throw "Sedna composite dependency did not produce $sednaJar."
+          }
+          Write-Host "Built Sedna composite dependency: $sednaJar"
+
+      - name: Verify interpreter fallback without a bundled runtime
+        shell: pwsh
+        run: |
+          .\gradlew.bat :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Run Java-to-JNI smoke and Sedna differential tests
         shell: pwsh
         run: |
-          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PllvmDir=$env:LLVM_DIR" -PnativeRuntimeDir=native-dbt-windows-x64 -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Benchmark Interpreter with fixed workload
@@ -122,7 +214,7 @@ jobs:
       - name: Benchmark Native with identical workload
         shell: pwsh
         run: |
-          .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384 --no-daemon --console=plain 2>&1 | Tee-Object -FilePath benchmark-native.log
+          .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384 -PnativeRuntimeDir=native-dbt-windows-x64 --no-daemon --console=plain 2>&1 | Tee-Object -FilePath benchmark-native.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Select-String -Path benchmark-native.log -Pattern '^nativeRuns=[1-9][0-9]*$')) {
             throw "Native benchmark completed without any Native DBT runs."
@@ -154,36 +246,110 @@ jobs:
             throw "Native DBT did not improve the median MIPS on this runner."
           }
 
-      - name: Stage Windows x64 JNI runtime
-        if: always()
+      - name: Build and verify packaged Native runtime in both mod JARs
+        if: success()
         shell: pwsh
         run: |
-          $stage = "native-dbt-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $release = "native/build/Release"
-          $nativeDlls = @()
-          if (Test-Path $release) {
-            $nativeDlls = @(Get-ChildItem $release -Filter "mineriscraft_rv64_dbt*.dll")
-            $nativeDlls | Copy-Item -Destination $stage -Force
-            Get-ChildItem $release -Filter "rv64-dbt-benchmark.exe" | Copy-Item -Destination $stage -Force
+          .\gradlew.bat :fabric:remapJar :neoforge:remapJar :common:writeNativePackagedSmokeSupportClasspath "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $manifestPath = "native-dbt-windows-x64/native-runtime.properties"
+          if (!(Test-Path $manifestPath)) { throw "Staged Native runtime manifest is missing." }
+          # Normalize CRLF before line-oriented regular-expression checks. PowerShell's
+          # raw read preserves carriage returns, which otherwise prevent "$"
+          # from matching the end of a manifest property line.
+          $manifest = (Get-Content $manifestPath -Raw) -replace "`r", ""
+          $librariesLine = [regex]::Match($manifest, "(?m)^libraries=(.+)$")
+          if (!$librariesLine.Success) { throw "Native runtime manifest has no libraries entry." }
+          if ($manifest -notmatch "(?m)^machine=AMD64$") {
+            Write-Host "Manifest properties:"
+            Write-Host $manifest
+            throw "Native runtime manifest does not declare AMD64 PE architecture."
           }
-          $llvmBin = Join-Path $env:LLVM_PREFIX "Library\bin"
-          if (Test-Path $llvmBin) {
-            Get-ChildItem $llvmBin -Filter "*.dll" | Copy-Item -Destination $stage -Force
+          $libraries = $librariesLine.Groups[1].Value.Split(';')
+          if ($libraries.Count -lt 3 -or $libraries[-1] -ne "mineriscraft_rv64_dbt_jni.dll") {
+            throw "Native runtime manifest has an invalid dependency list or JNI load order."
           }
-          if (Test-Path benchmark-interpreter.log) { Copy-Item benchmark-interpreter.log $stage -Force }
-          if (Test-Path benchmark-native.log) { Copy-Item benchmark-native.log $stage -Force }
-          if (Test-Path benchmark-comparison.txt) { Copy-Item benchmark-comparison.txt $stage -Force }
-          @(
-            "MineRISCraft branch: $env:GITHUB_REF_NAME"
-            "MineRISCraft commit: $env:GITHUB_SHA"
-            "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
-            "LLVM: $env:LLVM_VERSION"
-            "Architecture: Windows x64"
-            "Native DLL build status: $(if ($nativeDlls.Count -ge 2) { 'BUILT' } else { 'NOT BUILT' })"
-            "Native DLL count: $($nativeDlls.Count)"
-            "Native DLLs are usable only after the build and JNI verification steps pass."
-          ) | Out-File (Join-Path $stage "BUILD-MANIFEST.txt") -Encoding utf8
+          $manifestHash = (Get-FileHash $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 24)
+          $jars = @(
+            Get-ChildItem "fabric/build/libs" -Filter "*-fabric.jar" -File
+            Get-ChildItem "neoforge/build/libs" -Filter "*-neoforge.jar" -File
+          )
+          if ($jars.Count -ne 2) { throw "Expected exactly one Fabric and one NeoForge release JAR." }
+
+          $testClasses = (Resolve-Path "common/build/classes/java/test").Path
+          if (!(Test-Path (Join-Path $testClasses "net/nestaida/mineriscraft/vm/NativeRv64DbtSmoke.class"))) {
+            throw "Native JNI smoke test class was not compiled."
+          }
+          $supportClasspathFile = "common/build/reports/native-packaged-smoke/support-classpath.txt"
+          if (!(Test-Path $supportClasspathFile)) {
+            throw "Packaged smoke support classpath was not generated."
+          }
+          $supportClasspath = (Get-Content $supportClasspathFile -Raw).Trim()
+          if (!(Test-Path $supportClasspath -PathType Leaf) -or
+              [IO.Path]::GetFileName($supportClasspath) -notlike "log4j-api-*.jar") {
+            throw "Packaged smoke support classpath is not the expected Log4j API JAR."
+          }
+          $javaExe = Join-Path $env:JAVA_HOME "bin/java.exe"
+          if (!(Test-Path $javaExe)) { throw "Java executable not found: $javaExe" }
+
+          foreach ($jarFile in $jars) {
+            $entries = & jar tf $jarFile.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect JAR: $($jarFile.FullName)" }
+            $prefix = "META-INF/native/windows-x86_64/"
+            foreach ($library in $libraries) {
+              if ($manifest -notmatch "(?m)^source\.$([regex]::Escape($library))=.+$") {
+                throw "Native runtime manifest has no dependency source for $library."
+              }
+              if ($entries -notcontains ($prefix + $library)) {
+                throw "JAR is missing bundled Native DBT library $library : $($jarFile.Name)"
+              }
+            }
+            if ($entries -notcontains ($prefix + "native-runtime.properties")) {
+              throw "JAR is missing the Native DBT manifest: $($jarFile.Name)"
+            }
+
+            # Each platform artifact gets a fresh JVM. The classpath contains
+            # only the test harness and the finished mod JAR: no common main
+            # classes/resources, staged DLL directory, or development loader
+            # property can satisfy the runtime resource lookup.
+            $platform = if ($jarFile.Name -like "*-fabric.jar") { "fabric" } else { "neoforge" }
+            $smokeRoot = Join-Path (Resolve-Path ".").Path "packaged-runtime-smoke/$platform"
+            if (Test-Path $smokeRoot) { Remove-Item $smokeRoot -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+            # Log4j API is the one host runtime API required by Sedna's
+            # UnsafeMemory initialization; Minecraft normally supplies it.
+            # No other Gradle runtime dependencies are exposed to this JVM.
+            $classpath = "$testClasses;$($jarFile.FullName);$supportClasspath"
+            $savedPath = $env:PATH
+            try {
+              # Keep only the JDK and Windows system directories. In particular,
+              # neither LLVM's bin directory nor the staged DLL directory is visible.
+              $env:PATH = "$env:JAVA_HOME\bin;$env:SystemRoot\System32;$env:SystemRoot"
+              & $javaExe "-Duser.dir=$smokeRoot" -cp $classpath "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
+              if ($LASTEXITCODE -ne 0) {
+                throw "Packaged JNI smoke test failed for $($jarFile.Name)."
+              }
+            }
+            finally {
+              $env:PATH = $savedPath
+            }
+
+            $extractedRoot = Join-Path $smokeRoot "config/mineriscraft/native/windows-x86_64/$manifestHash"
+            foreach ($library in $libraries) {
+              $extractedDll = Join-Path $extractedRoot $library
+              if (!(Test-Path $extractedDll -PathType Leaf)) {
+                throw "Packaged runtime did not extract $library for $($jarFile.Name)."
+              }
+              $expectedHash = [regex]::Match($manifest, "(?m)^sha256\.$([regex]::Escape($library))=([0-9a-fA-F]{64})$")
+              if (!$expectedHash.Success) { throw "Manifest has no valid hash for $library." }
+              $actualHash = (Get-FileHash $extractedDll -Algorithm SHA256).Hash
+              if ($actualHash -ne $expectedHash.Groups[1].Value) {
+                throw "Extracted DLL hash mismatch: $library in $($jarFile.Name)."
+              }
+            }
+            Write-Host "PASS: final $platform JAR extracted, hash-verified, and executed Native JNI without development paths."
+          }
 
       - name: Upload Windows DLLs and verification logs
         if: always()
@@ -196,5 +362,7 @@ jobs:
             benchmark-native.log
             benchmark-comparison.txt
             native/build/Testing/Temporary/LastTest.log
+            fabric/build/libs/*-fabric.jar
+            neoforge/build/libs/*-neoforge.jar
           if-no-files-found: warn
           retention-days: 14

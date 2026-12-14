@@ -13,7 +13,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <p>The RAM buffer must remain alive and must not be modified concurrently with
  * {@link #run(long)}. External writes require an explicit invalidation call.
  * A Sedna PhysicalMemory allocation is retained until this DBT is closed; close the DBT before
- * closing that memory. This class is an opt-in execution primitive; it does not replace Sedna or
+ * closing that memory. This class is an execution primitive; it does not replace Sedna or
  * perform architectural trap delivery.</p>
  */
 public final class NativeRv64Dbt implements AutoCloseable {
@@ -34,7 +34,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private static final int RESERVATION_EPOCH = 45;
 
     static {
-        System.loadLibrary("mineriscraft_rv64_dbt_jni");
+        NativeRuntimeLoader.load();
     }
 
     private final ByteBuffer ram;

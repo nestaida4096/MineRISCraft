@@ -35,6 +35,8 @@ processResources {
     }
 }
 shadowJar {
+    dependsOn project(":common").tasks.named("stageNativeRuntimeResources")
+    from project(":common").layout.buildDirectory.dir("generated/nativeRuntimeResources")
     exclude "fabric.mod.json"
     exclude "architectury.common.json"
     // Defense in depth: do not embed Apache packages in the final mod JAR.
