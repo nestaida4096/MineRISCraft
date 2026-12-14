@@ -1,0 +1,394 @@
+name: Cross-platform Native DBT
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-native:
+    name: Build, test and benchmark (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x86_64
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout MineRISCraft
+        uses: actions/checkout@v4
+
+      - name: Checkout the matching Sedna fork
+        uses: actions/checkout@v4
+        with:
+          repository: nestaida4096/sedna
+          ref: feature/mineriscraft-cpu-factory-2.1.0
+          path: sedna
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Set up LLVM development package (Windows)
+        if: runner.os == 'Windows'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: llvm-dev
+          init-shell: powershell
+          cache-environment: true
+          create-args: >-
+            -c conda-forge
+            llvmdev=22.1.8
+            zlib
+
+      - name: Set up LLVM development package (Linux)
+        if: runner.os == 'Linux'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: llvm-dev
+          init-shell: bash
+          cache-environment: true
+          create-args: >-
+            -c conda-forge
+            llvmdev=22.1.8
+            zlib
+
+      - name: Locate LLVM and Visual Studio DIA SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvmPrefix = $env:CONDA_PREFIX
+          if (!$llvmPrefix -or !(Test-Path $llvmPrefix)) {
+            throw "The micromamba llvm-dev environment is not active."
+          }
+          $llvmConfig = Get-ChildItem -Path (Join-Path $llvmPrefix "Library") -Filter LLVMConfig.cmake -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$llvmConfig) { throw "LLVMConfig.cmake is missing from $llvmPrefix." }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsInstall = & $vswhere -latest -products "*" -property installationPath
+          if (!$vsInstall) { throw "Visual Studio installation was not found." }
+          $diaLibrary = Get-ChildItem -Path $vsInstall -Filter "diaguids.lib" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$diaLibrary) { throw "Visual Studio DIA SDK diaguids.lib was not found." }
+          "LLVM_PREFIX=$llvmPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LLVM_DIR=$($llvmConfig.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "DIA_SDK_LIB_DIR=$($diaLibrary.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "LLVM: $($llvmConfig.DirectoryName)"
+          Write-Host "DIA SDK: $($diaLibrary.FullName)"
+
+      - name: Locate LLVM (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          llvm_config="$(find "$CONDA_PREFIX" -path '*/cmake/llvm/LLVMConfig.cmake' -print -quit)"
+          [[ -n "$llvm_config" ]] || { echo "LLVMConfig.cmake is missing from $CONDA_PREFIX" >&2; exit 1; }
+          echo "LLVM_PREFIX=$CONDA_PREFIX" >> "$GITHUB_ENV"
+          echo "LLVM_DIR=$(dirname "$llvm_config")" >> "$GITHUB_ENV"
+          echo "Using LLVM config: $llvm_config"
+
+      - name: Configure Native DBT (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure Native DBT (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release \
+            "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX"
+
+      - name: Build Native DBT and run CTest
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        run: |
+          cmake --build native/build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if: runner.os == 'Windows'
+
+      - name: Build Native DBT and run CTest (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          cmake --build native/build --config Release --parallel
+          ctest --test-dir native/build -C Release --output-on-failure
+
+      - name: Run CTest (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ctest --test-dir native/build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage Windows runtime dependency closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory "native-dbt-runtimes/windows-x86_64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage Linux runtime dependency closure
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y pax-utils patchelf
+          ./tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
+
+      - name: Build the local Sedna composite dependency
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        run: |
+          if ($IsWindows) {
+            Push-Location sedna
+            try {
+              .\gradlew.bat jar --no-daemon --stacktrace --console=plain
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally { Pop-Location }
+          } else {
+            (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
+          }
+
+      - name: Run JNI smoke and Sedna differential tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $runtime = "native-dbt-runtimes/windows-x86_64"
+          .\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run JNI smoke and Sedna differential tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          ./gradlew :common:testNativeDbtJni :common:testNativeSednaCpu \
+            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna \
+            --no-daemon --stacktrace --console=plain
+
+      - name: Benchmark Interpreter and Native with identical workload (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          .\gradlew.bat :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
+
+      - name: Benchmark Interpreter and Native with identical workload (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          common=(-PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer
+            -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000
+            -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PsednaDir=sedna
+            --no-daemon --console=plain)
+          ./gradlew :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
+          ./gradlew :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
+            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 2>&1 | tee benchmark-native.log
+          python3 tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
+
+      - name: Upload platform runtime and benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-dbt-${{ matrix.platform }}
+          path: |
+            native-dbt-runtimes/${{ matrix.platform }}/**
+            benchmark-interpreter.log
+            benchmark-native.log
+            benchmark-comparison.txt
+            native/build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  package-multi-platform-jars:
+    name: Package one JAR with both native runtimes
+    needs: build-native
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout MineRISCraft
+        uses: actions/checkout@v4
+
+      - name: Checkout the matching Sedna fork
+        uses: actions/checkout@v4
+        with:
+          repository: nestaida4096/sedna
+          ref: feature/mineriscraft-cpu-factory-2.1.0
+          path: sedna
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Download Windows runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: native-dbt-windows-x86_64
+          path: native-dbt-runtimes/windows-x86_64
+
+      - name: Download Linux runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: native-dbt-linux-x86_64
+          path: native-dbt-runtimes/linux-x86_64
+
+      - name: Verify both staged runtime manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s native-dbt-runtimes/windows-x86_64/native-runtime.properties
+          test -s native-dbt-runtimes/linux-x86_64/native-runtime.properties
+          grep -qx 'platform=windows-x86_64' native-dbt-runtimes/windows-x86_64/native-runtime.properties
+          grep -qx 'platform=linux-x86_64' native-dbt-runtimes/linux-x86_64/native-runtime.properties
+
+      - name: Build Fabric and NeoForge JARs with both runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :fabric:remapJar :neoforge:remapJar \
+            -PnativeRuntimeDir=native-dbt-runtimes -PsednaDir=sedna \
+            --no-daemon --stacktrace --console=plain
+          mkdir -p release
+          cp fabric/build/libs/*-fabric.jar release/
+          cp neoforge/build/libs/*-neoforge.jar release/
+
+      - name: Verify both platform payloads in each final JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          for jar_file in release/*.jar; do
+            entries="$(jar tf "$jar_file")"
+            for platform in windows-x86_64 linux-x86_64; do
+              prefix="META-INF/native/$platform/"
+              grep -Fqx "${prefix}native-runtime.properties" <<< "$entries"
+              manifest="native-dbt-runtimes/$platform/native-runtime.properties"
+              libraries="$(sed -n 's/^libraries=//p' "$manifest")"
+              [[ -n "$libraries" ]]
+              IFS=';' read -r -a names <<< "$libraries"
+              for library in "${names[@]}"; do
+                grep -Fqx "${prefix}${library}" <<< "$entries"
+              done
+            done
+            echo "PASS: $jar_file contains Windows x86-64 and Linux x86-64 runtimes."
+          done
+
+      - name: Upload multi-platform release JARs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mineriscraft-multi-platform-jars
+          path: release/*.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  packaged-runtime-smoke:
+    name: Final packaged-JAR smoke (${{ matrix.platform }})
+    needs: package-multi-platform-jars
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x86_64
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout MineRISCraft
+        uses: actions/checkout@v4
+
+      - name: Checkout the matching Sedna fork
+        uses: actions/checkout@v4
+        with:
+          repository: nestaida4096/sedna
+          ref: feature/mineriscraft-cpu-factory-2.1.0
+          path: sedna
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Download multi-platform JARs
+        uses: actions/download-artifact@v4
+        with:
+          name: mineriscraft-multi-platform-jars
+          path: release
+
+      - name: Build smoke harness and support classpath
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        run: |
+          if ($IsWindows) {
+            .\gradlew.bat :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            ./gradlew :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          }
+
+      - name: Run final packaged-JAR smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $testClasses = (Resolve-Path "common/build/classes/java/test").Path
+          $supportClasspath = (Get-Content "common/build/reports/native-packaged-smoke/support-classpath.txt" -Raw).Trim()
+          $javaExe = Join-Path $env:JAVA_HOME "bin/java.exe"
+          $savedPath = $env:PATH
+          try {
+            $env:PATH = "$env:JAVA_HOME\bin;$env:SystemRoot\System32;$env:SystemRoot"
+            foreach ($jarFile in Get-ChildItem release -Filter "*.jar" -File) {
+              $smokeRoot = Join-Path (Resolve-Path ".").Path ("packaged-smoke/" + [IO.Path]::GetFileNameWithoutExtension($jarFile.Name))
+              New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+              $classpath = "$testClasses;$($jarFile.FullName);$supportClasspath"
+              & $javaExe "-Duser.dir=$smokeRoot" -cp $classpath "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
+              if ($LASTEXITCODE -ne 0) { throw "Packaged Native DBT smoke failed: $($jarFile.Name)" }
+            }
+          } finally {
+            $env:PATH = $savedPath
+          }
+
+      - name: Run final packaged-JAR smoke (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_classes="$(realpath common/build/classes/java/test)"
+          support_classpath="$(cat common/build/reports/native-packaged-smoke/support-classpath.txt)"
+          for jar_file in release/*.jar; do
+            smoke_root="$(pwd)/packaged-smoke/$(basename "${jar_file%.jar}")"
+            mkdir -p "$smoke_root"
+            PATH="$JAVA_HOME/bin:/usr/bin:/bin" "$JAVA_HOME/bin/java" \
+              "-Duser.dir=$smoke_root" -cp "$test_classes:$PWD/$jar_file:$support_classpath" \
+              net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke
+          done
