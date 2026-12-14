@@ -3,10 +3,12 @@ package net.nestaida.mineriscraft.vm;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -148,29 +150,34 @@ final class NativeRuntimeLoader {
             throw new IOException("Missing or invalid SHA-256 entry for " + library);
         }
 
-        final byte[] bytes;
-        try (InputStream input = NativeRuntimeLoader.class.getResourceAsStream(
-                resourceRoot + library)) {
-            if (input == null) {
-                throw new IOException("Missing bundled DLL resource: " + library);
-            }
-            bytes = input.readAllBytes();
-        }
-
-        final String actualHash = HexFormat.of().formatHex(
-                MessageDigest.getInstance("SHA-256").digest(bytes));
-        if (!actualHash.equalsIgnoreCase(expectedHash)) {
-            throw new IOException("SHA-256 mismatch for bundled DLL " + library);
-        }
-
         final Path destination = runtimeDirectory.resolve(library);
         if (Files.isRegularFile(destination)
-                && actualHash.equalsIgnoreCase(sha256(destination))) {
+                && expectedHash.equalsIgnoreCase(sha256(destination))) {
             return;
         }
 
         final Path temporary = runtimeDirectory.resolve(library + ".part");
-        Files.write(temporary, bytes);
+        final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = NativeRuntimeLoader.class.getResourceAsStream(
+                    resourceRoot + library);
+             OutputStream output = Files.newOutputStream(temporary)) {
+            if (input == null) {
+                throw new IOException("Missing bundled DLL resource: " + library);
+            }
+            try (DigestInputStream checkedInput = new DigestInputStream(input, digest)) {
+                checkedInput.transferTo(output);
+            }
+        } catch (IOException | RuntimeException error) {
+            Files.deleteIfExists(temporary);
+            throw error;
+        }
+
+        final String actualHash = HexFormat.of().formatHex(digest.digest());
+        if (!actualHash.equalsIgnoreCase(expectedHash)) {
+            Files.deleteIfExists(temporary);
+            throw new IOException("SHA-256 mismatch for bundled DLL " + library);
+        }
+
         try {
             Files.move(temporary, destination,
                     StandardCopyOption.REPLACE_EXISTING,
@@ -184,8 +191,12 @@ final class NativeRuntimeLoader {
 
     private static String sha256(Path path)
             throws IOException, NoSuchAlgorithmException {
-        return HexFormat.of().formatHex(
-                MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+        final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(path);
+             DigestInputStream checkedInput = new DigestInputStream(input, digest)) {
+            checkedInput.transferTo(OutputStream.nullOutputStream());
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static UnsatisfiedLinkError linkError(String message, Throwable cause) {
