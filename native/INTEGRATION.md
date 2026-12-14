@@ -157,7 +157,7 @@ The VM exposes Native diagnostics through
 availability, Native hook/run counts, Native retired instructions, interpreter
 fallback count and rate, current translated-block count, and peak translated
 block count. These are cumulative/snapshot counters and do not alter guest
-architectural state. A bundled supported Windows x64 runtime selects Native
+architectural state. A bundled supported Windows x64 or Linux x86-64 runtime selects Native
 automatically; `-Dmineriscraft.nativeDbt=false` explicitly forces the Sedna
 Interpreter. Setting the property to `true` explicitly requests a Native
 attempt for development/testing. A missing or unloadable runtime falls back
@@ -428,12 +428,21 @@ alone do not establish that the lowering is incorrect.
 
 ## Native packaging
 
-The CMake target emits libmineriscraft_rv64_dbt.so on Linux and the matching
-DLL on Windows. The final mod packaging step must select artifacts by OS and
-architecture, include or otherwise guarantee the LLVM runtime dependencies,
-and extract/load the native library from a location permitted by the launcher.
-Do not assume that the user's system has LLVM development packages installed.
-A release packaging test must run on a clean machine without a compiler.
+The CMake target emits the platform C ABI and JNI shared libraries: DLLs on
+Windows and ELF shared objects on Linux. The shared Java loader selects
+`META-INF/native/<platform>/`, verifies the manifest and every SHA-256 hash,
+extracts the dependency closure into a platform-specific cache, then loads
+dependencies before the JNI bridge. Linux ELF dependencies use an
+`$ORIGIN` runpath so the extracted LLVM runtime libraries resolve without
+PATH or `java.library.path`. System glibc and distribution libraries remain
+host dependencies; the Linux artifacts are built on Ubuntu 22.04 to establish
+a documented baseline.
+
+The cross-platform manual workflow builds both runtime closures, packages
+both into each Fabric and NeoForge JAR, and launches the final JAR on Windows
+and Linux to verify extraction and JNI execution without a compiler on the
+smoke-test host. The workflow is manual-only; ordinary commits do not trigger
+native toolchain builds.
 
 Gradle should invoke CMake only for explicitly selected native build tasks.
 Normal Java development and the Sedna fallback must not require a native toolchain.
@@ -462,5 +471,6 @@ GitHub Actions remain opt-in; no automatic CI workflow is introduced by this pla
   existing guest images unchanged.
 
 These gates apply before expanding Native ISA, privilege, memory, or platform
-coverage. The current adapter is selected only when a supported Windows x64
-runtime is bundled, and unsupported architectural work remains with Sedna.
+coverage. The current adapter is selected only when a supported Windows x64 or
+Linux x86-64 runtime is bundled, and unsupported architectural work remains
+with Sedna.
