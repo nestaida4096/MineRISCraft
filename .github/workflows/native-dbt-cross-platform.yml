@@ -143,12 +143,12 @@ jobs:
 
       - name: Stage Linux runtime dependency closure
         if: runner.os == 'Linux'
-        shell: bash
+        shell: bash -el {0}
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y pax-utils patchelf
-          ./tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
+          bash tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
 
       - name: Build the local Sedna composite dependency (Windows)
         if: runner.os == 'Windows'
