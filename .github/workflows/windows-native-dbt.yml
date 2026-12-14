@@ -107,7 +107,10 @@ jobs:
           $sdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
           $mt = $null
           if (Test-Path $sdkBin) {
+            # Select the x64 host tool explicitly. Sorting all SDK copies can
+            # otherwise pick arm64\mt.exe on an x64 runner.
             $mt = Get-ChildItem $sdkBin -Filter mt.exe -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq "x64" } |
               Sort-Object { [version]($_.Directory.Parent.Name -replace '^v','') } -Descending |
               Select-Object -First 1 -ExpandProperty FullName
           }
