@@ -39,8 +39,6 @@ $ordered = [System.Collections.Generic.List[string]]::new()
 $resolvedByName = @{}
 function Resolve-ImportedDll([string]$Name, [string]$ImporterDirectory) {
     if ($Name -match '^(?i:api-ms-win-|ext-ms-win-)') { return $null }
-    $systemCandidate = Join-Path $system32 $Name
-    if (Test-Path $systemCandidate) { return $null }
     $directories = @($ImporterDirectory) + $searchDirectories
     foreach ($directory in ($directories | Select-Object -Unique)) {
         $candidate = Join-Path $directory $Name
@@ -50,6 +48,8 @@ function Resolve-ImportedDll([string]$Name, [string]$ImporterDirectory) {
             return $full
         }
     }
+    $systemCandidate = Join-Path $system32 $Name
+    if (Test-Path $systemCandidate) { return $null }
     throw "Unresolved non-system dependency '$Name'. Importer directory: $ImporterDirectory"
 }
 function Visit-Dll([string]$Path) {
