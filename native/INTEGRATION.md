@@ -151,22 +151,25 @@ supported synchronous exception causes are documented in rv64_dbt_c.h.
     the privileged/MMU-sensitive path. This validates the integration boundary;
     it does not claim Native Sv39 translation.
 
-The opt-in VM exposes Native diagnostics through
+The VM exposes Native diagnostics through
 `SednaVm.nativeExecutionMetrics()` and `VmRuntimeManager.GuestInfo`: engine
 availability, Native hook/run counts, Native retired instructions, interpreter
 fallback count and rate, current translated-block count, and peak translated
 block count. These are cumulative/snapshot counters and do not alter guest
-architectural state. Native remains disabled unless
-`-Dmineriscraft.nativeDbt=true` is supplied before VM construction.
+architectural state. A bundled supported Windows x64 runtime selects Native
+automatically; `-Dmineriscraft.nativeDbt=false` explicitly forces the Sedna
+Interpreter. Setting the property to `true` explicitly requests a Native
+attempt for development/testing. A missing or unloadable runtime falls back
+to Sedna.
 
 For a repeatable same-workload comparison, run
 `./gradlew :common:benchmarkVmParity` for the interpreter and
 `./gradlew :common:benchmarkVmParityNative` for Native. Both accept the same
 `-PbenchmarkPath=--mod-runtime`, `-PbenchmarkWorkload=--mixed`,
 `-PbenchmarkWarmup`, `-PbenchmarkInstructions`, `-PbenchmarkBatch`, and
-`-PbenchmarkSamples` properties. The Native task builds the JNI library and
-launches the benchmark with the opt-in property and native library path
-configured. Its per-call instruction cap is controlled independently with
+`-PbenchmarkSamples` properties. The Native task builds the JNI library and launches the benchmark with the
+development runtime directory configured; this path is for developer tests,
+not required by packaged mod JARs. Its per-call instruction cap is controlled independently with
 `-PnativeBatch` (default 16,384, valid range 1..1,048,576). The cap never
 exceeds Sedna's remaining scheduler cycle window; the DBT still polls
 asynchronous stop requests at every guest instruction boundary. Use the same
@@ -378,8 +381,10 @@ the debugger redirects execution to a known continuation.
 
 This is a MineRISCraft platform/runtime integration workload, not a claim that a
 complete Minecraft gameplay session or arbitrary guest OS has been validated.
-The interpreter remains the default when `mineriscraft.nativeDbt` is absent or
-false; Native remains opt-in.
+When a supported Native runtime is bundled, Native is selected automatically;
+otherwise, or when `mineriscraft.nativeDbt=false`, Sedna remains the execution
+engine. Any Native initialization or execution failure retains the Sedna
+fallback.
 
 For a reproducible sibling composite checkout, run from the MineRISCraft root:
 
