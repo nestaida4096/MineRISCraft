@@ -5,6 +5,9 @@ param(
     [string]$OutputDirectory = "native-dbt-windows-x64"
 )
 $ErrorActionPreference = "Stop"
+if (Test-Path $OutputDirectory) {
+    Remove-Item $OutputDirectory -Recurse -Force
+}
 $release = Resolve-Path $ReleaseDirectory -ErrorAction SilentlyContinue
 if (!$release) {
     Write-Warning "Native Release directory is missing: $ReleaseDirectory"
@@ -32,7 +35,8 @@ if (!$dumpbin) { throw "x64 dumpbin.exe was not found in Visual Studio." }
 $system32 = Join-Path $env:SystemRoot "System32"
 $searchDirectories = @($release)
 if ($LlvmBin -and (Test-Path $LlvmBin)) { $searchDirectories += (Resolve-Path $LlvmBin).Path }
-$searchDirectories += $env:PATH.Split(";") | Where-Object { $_ -and (Test-Path $_) }
+$pathDirectories = @($env:PATH.Split(";") | Where-Object { $_ -and (Test-Path $_) })
+$searchDirectories += $pathDirectories
 $searchDirectories = @($searchDirectories | ForEach-Object { [IO.Path]::GetFullPath($_) } | Select-Object -Unique)
 $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $ordered = [System.Collections.Generic.List[string]]::new()
