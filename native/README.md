@@ -1,6 +1,9 @@
 # RV64 native DBT prototype
 
-This backend is isolated from Minecraft and the existing Sedna execution path. It validates a native RV64 translation engine before any VM integration. Sedna remains the reference/fallback engine.
+This backend is integrated through MineRISCraft's Sedna CPU adapter while
+remaining a conservative execution subset. Sedna remains the architectural
+reference and automatic fallback for unsupported modes, instructions, devices,
+and Native initialization failures.
 
 ## Requirements and build
 
@@ -48,8 +51,11 @@ native DLLs and create the dependency-closed runtime directory:
 ~~~
 
 The staging script walks the JNI DLL's PE import dependencies, excludes
-Windows API-set and System32 libraries, records dependency-first load order,
-and writes SHA-256 hashes to `native-runtime.properties`. Gradle verifies
+Windows API-set and System32 libraries, and resolves non-system DLLs only from
+the Native Release output, the explicitly supplied LLVM bin directory, the
+matching Visual C++ x64 runtime directory, or an importing DLL's own directory.
+It does not search the process PATH. The manifest records AMD64 architecture,
+dependency-first load order, dependency source labels, and SHA-256 hashes. Gradle verifies
 those hashes and embeds the runtime under
 `META-INF/native/windows-x86_64/` in both release JARs.
 
