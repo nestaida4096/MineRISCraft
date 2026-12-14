@@ -167,6 +167,20 @@ jobs:
           set -euo pipefail
           (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
 
+      - name: Verify Sedna fallback without a bundled runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\\gradlew.bat :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Sedna fallback without a bundled runtime (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          ./gradlew :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+
       - name: Run JNI smoke and Sedna differential tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
