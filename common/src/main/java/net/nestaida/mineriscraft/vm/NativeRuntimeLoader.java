@@ -63,7 +63,7 @@ final class NativeRuntimeLoader {
                 }
             }
             return true;
-        } catch (IOException | RuntimeException error) {
+        } catch (IOException | RuntimeException | LinkageError error) {
             return false;
         }
     }
