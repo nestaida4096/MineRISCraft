@@ -154,23 +154,13 @@ jobs:
             throw "Native DBT did not improve the median MIPS on this runner."
           }
 
-      - name: Stage Windows x64 JNI runtime
+      - name: Stage recursive Windows x64 runtime dependency closure
         if: always()
         shell: pwsh
         run: |
+          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $stage = "native-dbt-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $release = "native/build/Release"
-          $nativeDlls = @()
-          if (Test-Path $release) {
-            $nativeDlls = @(Get-ChildItem $release -Filter "mineriscraft_rv64_dbt*.dll")
-            $nativeDlls | Copy-Item -Destination $stage -Force
-            Get-ChildItem $release -Filter "rv64-dbt-benchmark.exe" | Copy-Item -Destination $stage -Force
-          }
-          $llvmBin = Join-Path $env:LLVM_PREFIX "Library\bin"
-          if (Test-Path $llvmBin) {
-            Get-ChildItem $llvmBin -Filter "*.dll" | Copy-Item -Destination $stage -Force
-          }
           if (Test-Path benchmark-interpreter.log) { Copy-Item benchmark-interpreter.log $stage -Force }
           if (Test-Path benchmark-native.log) { Copy-Item benchmark-native.log $stage -Force }
           if (Test-Path benchmark-comparison.txt) { Copy-Item benchmark-comparison.txt $stage -Force }
@@ -180,9 +170,9 @@ jobs:
             "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
             "LLVM: $env:LLVM_VERSION"
             "Architecture: Windows x64"
-            "Native DLL build status: $(if ($nativeDlls.Count -ge 2) { 'BUILT' } else { 'NOT BUILT' })"
-            "Native DLL count: $($nativeDlls.Count)"
-            "Native DLLs are usable only after the build and JNI verification steps pass."
+            "Runtime DLLs are derived recursively from the JNI DLL PE import table."
+            "API-set and Windows System32 dependencies are not bundled."
+            "JNI load order and SHA-256 hashes are recorded in native-runtime.properties."
           ) | Out-File (Join-Path $stage "BUILD-MANIFEST.txt") -Encoding utf8
 
       - name: Upload Windows DLLs and verification logs
