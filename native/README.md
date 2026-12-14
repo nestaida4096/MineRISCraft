@@ -177,11 +177,11 @@ with `run()`; external writes require code-range or full invalidation. A stop
 request may be issued from another thread. The owner must be closed only after
 all execution has stopped.
 
-The Java owner is integrated through the opt-in `NativeR5Cpu` adapter.
-The matching Sedna fork exposes the CPU factory hook, and MineRISCraft retains
-Sedna as the default/reference interpreter. Enable Native with
-`-Dmineriscraft.nativeDbt=true` before VM construction; if the DLL or memory
-contract is unavailable, the adapter falls back to Sedna.
+The Java owner is integrated through the `NativeR5Cpu` adapter. When a
+supported Windows x64 runtime is bundled in the release JAR, Native is selected
+automatically. Set `-Dmineriscraft.nativeDbt=false` before VM construction to
+force the Sedna Interpreter. If extraction, hash verification, JNI loading, or
+the Native execution contract fails, the adapter falls back to Sedna.
 
 The current adapter intentionally accelerates only RV64 M-mode with MPRV
 clear, using one contiguous RAM allocation beginning at `0x80000000`.
