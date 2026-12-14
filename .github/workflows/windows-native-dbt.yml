@@ -107,6 +107,19 @@ jobs:
           ctest --test-dir native/build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build the local Sedna composite dependency
+        shell: pwsh
+        run: |
+          # Loom resolves the included Sedna project as a mod dependency while configuring
+          # MineRISCraft. Build its expected archive first so Loom can inspect its metadata.
+          .\gradlew.bat -p sedna jar --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sednaJar = "sedna/build/libs/sedna-0.0.0.jar"
+          if (!(Test-Path $sednaJar)) {
+            throw "Sedna composite dependency did not produce $sednaJar."
+          }
+          Write-Host "Built Sedna composite dependency: $sednaJar"
+
       - name: Verify interpreter fallback without a bundled runtime
         shell: pwsh
         run: |
