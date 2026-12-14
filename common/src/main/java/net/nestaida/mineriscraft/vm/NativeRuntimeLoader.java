@@ -83,8 +83,8 @@ final class NativeRuntimeLoader {
                     "The bundled Native DBT manifest has an invalid DLL list or load order.");
         }
 
-        final Path runtimeDirectory = runtimeDirectory(manifestBytes);
         try {
+            final Path runtimeDirectory = runtimeDirectory(manifestBytes);
             Files.createDirectories(runtimeDirectory);
             for (String library : libraries) {
                 extractVerifiedResource(resourceRoot, library, manifest, runtimeDirectory);
