@@ -117,15 +117,15 @@ tasks.register("benchmarkVmTraceProfile", JavaExec) {
 
 /*
  * Visual Studio generators place DLLs under the selected configuration folder;
- * single-configuration generators place them directly in native/build.
+ * single-configuration generators place shared libraries directly in native/build.
  */
 def nativeRuntimeDirectory = new File(rootProject.projectDir,
         "native/build" + (System.getProperty("os.name").toLowerCase().contains("windows") ? "/Release" : ""))
 
 /*
- * Release packaging can point at a dependency-closed runtime produced by
- * tools/stage-native-runtime.ps1. Developer JNI tests continue to use the
- * normal native/build/Release directory through the same absolute-path loader.
+ * A release can point at one staged runtime directory (developer workflow) or
+ * a root containing both windows-x86_64/ and linux-x86_64/ runtime directories.
+ * Normal Java development remains independent of CMake and LLVM.
  */
 def nativePackagingDirectory = providers.gradleProperty("nativeRuntimeDir")
         .map { rootProject.file(it) }
@@ -135,68 +135,97 @@ sourceSets.main.resources.srcDir(nativeRuntimeResources)
 
 tasks.register("stageNativeRuntimeResources") {
     group = "build"
-    description = "Stages a verified platform Native DBT runtime into the common JAR resources."
+    description = "Stages verified Windows and Linux Native DBT runtimes into common JAR resources."
     inputs.dir(nativePackagingDirectory)
     outputs.dir(nativeRuntimeResources)
     doLast {
         def outputDirectory = nativeRuntimeResources.get().asFile
         delete outputDirectory
-        def manifestFile = new File(nativePackagingDirectory, "native-runtime.properties")
-        if (!manifestFile.isFile()) {
-            logger.lifecycle("Native DBT runtime not packaged: no native-runtime.properties in ${nativePackagingDirectory}")
+
+        def runtimeDirectories = []
+        if (new File(nativePackagingDirectory, "native-runtime.properties").isFile()) {
+            // Backwards-compatible single-platform input used by local development tasks.
+            runtimeDirectories << nativePackagingDirectory
+        } else if (nativePackagingDirectory.isDirectory()) {
+            // Multi-platform release input: <root>/<platform>/native-runtime.properties.
+            runtimeDirectories.addAll(nativePackagingDirectory.listFiles()
+                    .findAll { it.isDirectory() && new File(it, "native-runtime.properties").isFile() }
+                    .sort { it.name })
+        }
+
+        if (runtimeDirectories.isEmpty()) {
+            logger.lifecycle("Native DBT runtime not packaged: no staged native-runtime.properties in ${nativePackagingDirectory}")
             return
         }
 
-        def manifest = new Properties()
-        manifestFile.withInputStream { manifest.load(it) }
-        if (manifest.getProperty("status") != "READY") {
-            logger.lifecycle("Native DBT runtime not packaged: manifest status is not READY.")
-            return
-        }
-        def platform = manifest.getProperty("platform", "")
-        if (!(platform in ["windows-x86_64"]) || manifest.getProperty("machine") != "AMD64") {
-            throw new GradleException("Unsupported Native DBT packaging platform: ${platform}")
-        }
-        def libraries = manifest.getProperty("libraries", "")
-                .split(";").collect { it.trim() }.findAll { !it.isEmpty() }
-        if (libraries.isEmpty()
-                || libraries.last() != "mineriscraft_rv64_dbt_jni.dll"
-                || !libraries.contains("mineriscraft_rv64_dbt.dll")) {
-            throw new GradleException("Native DBT manifest has an invalid DLL list or load order.")
-        }
+        def packagedPlatforms = [] as Set
+        runtimeDirectories.each { runtimeDirectory ->
+            def manifestFile = new File(runtimeDirectory, "native-runtime.properties")
+            def manifest = new Properties()
+            manifestFile.withInputStream { manifest.load(it) }
+            def platform = manifest.getProperty("platform", "")
+            if (manifest.getProperty("status") != "READY"
+                    || !(platform in ["windows-x86_64", "linux-x86_64"])
+                    || manifest.getProperty("machine") != "AMD64") {
+                throw new GradleException("Unsupported or unready Native DBT packaging manifest: ${manifestFile}")
+            }
+            if (runtimeDirectory.name != platform && runtimeDirectories.size() > 1) {
+                throw new GradleException("Runtime directory name '${runtimeDirectory.name}' does not match manifest platform '${platform}'.")
+            }
+            if (!packagedPlatforms.add(platform)) {
+                throw new GradleException("Duplicate Native DBT runtime platform: ${platform}")
+            }
 
-        def resourceDirectory = new File(outputDirectory, "META-INF/native/${platform}")
-        resourceDirectory.mkdirs()
-        libraries.each { name ->
-            if (!(name ==~ /[A-Za-z0-9_.+-]+\.dll/)) {
-                throw new GradleException("Invalid DLL name in Native DBT manifest: ${name}")
+            def extension = platform == "windows-x86_64" ? "dll" : "so"
+            def jniLibrary = platform == "windows-x86_64"
+                    ? "mineriscraft_rv64_dbt_jni.dll"
+                    : "libmineriscraft_rv64_dbt_jni.so"
+            def cApiLibrary = platform == "windows-x86_64"
+                    ? "mineriscraft_rv64_dbt.dll"
+                    : "libmineriscraft_rv64_dbt.so"
+            def libraries = manifest.getProperty("libraries", "")
+                    .split(";").collect { it.trim() }.findAll { !it.isEmpty() }
+            if (libraries.isEmpty() || libraries.last() != jniLibrary
+                    || !libraries.contains(cApiLibrary) || libraries.toSet().size() != libraries.size()) {
+                throw new GradleException("Native DBT manifest has an invalid library list or load order for ${platform}.")
             }
-            def source = new File(nativePackagingDirectory, name)
-            if (!source.isFile()) {
-                throw new GradleException("Native DBT manifest references a missing DLL: ${source}")
-            }
-            def expectedHash = manifest.getProperty("sha256.${name}", "")
-            if (!(expectedHash ==~ /[0-9a-fA-F]{64}/)) {
-                throw new GradleException("Native DBT manifest has no valid SHA-256 for ${name}")
-            }
-            if (!manifest.getProperty("source.${name}", "").trim()) {
-                throw new GradleException("Native DBT manifest has no dependency source for ${name}")
-            }
-            def digest = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(source.bytes).encodeHex().toString()
-            if (!digest.equalsIgnoreCase(expectedHash)) {
-                throw new GradleException("Native DBT runtime SHA-256 mismatch: ${name}")
+
+            def resourceDirectory = new File(outputDirectory, "META-INF/native/${platform}")
+            resourceDirectory.mkdirs()
+            libraries.each { name ->
+                def validName = platform == "windows-x86_64"
+                        ? (name ==~ /[A-Za-z0-9_.+-]+\\.dll/)
+                        : (name ==~ /[A-Za-z0-9_.+-]+\\.so(?:\\.[0-9]+)*/)
+                if (!validName || name.contains("/") || name.contains("\\\\")) {
+                    throw new GradleException("Invalid native library name in ${platform} manifest: ${name}")
+                }
+                def source = new File(runtimeDirectory, name)
+                if (!source.isFile()) {
+                    throw new GradleException("Native DBT manifest references a missing library: ${source}")
+                }
+                def expectedHash = manifest.getProperty("sha256.${name}", "")
+                if (!(expectedHash ==~ /[0-9a-fA-F]{64}/)) {
+                    throw new GradleException("Native DBT manifest has no valid SHA-256 for ${name}")
+                }
+                if (!manifest.getProperty("source.${name}", "").trim()) {
+                    throw new GradleException("Native DBT manifest has no dependency source for ${name}")
+                }
+                def digest = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(source.bytes).encodeHex().toString()
+                if (!digest.equalsIgnoreCase(expectedHash)) {
+                    throw new GradleException("Native DBT runtime SHA-256 mismatch: ${name}")
+                }
+                copy {
+                    from source
+                    into resourceDirectory
+                }
             }
             copy {
-                from source
+                from manifestFile
                 into resourceDirectory
             }
+            logger.lifecycle("Packaged ${libraries.size()} native library/libraries for ${platform}.")
         }
-        copy {
-            from manifestFile
-            into resourceDirectory
-        }
-        logger.lifecycle("Packaged ${libraries.size()} Native DBT DLL(s) for ${platform}.")
     }
 }
 
