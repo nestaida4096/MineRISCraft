@@ -191,7 +191,7 @@ final class NativeRuntimeLoader {
         }
 
         final List<String> libraries = parseLibraries(
-                manifest.getProperty("libraries"), nativeExtension(platform));
+                manifest.getProperty("libraries"), platform);
         final String jniLibrary = jniLibraryName(platform);
         final String cApiLibrary = cApiLibraryName(platform);
         if (libraries.isEmpty()
@@ -210,7 +210,7 @@ final class NativeRuntimeLoader {
         return libraries;
     }
 
-    private static List<String> parseLibraries(String value, String extension) {
+    private static List<String> parseLibraries(String value, String platform) {
         final List<String> result = new ArrayList<>();
         if (value == null || value.isBlank()) {
             return result;
