@@ -107,6 +107,12 @@ jobs:
           ctest --test-dir native/build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify interpreter fallback without a bundled runtime
+        shell: pwsh
+        run: |
+          .\gradlew.bat :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Run Java-to-JNI smoke and Sedna differential tests
         shell: pwsh
         run: |
