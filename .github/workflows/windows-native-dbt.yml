@@ -210,6 +210,7 @@ jobs:
           $manifest = Get-Content $manifestPath -Raw
           $librariesLine = [regex]::Match($manifest, "(?m)^libraries=(.+)$")
           if (!$librariesLine.Success) { throw "Native runtime manifest has no libraries entry." }
+          if ($manifest -notmatch "(?m)^machine=AMD64$") { throw "Native runtime manifest does not declare AMD64 PE architecture." }
           $libraries = $librariesLine.Groups[1].Value.Split(';')
           if ($libraries.Count -lt 3 -or $libraries[-1] -ne "mineriscraft_rv64_dbt_jni.dll") {
             throw "Native runtime manifest has an invalid dependency list or JNI load order."
