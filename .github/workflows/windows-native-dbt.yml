@@ -167,7 +167,7 @@ jobs:
       - name: Benchmark Native with identical workload
         shell: pwsh
         run: |
-          .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384 --no-daemon --console=plain 2>&1 | Tee-Object -FilePath benchmark-native.log
+          .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$env:LLVM_DIR" -PsednaDir=sedna -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384 -PnativeRuntimeDir=native-dbt-windows-x64 --no-daemon --console=plain 2>&1 | Tee-Object -FilePath benchmark-native.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Select-String -Path benchmark-native.log -Pattern '^nativeRuns=[1-9][0-9]*$')) {
             throw "Native benchmark completed without any Native DBT runs."
