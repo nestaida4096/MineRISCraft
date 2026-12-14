@@ -202,7 +202,7 @@ jobs:
         if: success()
         shell: pwsh
         run: |
-          .\\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          .\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $manifestPath = "native-dbt-windows-x64/native-runtime.properties"
@@ -234,6 +234,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect JAR: $($jarFile.FullName)" }
             $prefix = "META-INF/native/windows-x86_64/"
             foreach ($library in $libraries) {
+              if ($manifest -notmatch "(?m)^source\.$([regex]::Escape($library))=.+$") {
+                throw "Native runtime manifest has no dependency source for $library."
+              }
               if ($entries -notcontains ($prefix + $library)) {
                 throw "JAR is missing bundled Native DBT library $library : $($jarFile.Name)"
               }
