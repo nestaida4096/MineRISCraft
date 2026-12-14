@@ -255,7 +255,7 @@ tasks.register("benchmarkVmParityNative", JavaExec) {
     jvmArgs "-Dmineriscraft.nativeDbt=true",
             "-Dmineriscraft.nativeBatch=${providers.gradleProperty('nativeBatch').getOrElse('16384')}",
             "-Dmineriscraft.nativeDbt.developmentLoadLibrary=true",
-            "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
+            "-Djava.library.path=${nativePackagingDirectory.absolutePath}"
     args providers.gradleProperty("benchmarkPath").getOrElse("--sedna"),
             providers.gradleProperty("benchmarkWorkload").getOrElse("--integer"),
             providers.gradleProperty("benchmarkWarmup").getOrElse("1000000"),
@@ -273,7 +273,7 @@ tasks.register("testNativeSednaCpu", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.NativeSednaCpuDifferential"
     jvmArgs "-Dmineriscraft.nativeDbt.developmentLoadLibrary=true",
-            "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
+            "-Djava.library.path=${nativePackagingDirectory.absolutePath}"
 }
 
 tasks.register("testNativeRuntimeFallback", JavaExec) {
@@ -292,5 +292,5 @@ tasks.register("testNativeDbtJni", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.NativeRv64DbtSmoke"
     jvmArgs "-Dmineriscraft.nativeDbt.developmentLoadLibrary=true",
-            "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
+            "-Djava.library.path=${nativePackagingDirectory.absolutePath}"
 }
