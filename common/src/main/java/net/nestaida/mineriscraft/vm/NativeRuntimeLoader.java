@@ -23,8 +23,9 @@ import java.util.Properties;
  *
  * <p>The Java/JNI API is shared by all supported hosts. Only the native artifact
  * names and the resource directory vary by operating system. The manifest lists
- * native dependencies in dependency-first order; every library is loaded by an
- * absolute path so neither PATH nor java.library.path is part of the contract.</p>
+ * native dependencies in dependency-first order. Windows loads each dependency
+ * by absolute path; Linux loads the JNI bridge by absolute path and uses the
+ * staged ELF $ORIGIN runpath for its dependency closure.</p>
  */
 final class NativeRuntimeLoader {
     private static final String RESOURCE_BASE = "/META-INF/native/";
