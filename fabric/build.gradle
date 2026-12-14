@@ -32,6 +32,8 @@ processResources {
     }
 }
 shadowJar {
+    dependsOn project(":common").tasks.named("stageNativeRuntimeResources")
+    from project(":common").layout.buildDirectory.dir("generated/nativeRuntimeResources")
     configurations = [project.configurations.shadowCommon]
     // Defense in depth: do not embed Apache packages in the final mod JAR.
     exclude "org/apache/**"
