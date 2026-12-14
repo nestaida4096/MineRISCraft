@@ -317,7 +317,7 @@ tasks.register("writeNativePackagedSmokeSupportClasspath") {
         }
         def outputFile = layout.buildDirectory.file("reports/native-packaged-smoke/support-classpath.txt").get().asFile
         outputFile.parentFile.mkdirs()
-        outputFile.setText(log4jJars.single().absolutePath, "UTF-8")
-        println "Packaged Native smoke support: ${log4jJars.single().name}"
+        outputFile.setText(log4jJars[0].absolutePath, "UTF-8")
+        println "Packaged Native smoke support: ${log4jJars[0].name}"
     }
 }
