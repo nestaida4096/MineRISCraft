@@ -271,6 +271,9 @@ tasks.register("benchmarkVmParity", JavaExec) {
     dependsOn tasks.named("testClasses")
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.SednaVmParityBenchmark"
+    // The interpreter baseline must remain the interpreter even when platform
+    // runtime resources are present on the test classpath from another task.
+    jvmArgs "-Dmineriscraft.nativeDbt=false"
     args providers.gradleProperty("benchmarkPath").getOrElse("--sedna"),
             providers.gradleProperty("benchmarkWorkload").getOrElse("--integer"),
             providers.gradleProperty("benchmarkWarmup").getOrElse("1000000"),
