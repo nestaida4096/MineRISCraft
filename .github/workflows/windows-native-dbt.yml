@@ -117,7 +117,7 @@ jobs:
             $vsInstall = & $vswhere -latest -products "*" -property installationPath
             if ($vsInstall) {
               $dumpbin = Get-ChildItem (Join-Path $vsInstall "VC\Tools\MSVC") -Filter dumpbin.exe -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -match "\Hostx64\x64\dumpbin.exe$" } |
+                Where-Object { $_.Name -eq "dumpbin.exe" -and $_.FullName.Contains("\Hostx64\x64\") } |
                 Sort-Object FullName -Descending |
                 Select-Object -First 1 -ExpandProperty FullName
             }
