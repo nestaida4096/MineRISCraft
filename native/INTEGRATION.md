@@ -471,5 +471,6 @@ GitHub Actions remain opt-in; no automatic CI workflow is introduced by this pla
   existing guest images unchanged.
 
 These gates apply before expanding Native ISA, privilege, memory, or platform
-coverage. The current adapter is selected only when a supported Windows x64
-runtime is bundled, and unsupported architectural work remains with Sedna.
+coverage. The current adapter is selected only when a supported Windows x64 or
+Linux x86-64 runtime is bundled, and unsupported architectural work remains
+with Sedna.
