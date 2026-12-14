@@ -123,7 +123,7 @@ def nativeRuntimeDirectory = new File(rootProject.projectDir,
 /*
  * Release packaging can point at a dependency-closed runtime produced by
  * tools/stage-native-runtime.ps1. Developer JNI tests continue to use the
- * normal native/build/Release directory and java.library.path.
+ * normal native/build/Release directory through the same absolute-path loader.
  */
 def nativePackagingDirectory = providers.gradleProperty("nativeRuntimeDir")
         .map { rootProject.file(it) }
