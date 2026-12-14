@@ -123,7 +123,8 @@ final class NativeRuntimeLoader {
         try (InputStream input = Files.newInputStream(manifestPath)) {
             manifest.load(input);
             if (!"READY".equals(manifest.getProperty("status"))
-                    || !"windows-x86_64".equals(manifest.getProperty("platform"))) {
+                    || !"windows-x86_64".equals(manifest.getProperty("platform"))
+                    || !"AMD64".equals(manifest.getProperty("machine"))) {
                 throw new IOException("Development Native DBT manifest is not ready.");
             }
             final List<String> libraries = parseLibraries(manifest.getProperty("libraries"));
