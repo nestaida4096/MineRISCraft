@@ -70,7 +70,7 @@ library_soname() {
     if [[ -z "$name" ]]; then
         name="$(basename "$source")"
     fi
-    [[ "$name" != */* && "$name" != *\\* && "$name" != "." && "$name" != ".." ]] || {
+    [[ "$name" =~ ^[A-Za-z0-9_.+-]+\.so(\.[0-9]+)*$ ]] || {
         echo "Invalid ELF SONAME '$name' in $source" >&2
         exit 1
     }
