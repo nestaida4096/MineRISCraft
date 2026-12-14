@@ -460,4 +460,6 @@ GitHub Actions remain opt-in; no automatic CI workflow is introduced by this pla
 - The native backend can be disabled at runtime and Sedna continues to boot
   existing guest images unchanged.
 
-Only after these gates should NativeRv64Dbt be selected by the Minecraft VM.
+These gates apply before expanding Native ISA, privilege, memory, or platform
+coverage. The current adapter is selected only when a supported Windows x64
+runtime is bundled, and unsupported architectural work remains with Sedna.
