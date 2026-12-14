@@ -101,6 +101,51 @@ jobs:
           }
           $dlls | ForEach-Object { Write-Host $_.FullName }
 
+      - name: Inspect Native DLL manifests and runtime imports
+        shell: pwsh
+        run: |
+          $sdkBin = "${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin"
+          $mt = $null
+          if (Test-Path $sdkBin) {
+            $mt = Get-ChildItem $sdkBin -Filter mt.exe -Recurse -File -ErrorAction SilentlyContinue |
+              Sort-Object { [version]($_.Directory.Parent.Name -replace '^v','') } -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\\Installer\\vswhere.exe"
+          $dumpbin = $null
+          if (Test-Path $vswhere) {
+            $vsInstall = & $vswhere -latest -products "*" -property installationPath
+            if ($vsInstall) {
+              $dumpbin = Get-ChildItem (Join-Path $vsInstall "VC\\Tools\\MSVC") -Filter dumpbin.exe -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match "\\\\Hostx64\\\\x64\\\\dumpbin.exe$" } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1 -ExpandProperty FullName
+            }
+          }
+          if (!$dumpbin) { throw "dumpbin.exe was not found on the Windows runner." }
+          $dlls = @(
+            "native/build/Release/mineriscraft_rv64_dbt.dll"
+            "native/build/Release/mineriscraft_rv64_dbt_jni.dll"
+          )
+          foreach ($dll in $dlls) {
+            if (!(Test-Path $dll)) { throw "Expected Native DBT DLL is missing: $dll" }
+            Write-Host "`n=== PE imports: $dll ==="
+            & $dumpbin /imports $dll
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin /imports failed for $dll" }
+            if ($mt) {
+              $manifestOut = Join-Path $env:RUNNER_TEMP ((Split-Path $dll -Leaf) + ".manifest")
+              Write-Host "`n=== Embedded manifest: $dll ==="
+              & $mt "-inputresource:$((Resolve-Path $dll).Path);#2" "-out:$manifestOut"
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $manifestOut)) {
+                Get-Content $manifestOut
+              } else {
+                Write-Host "No readable RT_MANIFEST resource (#2) was extracted."
+              }
+            } else {
+              Write-Host "mt.exe is unavailable on this runner; manifest inspection skipped."
+            }
+          }
+
       - name: Run native CTest suite
         shell: pwsh
         run: |
