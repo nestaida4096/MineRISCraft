@@ -276,6 +276,15 @@ tasks.register("testNativeSednaCpu", JavaExec) {
             "-Djava.library.path=${nativeRuntimeDirectory.absolutePath}"
 }
 
+tasks.register("testNativeRuntimeFallback", JavaExec) {
+    group = "verification"
+    description = "Verifies that Native DBT load failure leaves the Sedna interpreter operational."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.NativeRuntimeFallbackSmoke"
+    jvmArgs "-Dmineriscraft.nativeDbt=true"
+}
+
 tasks.register("testNativeDbtJni", JavaExec) {
     group = "verification"
     description = "Builds the native DBT and runs a Java-to-JNI execution and invalidation smoke test."
