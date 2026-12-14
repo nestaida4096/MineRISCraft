@@ -105,10 +105,7 @@ final class NativeRuntimeLoader {
             for (String library : libraries) {
                 extractVerifiedResource(resourceRoot, library, manifest, runtimeDirectory);
             }
-            // Dependencies are loaded before their dependants; the JNI bridge is last.
-            for (String library : libraries) {
-                System.load(runtimeDirectory.resolve(library).toAbsolutePath().toString());
-            }
+            loadNativeLibraries(runtimeDirectory, libraries, platform);
             loaded = true;
         } catch (IOException | NoSuchAlgorithmException error) {
             throw linkError("Could not extract the bundled " + platform + " Native DBT runtime.", error);
@@ -137,12 +134,28 @@ final class NativeRuntimeLoader {
                         || !expectedHash.equalsIgnoreCase(sha256(file))) {
                     throw new IOException("SHA-256 mismatch for development native library " + library);
                 }
-                System.load(file.toString());
             }
+            loadNativeLibraries(normalizedDirectory, libraries, platform);
         } catch (IOException | NoSuchAlgorithmException error) {
             throw linkError("Could not load the staged development Native DBT runtime for "
                     + platform + ".", error);
         }
+    }
+
+    private static void loadNativeLibraries(
+            Path runtimeDirectory, List<String> libraries, String platform) {
+        if ("windows-x86_64".equals(platform)) {
+            // Windows relies on explicit absolute-path loading in dependency-first order.
+            for (String library : libraries) {
+                System.load(runtimeDirectory.resolve(library).toAbsolutePath().toString());
+            }
+            return;
+        }
+
+        // On Linux, every staged ELF has DT_RUNPATH=$ORIGIN. Loading only the JNI
+        // bridge lets the ELF loader resolve the full dependency closure from the
+        // extracted directory without preloading common SONAMEs into the JVM process.
+        System.load(runtimeDirectory.resolve(jniLibraryName(platform)).toAbsolutePath().toString());
     }
 
     private static String detectPlatform() {
