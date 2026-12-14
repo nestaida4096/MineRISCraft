@@ -59,15 +59,17 @@ dependencies loaded before the JNI bridge. A missing or invalid bundled
 runtime causes the existing Sedna Interpreter fallback rather than preventing
 Minecraft from starting.
 
-Native execution remains opt-in in this stage:
-
-~~~text
--Dmineriscraft.nativeDbt=true
-~~~
+When a supported runtime is embedded in the release JAR, Native DBT
+is selected automatically on Windows x64. The user does not need to set a
+JVM argument or configure a DLL search path. Set
+`-Dmineriscraft.nativeDbt=false` to force the Sedna Interpreter; setting it
+to `true` explicitly requests Native DBT for development/testing.
 
 The `java.library.path` setting is only used by local developer JNI tests.
 The Gradle JNI test task explicitly enables the development loader fallback;
-production mod JARs do not require a DLL search-path setting.
+production mod JARs do not require a DLL search-path setting. If the bundled
+runtime is absent or fails verification/loading, MineRISCraft logs the failure
+and continues with Sedna.
 
 ## Benchmarks
 
