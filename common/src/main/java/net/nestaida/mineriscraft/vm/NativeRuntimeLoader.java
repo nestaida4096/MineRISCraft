@@ -215,7 +215,7 @@ final class NativeRuntimeLoader {
         if (value == null || value.isBlank()) {
             return result;
         }
-        final String suffixPattern = "windows-x86_64".equals(extension)
+        final String suffixPattern = "windows-x86_64".equals(platform)
                 ? "\\.dll" : "\\.so(?:\\.[0-9]+)*";
         final String pattern = "[A-Za-z0-9_.+-]+" + suffixPattern;
         for (String name : value.split(";")) {
