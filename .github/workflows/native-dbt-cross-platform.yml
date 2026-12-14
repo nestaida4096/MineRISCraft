@@ -112,12 +112,12 @@ jobs:
           cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release \
             "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX"
 
-      - name: Build Native DBT and run CTest
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+      - name: Build Native DBT (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           cmake --build native/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        if: runner.os == 'Windows'
 
       - name: Build Native DBT and run CTest (Linux)
         if: runner.os == 'Linux'
