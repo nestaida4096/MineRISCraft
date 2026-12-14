@@ -39,18 +39,35 @@ ctest --test-dir native/build -C Release --output-on-failure
 ~~~
 
 Visual Studio multi-configuration builds place the JNI and C ABI DLLs in
-`native/build/Release`. Keep `mineriscraft_rv64_dbt_jni.dll`,
-`mineriscraft_rv64_dbt.dll`, and any required LLVM runtime DLLs together, and
-set the Minecraft JVM arguments before VM construction:
+`native/build/Release`. For a self-contained Windows x64 release, build the
+native DLLs and create the dependency-closed runtime directory:
+
+~~~powershell
+.\tools\stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:CONDA_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
+.\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-windows-x64" -PsednaDir=..\sedna
+~~~
+
+The staging script walks the JNI DLL's PE import dependencies, excludes
+Windows API-set and System32 libraries, records dependency-first load order,
+and writes SHA-256 hashes to `native-runtime.properties`. Gradle verifies
+those hashes and embeds the runtime under
+`META-INF/native/windows-x86_64/` in both release JARs.
+
+At runtime, `NativeRuntimeLoader` extracts the verified DLLs to the instance's
+`config/mineriscraft/native/` cache and loads each by absolute path, with
+dependencies loaded before the JNI bridge. A missing or invalid bundled
+runtime causes the existing Sedna Interpreter fallback rather than preventing
+Minecraft from starting.
+
+Native execution remains opt-in in this stage:
 
 ~~~text
 -Dmineriscraft.nativeDbt=true
--Djava.library.path=<absolute-path-to-native-build-Release>
 ~~~
 
-The Native backend is opt-in and is not bundled into the mod JAR. The
-`common/build.gradle` JNI test and benchmark tasks select the Release
-directory automatically on Windows.
+The `java.library.path` setting is only used by local developer JNI tests.
+The Gradle JNI test task explicitly enables the development loader fallback;
+production mod JARs do not require a DLL search-path setting.
 
 ## Benchmarks
 
