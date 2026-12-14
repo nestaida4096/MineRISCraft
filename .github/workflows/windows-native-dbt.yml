@@ -107,6 +107,26 @@ jobs:
           ctest --test-dir native/build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Stage Native DBT dependencies for JNI tests
+        shell: pwsh
+        run: |
+          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # JNI loads the bridge from java.library.path; Windows resolves its
+          # dependent DLLs through PATH. Stage the complete dependency closure
+          # before starting any JVM that loads the native bridge.
+          "native-dbt-windows-x64" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          @(
+            "MineRISCraft branch: $env:GITHUB_REF_NAME"
+            "MineRISCraft commit: $env:GITHUB_SHA"
+            "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
+            "LLVM: $env:LLVM_VERSION"
+            "Architecture: Windows x64"
+            "Runtime DLLs are derived recursively from the JNI DLL PE import table."
+            "API-set and Windows System32 dependencies are not bundled."
+            "JNI load order and SHA-256 hashes are recorded in native-runtime.properties."
+          ) | Out-File (Join-Path "native-dbt-windows-x64" "BUILD-MANIFEST.txt") -Encoding utf8
+
       - name: Build the local Sedna composite dependency
         shell: pwsh
         run: |
@@ -178,27 +198,6 @@ jobs:
           if ($native -le $baseline) {
             throw "Native DBT did not improve the median MIPS on this runner."
           }
-
-      - name: Stage recursive Windows x64 runtime dependency closure
-        if: always()
-        shell: pwsh
-        run: |
-          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory native-dbt-windows-x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $stage = "native-dbt-windows-x64"
-          if (Test-Path benchmark-interpreter.log) { Copy-Item benchmark-interpreter.log $stage -Force }
-          if (Test-Path benchmark-native.log) { Copy-Item benchmark-native.log $stage -Force }
-          if (Test-Path benchmark-comparison.txt) { Copy-Item benchmark-comparison.txt $stage -Force }
-          @(
-            "MineRISCraft branch: $env:GITHUB_REF_NAME"
-            "MineRISCraft commit: $env:GITHUB_SHA"
-            "Sedna branch: feature/mineriscraft-cpu-factory-2.1.0"
-            "LLVM: $env:LLVM_VERSION"
-            "Architecture: Windows x64"
-            "Runtime DLLs are derived recursively from the JNI DLL PE import table."
-            "API-set and Windows System32 dependencies are not bundled."
-            "JNI load order and SHA-256 hashes are recorded in native-runtime.properties."
-          ) | Out-File (Join-Path $stage "BUILD-MANIFEST.txt") -Encoding utf8
 
       - name: Verify JAR-extracted JNI runtime and build both mod JARs
         if: success()
