@@ -34,9 +34,9 @@ $patterns = @(
     '_CRT_INIT',
     '_GLOBAL__sub_I_',
     'dynamic initializer',
-    '??__E',
-    '??__F',
-    '??__C',
+    '\?\?__E',
+    '\?\?__F',
+    '\?\?__C',
     'MSVCP140\.dll',
     'VCRUNTIME140(_1)?\.dll'
 )
