@@ -98,6 +98,19 @@ set_target_properties(mineriscraft_rv64_dbt_c PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
 
+# Optional Windows loader/CRT diagnostics. The map file records the object
+# files and symbols that contribute to the final core DLL; /VERBOSE:LIB records
+# which archive members the linker selected. Keep this opt-in for normal builds.
+option(MINERISCRAFT_NATIVE_LINK_DIAGNOSTICS
+    "Emit a linker map and library-selection log for Windows DLL initialization analysis" OFF)
+if(MINERISCRAFT_NATIVE_LINK_DIAGNOSTICS AND MSVC)
+    target_link_options(mineriscraft_rv64_dbt_c PRIVATE
+        /MAP
+        /MAPINFO:EXPORTS
+        /VERBOSE:LIB)
+    message(STATUS "MineRISCraft native link diagnostics enabled: /MAP /MAPINFO:EXPORTS /VERBOSE:LIB")
+endif()
+
 # JNI is a thin adapter over the stable C ABI; it does not expose LLVM/C++ types.
 # The JVM loads this library, so it must not link back to libjvm.
 add_library(mineriscraft_rv64_dbt_jni SHARED src/rv64_dbt_jni.cpp)
