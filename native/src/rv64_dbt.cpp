@@ -179,12 +179,27 @@ struct RamSync {
     std::atomic<std::uint64_t> reservation_epoch{0};
 };
 
-std::mutex ram_sync_registry_mutex;
-std::unordered_map<const std::uint8_t*, std::shared_ptr<RamSync>> ram_sync_registry;
+struct RamSyncRegistry {
+    std::mutex mutex;
+    std::unordered_map<const std::uint8_t*, std::shared_ptr<RamSync>> entries;
+};
+
+RamSyncRegistry& ram_sync_registry() {
+    // Do not construct STL/CRT-backed global objects while Windows is loading
+    // the DLL. A JVM may already have loaded a different MSVC runtime with the
+    // same DLL basename; defer this registry's construction until Native DBT
+    // is actually used, outside the DLL loader's initialization path.
+    //
+    // Keep the small registry alive until process exit. This avoids running
+    // its STL destructor from DLL_PROCESS_DETACH under the Windows loader lock.
+    static auto* registry = new RamSyncRegistry();
+    return *registry;
+}
 
 std::shared_ptr<RamSync> ram_sync_for(const std::uint8_t* ram) {
-    std::lock_guard<std::mutex> lock(ram_sync_registry_mutex);
-    auto& sync = ram_sync_registry[ram];
+    auto& registry = ram_sync_registry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    auto& sync = registry.entries[ram];
     if (!sync) sync = std::make_shared<RamSync>();
     return sync;
 }
