@@ -41,6 +41,18 @@ ctest --test-dir native/build -C Release --output-on-failure
 .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$llvmDir" -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384
 ~~~
 
+On Windows/MSVC, CMake explicitly selects the dynamic MSVC runtime
+(`/MD`, with the Debug variant for Debug builds) before project generation.
+This matches the conda-forge LLVM 22.1.8 libraries used by the Windows CI
+build; do not switch only MineRISCraft targets to `/MT`, because that would
+mix CRT models with the prebuilt LLVM libraries. The configure log prints the
+selected runtime.
+
+The DBT's process-wide RAM synchronization registry is initialized lazily on
+first use rather than during DLL loading. This avoids running C++ STL/CRT
+global constructors in the Windows DLL loader path, which is especially
+important when the JVM has already loaded its own MSVC runtime DLLs.
+
 Visual Studio multi-configuration builds place the JNI and C ABI DLLs in
 `native/build/Release`. For a self-contained Windows x64 release, build the
 native DLLs and create the dependency-closed runtime directory:
