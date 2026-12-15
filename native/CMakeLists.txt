@@ -7,11 +7,14 @@ cmake_minimum_required(VERSION 3.20)
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+if(WIN32)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+endif()
 
 project(mineriscraft_rv64_dbt LANGUAGES CXX)
-message(STATUS "MineRISCraft MSVC runtime selection: ${CMAKE_MSVC_RUNTIME_LIBRARY}")
-message(STATUS "MineRISCraft MSVC runtime selection: ${CMAKE_MSVC_RUNTIME_LIBRARY}")
+if(WIN32)
+    message(STATUS "MineRISCraft MSVC runtime selection: ${CMAKE_MSVC_RUNTIME_LIBRARY}")
+endif()
 
 # LLVM's exported LLVMSupport target references ZLIB::ZLIB. Resolve the
 # conda-forge dependency before importing LLVM's exported targets.
