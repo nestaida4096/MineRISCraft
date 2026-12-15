@@ -1,4 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
+
+# The Windows LLVM package used by CI (and the supported conda-forge package)
+# is built with the dynamic MSVC runtime (/MD). Set the policy and runtime
+# before project() so every native target uses the same CRT deliberately,
+# rather than relying on the generator's implicit default.
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+
 project(mineriscraft_rv64_dbt LANGUAGES CXX)
 
 # LLVM's exported LLVMSupport target references ZLIB::ZLIB. Resolve the
