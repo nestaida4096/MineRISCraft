@@ -10,6 +10,7 @@ endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
 project(mineriscraft_rv64_dbt LANGUAGES CXX)
+message(STATUS "MineRISCraft MSVC runtime selection: ${CMAKE_MSVC_RUNTIME_LIBRARY}")
 
 # LLVM's exported LLVMSupport target references ZLIB::ZLIB. Resolve the
 # conda-forge dependency before importing LLVM's exported targets.
