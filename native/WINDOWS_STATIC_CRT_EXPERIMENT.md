@@ -64,6 +64,7 @@ Set DIA_SDK_LIB_DIR to the Visual Studio DIA SDK lib/amd64 directory.
 The repository's Windows CMake configuration still requires this path.
 
 ~~~powershell
+$env:DIA_SDK_LIB_DIR = "$env:ProgramFiles\Microsoft Visual Studio\2022\Community\DIA SDK\lib\amd64"
 $dependencyPrefix = (Resolve-Path $dependencyPrefix).Path
 $llvmDir = (Resolve-Path "native\build\llvm-static-crt-22.1.8\build\lib\cmake\llvm").Path
 $nativeBuild = "native\build\native-static-crt"
