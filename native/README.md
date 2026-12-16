@@ -41,12 +41,17 @@ ctest --test-dir native/build -C Release --output-on-failure
 .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$llvmDir" -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384
 ~~~
 
-On Windows/MSVC, CMake explicitly selects the dynamic MSVC runtime
-(`/MD`, with the Debug variant for Debug builds) before project generation.
-This matches the conda-forge LLVM 22.1.8 libraries used by the Windows CI
-build; do not switch only MineRISCraft targets to `/MT`, because that would
-mix CRT models with the prebuilt LLVM libraries. The configure log prints the
-selected runtime.
+On Windows/MSVC, CMake defaults to the dynamic MSVC runtime
+(`/MD`, with the Debug variant for Debug builds), matching the prebuilt
+conda-forge LLVM 22.1.8 package used by the normal Windows build. The configure
+log prints the selected runtime.
+
+An opt-in static-CRT experiment is available with
+`-DMINERISCRAFT_USE_STATIC_CRT=ON`. This changes all Native DBT targets to
+`/MT`; it must only be used with LLVM libraries rebuilt using the same
+`/MT` runtime. Do not combine it with the prebuilt conda-forge LLVM package.
+See [WINDOWS_STATIC_CRT_EXPERIMENT.md](WINDOWS_STATIC_CRT_EXPERIMENT.md) for
+the pinned LLVM source build and validation procedure.
 
 The DBT's process-wide RAM synchronization registry is initialized lazily on
 first use rather than during DLL loading. This avoids running C++ STL/CRT
