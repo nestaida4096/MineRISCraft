@@ -53,9 +53,10 @@ $dependencyPrefix = "$env:CONDA_PREFIX\envs\mineriscraft-llvm22\Library"
 
 The script checks out the official llvmorg-22.1.8 tag, verifies its commit
 SHA, configures an x86-64 LLVM build with
-CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded, disables optional zlib/zstd support
-to avoid importing prebuilt /MD compression libraries, and builds LLVM from
-source.
+CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded, enables both LLVM exception
+handling and RTTI (LLVM requires RTTI when exception handling is enabled),
+disables optional zlib/zstd support to avoid importing prebuilt /MD
+compression libraries, and builds LLVM from source.
 Build output stays under native/build/llvm-static-crt-22.1.8/, which is
 ignored by Git.
 
