@@ -12,15 +12,6 @@ $ErrorActionPreference = "Stop"
 $tag = "llvmorg-22.1.8"
 $expectedCommit = "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1"
 $dependencyRoot = (Resolve-Path $DependencyPrefix).Path
-$zlibInclude = Join-Path $dependencyRoot "include"
-$zlibLibrary = Join-Path $dependencyRoot "lib\zlib.lib"
-
-if (!(Test-Path (Join-Path $zlibInclude "zlib.h"))) {
-    throw "zlib.h was not found under '$zlibInclude'."
-}
-if (!(Test-Path $zlibLibrary)) {
-    throw "zlib.lib was not found at '$zlibLibrary'."
-}
 
 foreach ($tool in @("git", "cmake", "cl", "nmake")) {
     if (!(Get-Command $tool -ErrorAction SilentlyContinue)) {
@@ -64,7 +55,7 @@ if (!(Test-Path (Join-Path $sourceDirectory "llvm\CMakeLists.txt"))) {
 Write-Host "LLVM source: $actualCommit"
 Write-Host "MSVC toolset: $env:VCToolsVersion"
 Write-Host "CRT mode: /MT (CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)"
-Write-Host "Dependency prefix: $dependencyRoot"
+Write-Host "Dependency prefix (CMake package discovery only; not linked into LLVM): $dependencyRoot"
 Write-Host "Build directory: $buildDirectory"
 
 $configureArguments = @(
@@ -91,14 +82,12 @@ $configureArguments = @(
     "-DLLVM_ENABLE_ASSERTIONS=OFF",
     "-DLLVM_ENABLE_EH=ON",
     "-DLLVM_ENABLE_DIA_SDK=OFF",
-    "-DLLVM_ENABLE_ZLIB=ON",
+    "-DLLVM_ENABLE_ZLIB=OFF",
     "-DLLVM_ENABLE_ZSTD=OFF",
     "-DLLVM_ENABLE_LIBXML2=OFF",
     "-DLLVM_ENABLE_TERMINFO=OFF",
     "-DLLVM_ENABLE_LIBEDIT=OFF",
     "-DLLVM_ENABLE_LIBPFM=OFF",
-    "-DZLIB_INCLUDE_DIR=$zlibInclude",
-    "-DZLIB_LIBRARY=$zlibLibrary",
     "-DCMAKE_PREFIX_PATH=$dependencyRoot"
 )
 
