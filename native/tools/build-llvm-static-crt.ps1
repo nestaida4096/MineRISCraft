@@ -101,7 +101,7 @@ $cachePath = Join-Path $buildDirectory "CMakeCache.txt"
 if (!(Test-Path $cachePath)) {
     throw "CMakeCache.txt was not generated at '$cachePath'."
 }
-$cacheText = Get-Content -Raw $cachePath
+$cacheLines = [System.IO.File]::ReadAllLines($cachePath)
 
 $requiredCacheEntries = @(
     "CMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded",
@@ -109,8 +109,7 @@ $requiredCacheEntries = @(
     "LLVM_ENABLE_RTTI:BOOL=ON"
 )
 foreach ($entry in $requiredCacheEntries) {
-    $pattern = "(?m)^" + [regex]::Escape($entry) + "$"
-    if ($cacheText -notmatch $pattern) {
+    if ($cacheLines -notcontains $entry) {
         throw "LLVM CMake cache is missing the required setting '$entry'."
     }
 }
