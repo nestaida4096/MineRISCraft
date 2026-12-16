@@ -90,19 +90,37 @@ mismatch.
 
 ## Package and runtime validation
 
-If the native DLL build, CTest, and import check all pass, stage the runtime
-using the same zlib dependency prefix:
+The static-CRT build places the C ABI and JNI DLLs under the custom NMake
+build directory. Stage only the DLL dependency closure resolved from that
+directory; do not add the old conda LLVM bin directory. With /MT, the expected
+closure contains the Native DBT C ABI DLL and JNI DLL, with no direct MSVC
+C++ runtime import.
 
 ~~~powershell
-.\tools\stage-native-runtime.ps1 -ReleaseDirectory $nativeBuild -LlvmBin "$dependencyPrefix\bin" -OutputDirectory "native-dbt-runtimes\windows-x86_64-static-crt"
+$nativeBuild = "native/build/native-static-crt"
+$nativeRuntimeDir = "native-dbt-runtimes/windows-x86_64-static-crt"
 
-.\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu "-PnativeRuntimeDir=native-dbt-runtimes\windows-x86_64-static-crt" -PsednaDir=..\sedna
+.\tools\stage-native-runtime.ps1 -ReleaseDirectory $nativeBuild -LlvmBin "" -OutputDirectory $nativeRuntimeDir
+Get-Content "$nativeRuntimeDir/native-runtime.properties"
+Get-ChildItem $nativeRuntimeDir
 ~~~
 
-Then build the Fabric and NeoForge JARs with this staged runtime:
+The manifest should report READY for windows-x86_64, AMD64, and list
+mineriscraft_rv64_dbt.dll before mineriscraft_rv64_dbt_jni.dll.
+
+The Gradle JNI/Sedna integration tasks depend on buildNativeDbt, whose normal
+configuration is not the custom /MT build. Exclude that task so the test run
+uses the already-built and staged static-CRT DLLs rather than silently
+reconfiguring the default /MD build.
 
 ~~~powershell
-.\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=native-dbt-runtimes\windows-x86_64-static-crt" -PsednaDir=..\sedna
+.\gradlew.bat :common:testNativeDbtJni :common:testNativeSednaCpu -x :common:buildNativeDbt "-PnativeRuntimeDir=$nativeRuntimeDir" "-PsednaDir=..\sedna"
+~~~
+
+Then build the Fabric and NeoForge JARs with the staged runtime resources:
+
+~~~powershell
+.\gradlew.bat :fabric:remapJar :neoforge:remapJar "-PnativeRuntimeDir=$nativeRuntimeDir" "-PsednaDir=..\sedna"
 ~~~
 
 Finally, test those JARs in the existing PrismLauncher instance with no
