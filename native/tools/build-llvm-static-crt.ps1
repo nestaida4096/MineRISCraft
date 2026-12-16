@@ -35,10 +35,14 @@ if (!(Test-Path (Join-Path $sourceDirectory ".git"))) {
         throw "git clone failed with exit code $LASTEXITCODE."
     }
 
-    & git -C $sourceDirectory sparse-checkout set llvm cmake
-    if ($LASTEXITCODE -ne 0) {
-        throw "git sparse-checkout failed with exit code $LASTEXITCODE."
-    }
+}
+
+# LLVMSupport/SipHash.cpp includes third-party/siphash/include/siphash/SipHash.h.
+# Update sparse checkout on every run so an existing checkout is repaired too.
+Write-Host "Ensuring LLVM sparse checkout includes llvm, cmake, and third-party/siphash..."
+& git -C $sourceDirectory sparse-checkout set llvm cmake third-party/siphash
+if ($LASTEXITCODE -ne 0) {
+    throw "git sparse-checkout failed with exit code $LASTEXITCODE."
 }
 
 $actualCommit = (& git -C $sourceDirectory rev-parse HEAD).Trim()
