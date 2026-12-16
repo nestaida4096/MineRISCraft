@@ -98,63 +98,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $cachePath = Join-Path $buildDirectory "CMakeCache.txt"
+if (!(Test-Path $cachePath)) {
+    throw "CMakeCache.txt was not generated at '$cachePath'."
+}
 $cacheText = Get-Content -Raw $cachePath
-if ($cacheText -notmatch '(?m)^CMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded\s*
-Write-Host "Building LLVM static libraries. This builds from source and may take substantial disk space."
-& cmake --build $buildDirectory --parallel $Jobs
-if ($LASTEXITCODE -ne 0) {
-    throw "LLVM build failed with exit code $LASTEXITCODE."
-}
 
-$llvmConfig = Join-Path $buildDirectory "lib\cmake\llvm\LLVMConfig.cmake"
-if (!(Test-Path $llvmConfig)) {
-    throw "LLVMConfig.cmake was not generated at '$llvmConfig'."
-}
-
-Write-Host ""
-Write-Host "PASS: LLVM $tag configured and built with /MT."
-Write-Host "Use this LLVM_DIR for MineRISCraft:"
-Write-Host (Split-Path $llvmConfig -Parent)
-) {
-    throw "LLVM did not retain the expected static CRT setting in CMakeCache.txt."
-}
-if ($cacheText -notmatch '(?m)^LLVM_ENABLE_EH:BOOL=ON\s*
-Write-Host "Building LLVM static libraries. This builds from source and may take substantial disk space."
-& cmake --build $buildDirectory --parallel $Jobs
-if ($LASTEXITCODE -ne 0) {
-    throw "LLVM build failed with exit code $LASTEXITCODE."
-}
-
-$llvmConfig = Join-Path $buildDirectory "lib\cmake\llvm\LLVMConfig.cmake"
-if (!(Test-Path $llvmConfig)) {
-    throw "LLVMConfig.cmake was not generated at '$llvmConfig'."
-}
-
-Write-Host ""
-Write-Host "PASS: LLVM $tag configured and built with /MT."
-Write-Host "Use this LLVM_DIR for MineRISCraft:"
-Write-Host (Split-Path $llvmConfig -Parent)
-) {
-    throw "LLVM exception handling is not enabled in CMakeCache.txt."
-}
-if ($cacheText -notmatch '(?m)^LLVM_ENABLE_RTTI:BOOL=ON\s*
-Write-Host "Building LLVM static libraries. This builds from source and may take substantial disk space."
-& cmake --build $buildDirectory --parallel $Jobs
-if ($LASTEXITCODE -ne 0) {
-    throw "LLVM build failed with exit code $LASTEXITCODE."
-}
-
-$llvmConfig = Join-Path $buildDirectory "lib\cmake\llvm\LLVMConfig.cmake"
-if (!(Test-Path $llvmConfig)) {
-    throw "LLVMConfig.cmake was not generated at '$llvmConfig'."
-}
-
-Write-Host ""
-Write-Host "PASS: LLVM $tag configured and built with /MT."
-Write-Host "Use this LLVM_DIR for MineRISCraft:"
-Write-Host (Split-Path $llvmConfig -Parent)
-) {
-    throw "LLVM RTTI is not enabled in CMakeCache.txt."
+$requiredCacheEntries = @(
+    "CMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded",
+    "LLVM_ENABLE_EH:BOOL=ON",
+    "LLVM_ENABLE_RTTI:BOOL=ON"
+)
+foreach ($entry in $requiredCacheEntries) {
+    $pattern = "(?m)^" + [regex]::Escape($entry) + "$"
+    if ($cacheText -notmatch $pattern) {
+        throw "LLVM CMake cache is missing the required setting '$entry'."
+    }
 }
 
 Write-Host "Building LLVM static libraries. This builds from source and may take substantial disk space."
