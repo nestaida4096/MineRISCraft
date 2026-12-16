@@ -1,19 +1,24 @@
 cmake_minimum_required(VERSION 3.20)
 
-# The Windows LLVM package used by CI (and the supported conda-forge package)
-# is built with the dynamic MSVC runtime (/MD). Set the policy and runtime
-# before project() so every native target uses the same CRT deliberately,
-# rather than relying on the generator's implicit default.
+# Select the MSVC runtime before project() so all Native DBT targets use
+# one deliberate CRT model. The default matches the prebuilt conda-forge LLVM
+# package (/MD). The static-CRT experiment requires LLVM rebuilt with /MT.
+option(MINERISCRAFT_USE_STATIC_CRT
+    "Build all Native DBT targets with /MT; requires LLVM built with the same runtime" OFF)
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
 if(WIN32)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    if(MINERISCRAFT_USE_STATIC_CRT)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    else()
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    endif()
 endif()
 
 project(mineriscraft_rv64_dbt LANGUAGES CXX)
 if(WIN32)
-    message(STATUS "MineRISCraft MSVC runtime selection: ${CMAKE_MSVC_RUNTIME_LIBRARY}")
+    message(STATUS "MineRISCraft MSVC runtime selection: ${CMAKE_MSVC_RUNTIME_LIBRARY} (static CRT experiment: ${MINERISCRAFT_USE_STATIC_CRT})")
 endif()
 
 # LLVM's exported LLVMSupport target references ZLIB::ZLIB. Resolve the
