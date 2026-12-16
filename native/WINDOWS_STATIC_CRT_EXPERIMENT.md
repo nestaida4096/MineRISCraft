@@ -28,9 +28,10 @@ not, by itself, establish the cause of that crash.
 - Visual Studio 2022 x64 developer environment with cl.exe, nmake.exe,
   dumpbin.exe, and CMake available on PATH.
 - Git.
-- A conda environment containing zlib.h, lib/zlib.lib, and bin/zlib.dll.
-  The existing mineriscraft-llvm22 environment can supply these C-only
-  dependencies; its prebuilt LLVM libraries are not used for this experiment.
+- The existing mineriscraft-llvm22 conda environment, used only so the
+  MineRISCraft CMake configure step can satisfy its required ZLIB package
+  discovery. The LLVM build itself explicitly disables zlib and zstd support;
+  the prebuilt compression libraries are not linked into LLVM.
 - Java 21 and the matching Sedna checkout for the JNI and integration tests.
 
 Open an x64 Visual Studio Developer PowerShell. Confirm that the tools resolve:
@@ -52,7 +53,9 @@ $dependencyPrefix = "$env:CONDA_PREFIX\envs\mineriscraft-llvm22\Library"
 
 The script checks out the official llvmorg-22.1.8 tag, verifies its commit
 SHA, configures an x86-64 LLVM build with
-CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded, and builds LLVM from source.
+CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded, disables optional zlib/zstd support
+to avoid importing prebuilt /MD compression libraries, and builds LLVM from
+source.
 Build output stays under native/build/llvm-static-crt-22.1.8/, which is
 ignored by Git.
 
