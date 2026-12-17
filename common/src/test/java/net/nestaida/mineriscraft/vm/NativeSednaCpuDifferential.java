@@ -84,7 +84,7 @@ public final class NativeSednaCpuDifferential {
 
         if (!failures.isEmpty()) {
             throw new AssertionError("Native Sedna differential suite failed "
-                    + failures.size() + " scenario(s):\\n - " + String.join("\\n - ", failures));
+                    + failures.size() + " scenario(s):\n - " + String.join("\\n - ", failures));
         }
         System.out.println("Native Sedna CPU differential test: PASS (all scenarios)");
     }
