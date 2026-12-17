@@ -93,12 +93,11 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         DeviceTreeRegistry.putProvider(GuestPointerDevice.class, new GuestPointerDeviceProvider());
         DeviceTreeRegistry.putProvider(GuestPcmAudioDevice.class, new GuestPcmAudioDeviceProvider());
         DeviceTreeRegistry.putProvider(UART16550A.class, new RiscVVirtUartProvider());
-        // A release JAR with a bundled runtime uses Native DBT automatically.
-        // An explicit system property still permits developers/users to override that default.
+        // Native DBT remains opt-in until platform validation is complete.
+        // Bundling a runtime must not silently change the VM's default execution engine.
         final String nativeDbtOverride = System.getProperty("mineriscraft.nativeDbt");
         final boolean nativeDbtRequested = nativeDbtOverride != null
-                ? Boolean.parseBoolean(nativeDbtOverride)
-                : NativeRuntimeLoader.isBundledRuntimeAvailable();
+                && Boolean.parseBoolean(nativeDbtOverride);
         board = nativeDbtRequested ? new R5Board(NativeR5Cpu::new) : new R5Board();
         MineRISCraft.LOGGER.info(
                 "MineRISCraft VM CPU selected: mode={}, nativeDbtOverride={}, bundledRuntime={}",
