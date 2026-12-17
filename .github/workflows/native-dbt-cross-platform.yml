@@ -159,19 +159,19 @@ jobs:
           set -euo pipefail
           ctest --test-dir native/build -C Release --output-on-failure
 
-      - name: Save verified native CMake build cache
-        if: steps.native-build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: native/build
-          key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
-
       - name: Run CTest (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           ctest --test-dir native/build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save verified native CMake build cache
+        if: steps.native-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/build
+          key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
 
       - name: Compare JIT optimization, region size and LRU settings (Windows)
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'

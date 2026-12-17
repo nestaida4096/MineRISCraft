@@ -63,8 +63,10 @@ def main() -> int:
 
         require("actions/cache/restore@v4" in workflow and "actions/cache/save@v4" in workflow,
                 "Native CMake cache must restore early and save immediately after successful CTest.")
-        require(workflow.index("Run CTest (Linux)") < workflow.index("Save verified native CMake build cache"),
-                "Native CMake cache must not be saved before the Linux CTest step.")
+        save_at = workflow.index("Save verified native CMake build cache")
+        require(workflow.index("Run CTest (Linux)") < save_at and
+                workflow.index("Run CTest (Windows)") < save_at,
+                "Native CMake cache must be saved only after the platform's CTest step.")
         for configure_step in ("Configure Native DBT (Windows)", "Configure Native DBT (Linux)"):
             block_start = workflow.index("- name: " + configure_step)
             block_end = workflow.find("- name: ", block_start + 8)
