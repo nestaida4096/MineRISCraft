@@ -65,7 +65,9 @@ def main() -> int:
             require(f"path: build/native-dbt-runtimes/{platform}" in workflow,
                     f"Package download path is inconsistent for {platform}.")
             require(f"name: native-dbt-{platform}" in workflow,
-                    f"Native artifact upload name is missing for {platform}.")
+                    f"Native artifact download name is missing for {platform}.")
+        require("name: native-dbt-${{ matrix.platform }}" in workflow,
+                "Native artifact upload name must match the matrix platform.")
         require("--runtime-root build/native-dbt-runtimes" in workflow,
                 "Manifest validator and package runtime root differ.")
         require("-PnativeRuntimeDir=build/native-dbt-runtimes" in workflow,
