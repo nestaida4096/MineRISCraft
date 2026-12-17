@@ -240,7 +240,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\\gradlew.bat :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Sedna fallback without a bundled runtime (Linux)
@@ -248,14 +248,14 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ./gradlew :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
 
       - name: Run JNI smoke and Sedna differential tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          .\gradlew.bat :common:test :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -263,7 +263,7 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ./gradlew :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
+          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
 
@@ -272,9 +272,9 @@ jobs:
         shell: pwsh
         run: |
           $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
-          .\gradlew.bat :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
+          gradle :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\gradlew.bat :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
+          gradle :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
@@ -287,8 +287,8 @@ jobs:
             -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000
             -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PsednaDir=sedna
             --no-daemon --console=plain)
-          ./gradlew :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
-          ./gradlew :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
+          gradle :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
+          gradle :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 2>&1 | tee benchmark-native.log
           python3 tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
@@ -367,7 +367,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew :fabric:remapJar :neoforge:remapJar \
+          gradle :fabric:remapJar :neoforge:remapJar \
             -PnativeRuntimeDir=native-dbt-runtimes -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
           mkdir -p release
@@ -447,7 +447,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\\gradlew.bat :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build smoke harness and support classpath (Linux)
@@ -455,7 +455,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
 
       - name: Run final packaged-JAR smoke (Windows)
         if: runner.os == 'Windows'
