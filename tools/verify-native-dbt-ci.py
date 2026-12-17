@@ -108,8 +108,8 @@ def main() -> int:
         require('manifest="build/native-dbt-runtimes/$platform/native-runtime.properties"' in workflow,
                 "Final JAR validator does not inspect the staged package runtime root.")
 
-        require("cancel-in-progress: true" in workflow,
-                "Superseded branch runs are not cancelled.")
+        require("cancel-in-progress: false" in workflow,
+                "A newer push must not cancel an active run before its verified caches are saved.")
         require("needs: build-native" in workflow and
                 "needs: package-multi-platform-jars" in workflow,
                 "Native -> package -> smoke job dependency chain is incomplete.")
