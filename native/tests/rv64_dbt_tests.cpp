@@ -249,10 +249,8 @@ int main() try {
     // Range invalidation retires only the ORC region that contains changed code.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,0x00500093U);       // ADDI x1,x0,5
-    emit(ram,4,0x0000006fU);       // JAL x0,0
-    emit(ram,128,0x00700113U);     // ADDI x2,x0,7
-    emit(ram,132,0x0000006fU);     // JAL x0,0
+    emit(ram,0,0x0000006fU);       // JAL x0,0
+    emit(ram,128,0x0000006fU);     // JAL x0,0
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,1)==1&&dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
             "compile first independent region for range invalidation");
