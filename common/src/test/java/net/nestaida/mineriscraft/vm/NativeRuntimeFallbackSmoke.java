@@ -14,12 +14,31 @@ public final class NativeRuntimeFallbackSmoke {
     private NativeRuntimeFallbackSmoke() {
     }
 
+    private static volatile String stage = "startup";
+    private static volatile boolean completed;
+
     public static void main(String[] args) throws Exception {
+        final Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(60_000L);
+            } catch (final InterruptedException ignored) {
+                return;
+            }
+            if (!completed) {
+                System.err.println("Native runtime fallback smoke timed out at stage: " + stage);
+                Runtime.getRuntime().halt(124);
+            }
+        }, "native-runtime-fallback-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+
+        stage = "create-board";
         final R5Board board = new R5Board(NativeR5Cpu::new);
         final CoherentPhysicalMemory ram =
                 new CoherentPhysicalMemory(Memory.create(4096), board.getCpu());
         final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
         try (ram; cpu) {
+            stage = "map-ram";
             if (!board.addDevice(RAM_BASE, ram)) {
                 throw new AssertionError("Could not map fallback test RAM.");
             }
@@ -28,13 +47,16 @@ public final class NativeRuntimeFallbackSmoke {
             code.putInt(0x02a00093); // addi x1, x0, 42
             code.putInt(0x0000006f); // jal x0, 0
             code.flip();
+            stage = "write-test-code";
             ram.store(0, code);
 
             cpu.setXLEN(R5.XLEN_64);
             cpu.getDebugInterface().setProgramCounter(RAM_BASE);
             board.setRunning(true);
+            stage = "execute-fallback-instruction";
             board.step(1);
 
+            stage = "validate-fallback-state";
             if (cpu.isNativeEngineAvailable()) {
                 throw new AssertionError("Native engine unexpectedly loaded without a bundled runtime.");
             }
@@ -46,6 +68,11 @@ public final class NativeRuntimeFallbackSmoke {
             }
         }
 
+        stage = "complete";
+        completed = true;
         System.out.println("Native runtime fallback smoke test: PASS");
+        // This is a standalone JavaExec smoke process. Exit explicitly so an
+        // unrelated non-daemon logger/host thread cannot keep Gradle alive.
+        System.exit(0);
     }
 }
