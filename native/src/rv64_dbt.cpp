@@ -417,6 +417,9 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> orc_lookup_ns{0};
     std::atomic<std::uint64_t> native_exec_ns{0};
     std::atomic<std::uint64_t> native_exec_count{0};
+    std::atomic<std::uint64_t> external_invalidations{0};
+    std::atomic<std::uint64_t> invalidated_blocks{0};
+    std::atomic<std::uint64_t> invalidated_regions{0};
 };
 
 static bool dbt_timing_enabled() {
@@ -439,11 +442,27 @@ static void dbt_timing_add(std::atomic<std::uint64_t>& target,
             std::memory_order_relaxed);
 }
 
+static std::uint64_t dbt_timing_report_interval() {
+    static const std::uint64_t interval = [] {
+        const char* value = std::getenv("MINE_RV64_DBT_TIMING_INTERVAL");
+        if (!value || !*value) return std::uint64_t{1};
+        char* end = nullptr;
+        const auto parsed = std::strtoull(value, &end, 10);
+        return end && *end == '\\0' && parsed >= 1 && parsed <= 4096
+                ? static_cast<std::uint64_t>(parsed) : std::uint64_t{1};
+    }();
+    return interval;
+}
+
 static void dbt_timing_report_if_due() {
     auto& s = dbt_timing_stats();
     const auto call = s.calls.fetch_add(1, std::memory_order_relaxed) + 1;
-    if ((call % 64) != 0) return;
+    const auto interval = dbt_timing_report_interval();
+    if ((call % interval) != 0) return;
 
+    const auto invalidations = s.external_invalidations.exchange(0, std::memory_order_relaxed);
+    const auto invalidated_blocks = s.invalidated_blocks.exchange(0, std::memory_order_relaxed);
+    const auto invalidated_regions = s.invalidated_regions.exchange(0, std::memory_order_relaxed);
     const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
@@ -454,15 +473,19 @@ static void dbt_timing_report_if_due() {
     const auto executions = s.native_exec_count.exchange(0, std::memory_order_relaxed);
 
     std::fprintf(stderr,
-            "[rv64-dbt-timing] calls=64 ram-lock-wait-ms=%.3f "
+            "[rv64-dbt-timing] calls=%llu ram-lock-wait-ms=%.3f "
             "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
             "orc-add-ms=%.3f orc-lookup-ms=%.3f "
-            "native-exec-ms=%.3f native-exec-calls=%llu\n",
-            ram / 1.0e6, rebuild / 1.0e6,
+            "native-exec-ms=%.3f native-exec-calls=%llu "
+            "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu\n",
+            static_cast<unsigned long long>(interval), ram / 1.0e6, rebuild / 1.0e6,
             static_cast<unsigned long long>(rebuilds),
             optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
             execute / 1.0e6,
-            static_cast<unsigned long long>(executions));
+            static_cast<unsigned long long>(executions),
+            static_cast<unsigned long long>(invalidations),
+            static_cast<unsigned long long>(invalidated_blocks),
+            static_cast<unsigned long long>(invalidated_regions));
 }
 } // namespace
 
@@ -1563,12 +1586,15 @@ void Rv64Dbt::clear_stop(CpuState& state) noexcept {
 
 void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
     if (!size) return;
+    if (dbt_timing_enabled()) {
+        dbt_timing_stats().external_invalidations.fetch_add(1, std::memory_order_relaxed);
+    }
     if (impl_->ram_sync) {
         impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
     }
     const auto end = size > std::numeric_limits<std::uint64_t>::max() - address
             ? std::numeric_limits<std::uint64_t>::max() : address + size;
-    bool changed = false;
+    std::unordered_set<std::uint64_t> invalidated_starts;
     for (auto iterator = impl_->cache.begin(); iterator != impl_->cache.end();) {
         const auto block_start = iterator->first;
         const auto block_size = iterator->second.byte_size;
@@ -1578,14 +1604,30 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
         const bool overlaps_fault_site = iterator->second.fault
                 && iterator->second.fault_pc >= address && iterator->second.fault_pc < end;
         if (overlaps_translated_bytes || overlaps_fault_site) {
+            invalidated_starts.insert(block_start);
             iterator = impl_->cache.erase(iterator);
-            changed = true;
+            if (dbt_timing_enabled()) {
+                dbt_timing_stats().invalidated_blocks.fetch_add(1, std::memory_order_relaxed);
+            }
         } else {
             ++iterator;
         }
     }
-    if (changed) {
-        impl_->clear_region("range-invalidation");
+
+    // A compiled ORC region owns code for every block in block_starts.
+    // Retire only regions that contain a block affected by this write.
+    for (auto iterator = impl_->regions.begin(); iterator != impl_->regions.end();) {
+        const auto& starts = (*iterator)->block_starts;
+        const bool affected = std::any_of(starts.begin(), starts.end(),
+                [&](std::uint64_t start) { return invalidated_starts.contains(start); });
+        if (affected) {
+            if (dbt_timing_enabled()) {
+                dbt_timing_stats().invalidated_regions.fetch_add(1, std::memory_order_relaxed);
+            }
+            impl_->discard_region(iterator, "range-invalidation");
+        } else {
+            ++iterator;
+        }
     }
 }
 

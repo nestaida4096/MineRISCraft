@@ -246,12 +246,27 @@ int main() try {
                 "native execution resumes after concurrent stop");
     }
 
-    // Range invalidation removes a block when any byte of its instruction span is written.
+    // Range invalidation retires only the ORC region that contains changed code.
     dbt.invalidate_all();
-    s.pc=base; // Invalidate bytes inside the block that is about to be translated.
-    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1,"compile block for range invalidation");
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00500093U);       // ADDI x1,x0,5
+    emit(ram,4,0x0000006fU);       // JAL x0,0
+    emit(ram,128,0x00700113U);     // ADDI x2,x0,7
+    emit(ram,132,0x0000006fU);     // JAL x0,0
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
+            "compile first independent region for range invalidation");
+    s.pc=base+128;
+    require(dbt.run(s,1)==1&&dbt.cached_blocks()==2&&dbt.cached_region_count()==2,
+            "compile second independent region for range invalidation");
+    const auto builds_before_unrelated_run=dbt.region_build_count();
     dbt.invalidate_range(base+2,1);
-    require(dbt.cached_blocks()==0,"overlapping code range invalidation");
+    require(dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
+            "overlapping code write removes only its decoded block and compiled region");
+    s.pc=base+128;
+    require(dbt.run(s,1)==1&&dbt.cached_region_count()==1
+            &&dbt.region_build_count()==builds_before_unrelated_run,
+            "unrelated compiled region remains executable without rebuilding");
 
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5

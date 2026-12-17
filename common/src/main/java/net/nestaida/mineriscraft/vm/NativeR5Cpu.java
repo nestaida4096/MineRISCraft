@@ -44,6 +44,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private long nativeRunCount;
     private long nativeInstructionsRetired;
     private long interpreterFallbackCount;
+    private long externalRamWriteCount;
+    private long externalRamWriteBytes;
     private long peakCachedBlockCount;
     private NativeRv64Dbt.ExitReason lastNativeExitReason = NativeRv64Dbt.ExitReason.NONE;
     private NativeRv64Dbt.GuestException lastNativeGuestException;
@@ -238,13 +240,26 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
      * The callback runs after any in-flight Native scheduler block has returned; all translated
      * code and LR/SC reservations are invalidated before the next Native block can start.
      */
-    public synchronized void withExternalRamWrite(final Runnable writer) {
+    public synchronized void withExternalRamWrite(final long guestAddress, final long size,
+                                                  final Runnable writer) {
         Objects.requireNonNull(writer, "writer");
+        if (guestAddress < RAM_BASE || size < 0
+                || guestAddress > Long.MAX_VALUE - size) {
+            throw new IllegalArgumentException("External RAM write range is outside guest RAM.");
+        }
         try {
             writer.run();
         } finally {
+            // Base calls clear Sedna's TLB/PTE caches and architectural LR/SC state
+            // without dispatching through this class's full-DBT invalidation overrides.
             super.invalidateCaches();
-            invalidateReservation();
+            super.invalidateReservation();
+            final NativeRv64Dbt engine = dbt;
+            if (engine != null && size != 0) {
+                engine.invalidateCodeRange(guestAddress, size);
+            }
+            externalRamWriteCount++;
+            externalRamWriteBytes += size;
         }
     }
 
@@ -283,6 +298,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         final NativeRv64Dbt.GuestException fault = lastNativeGuestException;
         return new NativeExecutionMetrics(true, engine != null, nativeHookCount, nativeRunCount,
                 nativeInstructionsRetired, interpreterFallbackCount,
+                externalRamWriteCount, externalRamWriteBytes,
                 engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount,
                 lastNativeExitReason.name(), fault == null ? -1L : fault.pc(),
                 fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause());
@@ -291,6 +307,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
                                          long nativeHookCount, long nativeRunCount,
                                          long nativeInstructionsRetired, long interpreterFallbackCount,
+                                         long externalRamWriteCount, long externalRamWriteBytes,
                                          long cachedBlockCount, long peakCachedBlockCount,
                                          String lastExitReason, long lastFaultPc,
                                          long lastFaultValue, long lastFaultCause) {

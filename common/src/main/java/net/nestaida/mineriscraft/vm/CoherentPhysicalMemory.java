@@ -62,18 +62,24 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
 
     @Override
     public void store(final int offset, final long value, final int sizeLog2) throws MemoryAccessException {
-        externalWrite(() -> backing.store(offset, value, sizeLog2));
+        if (sizeLog2 < 0 || sizeLog2 > 3) {
+            throw new IllegalArgumentException("Unsupported physical RAM write width: " + sizeLog2);
+        }
+        externalWrite(offset, 1L << sizeLog2, () -> backing.store(offset, value, sizeLog2));
     }
 
     @Override
     public void store(final int offset, final ByteBuffer src) throws MemoryAccessException {
-        externalWrite(() -> backing.store(offset, src));
+        final int remaining = Objects.requireNonNull(src, "src").remaining();
+        externalWrite(offset, remaining, () -> backing.store(offset, src));
     }
 
-    private void externalWrite(final MemoryWrite write) throws MemoryAccessException {
+    private void externalWrite(final int offset, final long size,
+                               final MemoryWrite write) throws MemoryAccessException {
         if (cpu instanceof NativeR5Cpu nativeCpu) {
+            final long guestAddress = 0x80000000L + Integer.toUnsignedLong(offset);
             final MemoryAccessException[] failure = new MemoryAccessException[1];
-            nativeCpu.withExternalRamWrite(() -> {
+            nativeCpu.withExternalRamWrite(guestAddress, size, () -> {
                 try {
                     write.run();
                 } catch (final MemoryAccessException error) {
