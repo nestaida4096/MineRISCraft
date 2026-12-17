@@ -272,6 +272,18 @@ int main() try {
             &&dbt.region_build_count()==builds_before_unrelated_run,
             "unrelated compiled region remains executable without rebuilding");
 
+    // Removing several affected regions in one pass must advance with the
+    // iterator returned by vector::erase rather than reuse an invalid iterator.
+    emit(ram,256,0x0000006fU);
+    s.pc=base;
+    require(dbt.run(s,1)==1,"rebuild first region before multi-region invalidation");
+    s.pc=base+256;
+    require(dbt.run(s,1)==1&&dbt.cached_region_count()==3,
+            "compile third independent region before multi-region invalidation");
+    dbt.invalidate_range(base,260);
+    require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
+            "one range invalidation safely removes multiple affected regions");
+
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5
     emit(ram,4,0x00500113U);  // ADDI x2,x0,5
