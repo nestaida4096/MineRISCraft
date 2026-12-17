@@ -225,7 +225,7 @@ int main() try {
             std::cerr << "concurrent-stop diagnostics: executed=" << executed
                       << " budget=" << large_budget
                       << " exit_reason=" << s.exit_reason
-                      << " stop_requested=" << static_cast<unsigned>(s.stop_requested) << '\\n';
+                      << " stop_requested=" << static_cast<unsigned>(s.stop_requested) << '\n';
         }
         require(executed>0&&executed<large_budget,
                 "concurrent stop interrupts an active native run");
