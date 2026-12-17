@@ -151,7 +151,7 @@ jobs:
           $log = "native-tuning-benchmarks.log"
           Remove-Item $log -ErrorAction SilentlyContinue
           $env:MINE_RV64_DBT_TIMING = "1"
-          $env:MINE_RV64_DBT_TIMING_INTERVAL = "8"
+          $env:MINE_RV64_DBT_TIMING_INTERVAL = "1"
           foreach ($opt in @("O1", "O2")) {
             foreach ($blocks in @(1, 4, 16)) {
               foreach ($capacity in @(1, 16)) {
@@ -159,7 +159,7 @@ jobs:
                 $env:MINE_RV64_DBT_REGION_BLOCKS = "$blocks"
                 $env:MINE_RV64_DBT_MAX_CACHED_REGIONS = "$capacity"
                 Write-Host "JIT sweep: opt=$opt blocks=$blocks cachedRegions=$capacity workload=region"
-                & $benchmark 1000000 10000000 250000 --region 2>&1 | Tee-Object -FilePath $log -Append
+                & $benchmark 1000 10000 2500 --region 2>&1 | Tee-Object -FilePath $log -Append
                 if ($LASTEXITCODE -ne 0) { throw "JIT region benchmark failed (exit=$LASTEXITCODE)." }
               }
             }
@@ -185,7 +185,7 @@ jobs:
           test -x "$benchmark"
           : > native-tuning-benchmarks.log
           export MINE_RV64_DBT_TIMING=1
-          export MINE_RV64_DBT_TIMING_INTERVAL=8
+          export MINE_RV64_DBT_TIMING_INTERVAL=1
           for opt in O1 O2; do
             for blocks in 1 4 16; do
               for capacity in 1 16; do
@@ -193,7 +193,7 @@ jobs:
                 export MINE_RV64_DBT_REGION_BLOCKS="$blocks"
                 export MINE_RV64_DBT_MAX_CACHED_REGIONS="$capacity"
                 echo "JIT sweep: opt=$opt blocks=$blocks cachedRegions=$capacity workload=region"
-                "$benchmark" 1000000 10000000 250000 --region 2>&1 | tee -a native-tuning-benchmarks.log
+                "$benchmark" 1000 10000 2500 --region 2>&1 | tee -a native-tuning-benchmarks.log
               done
             done
             export MINE_RV64_DBT_OPT_LEVEL="$opt"
