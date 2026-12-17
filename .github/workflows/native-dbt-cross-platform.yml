@@ -97,7 +97,7 @@ jobs:
           "LLVM_DIR=$($llvmConfig.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "DIA_SDK_LIB_DIR=$($diaLibrary.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $vsVersion = (& $vswhere -latest -products "*" -property installationVersion).Trim()
-          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\\10\\Include"
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Include"
           $sdkVersion = Get-ChildItem $sdkRoot -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
           $cmakeVersion = (cmake --version | Select-Object -First 1) -replace '^cmake version ', ''
           $cacheTag = "vs$vsVersion-sdk$sdkVersion-cmake$cmakeVersion"
@@ -116,7 +116,7 @@ jobs:
           echo "LLVM_PREFIX=$CONDA_PREFIX" >> "$GITHUB_ENV"
           echo "LLVM_DIR=$(dirname "$llvm_config")" >> "$GITHUB_ENV"
           cmake_version="$(cmake --version | head -n1 | sed 's/^cmake version //')"
-          compiler_version="$({CXX:-c++} --version | head -n1 | tr ' /' '__')"
+          compiler_version="$(${CXX:-c++} --version | head -n1 | tr ' /' '__')"
           cache_tag="gcc-${compiler_version}-cmake-${cmake_version}"
           echo "NATIVE_TOOLCHAIN_CACHE_TAG=$cache_tag" >> "$GITHUB_ENV"
           echo "Native cache toolchain: $cache_tag"
@@ -127,7 +127,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: native/build
-          # Bump v1 when the CMake generator, compiler family, CRT model, or LLVM toolchain changes.
+          # Bump v2 when the cache-key schema or toolchain identity changes.
           key: native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-${{ hashFiles('.github/workflows/native-dbt-cross-platform.yml', 'native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
           restore-keys: |
             native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-
