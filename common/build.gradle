@@ -123,6 +123,10 @@ tasks.register("benchmarkVmTraceProfile", JavaExec) {
  */
 def nativeRuntimeDirectory = new File(rootProject.projectDir,
         "native/build" + (System.getProperty("os.name").toLowerCase().contains("windows") ? "/Release" : ""))
+// CI can set this only after the native CMake build and CTest have succeeded.
+// Local Gradle invocations retain the default behavior and build Native DBT normally.
+def nativeDbtBuildAlreadyPrepared = providers.gradleProperty("nativeDbtBuildAlreadyPrepared")
+        .map { it.toBoolean() }.getOrElse(false)
 
 /*
  * A release can point at one staged runtime directory (developer workflow) or
@@ -260,7 +264,7 @@ tasks.named("processResources") {
 tasks.register("configureNativeDbt", Exec) {
     group = "build"
     description = "Configures the standalone LLVM ORC RV64 DBT."
-    workingDir rootProject.projectDir
+    workingDir rootProject.projectDir    onlyIf { !nativeDbtBuildAlreadyPrepared }
     def configureArgs = ["cmake", "-S", "native", "-B", "native/build",
                          "-DCMAKE_BUILD_TYPE=Release"]
     if (project.hasProperty("llvmDir")) {
@@ -272,7 +276,7 @@ tasks.register("configureNativeDbt", Exec) {
 tasks.register("buildNativeDbt", Exec) {
     group = "build"
     description = "Builds the opt-in native RV64 DBT and its C ABI shared library."
-    dependsOn tasks.named("configureNativeDbt")
+    dependsOn tasks.named("configureNativeDbt")    onlyIf { !nativeDbtBuildAlreadyPrepared }
     workingDir rootProject.projectDir
     commandLine "cmake", "--build", "native/build", "--config", "Release", "--parallel"
 }

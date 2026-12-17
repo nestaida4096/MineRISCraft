@@ -115,7 +115,7 @@ jobs:
 
       - name: Restore native CMake build cache
         id: native-build-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: native/build
           # Bump v1 when the CMake generator, compiler family, CRT model, or LLVM toolchain changes.
@@ -124,14 +124,14 @@ jobs:
             native-dbt-cmake-v1-${{ runner.os }}-llvm22.1.8-
 
       - name: Configure Native DBT (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure Native DBT (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -139,19 +139,32 @@ jobs:
             "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX"
 
       - name: Build Native DBT (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           cmake --build native/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Native DBT and run CTest (Linux)
-        if: runner.os == 'Linux'
+      - name: Build Native DBT (Linux)
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
           cmake --build native/build --config Release --parallel
+
+      - name: Run CTest (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
           ctest --test-dir native/build -C Release --output-on-failure
+
+      - name: Save verified native CMake build cache
+        if: steps.native-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/build
+          key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
 
       - name: Run CTest (Windows)
         if: runner.os == 'Windows'
@@ -285,7 +298,7 @@ jobs:
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -294,14 +307,14 @@ jobs:
         run: |
           set -euo pipefail
           gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
-            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna \
+            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
 
       - name: Benchmark Interpreter and Native with identical workload (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gradle :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
@@ -315,7 +328,7 @@ jobs:
           set -euo pipefail
           common=(-PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer
             -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000
-            -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PsednaDir=sedna
+            -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna
             --no-daemon --console=plain)
           gradle :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
           gradle :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \

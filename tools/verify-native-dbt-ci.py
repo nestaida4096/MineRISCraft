@@ -61,8 +61,30 @@ def main() -> int:
             require(token in workflow[cache_at:configure_at],
                     f"Native CMake cache key is missing input: {token}")
 
+        require("actions/cache/restore@v4" in workflow and "actions/cache/save@v4" in workflow,
+                "Native CMake cache must restore early and save immediately after successful CTest.")
+        require(workflow.index("Run CTest (Linux)") < workflow.index("Save verified native CMake build cache"),
+                "Native CMake cache must not be saved before the Linux CTest step.")
+        for configure_step in ("Configure Native DBT (Windows)", "Configure Native DBT (Linux)"):
+            block_start = workflow.index("- name: " + configure_step)
+            block_end = workflow.find("- name: ", block_start + 8)
+            if block_end < 0:
+                block_end = len(workflow)
+            block = workflow[block_start:block_end]
+            require("steps.native-build-cache.outputs.cache-hit != 'true'" in block,
+                    f"{configure_step} must be skipped on an exact native cache hit.")
+        require("Build Native DBT (Windows)" in workflow and
+                "Build Native DBT (Linux)" in workflow,
+                "Windows/Linux native build steps must be split from CTest.")
+        require(workflow.count("steps.native-build-cache.outputs.cache-hit != 'true'") >= 5,
+                "Exact cache hits must skip configure, compile, tuning, and cache save.")
         require("steps.native-build-cache.outputs.cache-hit != 'true'" in workflow,
                 "JIT tuning sweep is not gated on an exact native build cache hit.")
+        require("nativeDbtBuildAlreadyPrepared" in common_build and
+                common_build.count("onlyIf { !nativeDbtBuildAlreadyPrepared }") == 2,
+                "Gradle Native DBT configure/build tasks must be skipped after workflow CMake validation.")
+        require(workflow.count("-PnativeDbtBuildAlreadyPrepared=true") >= 4,
+                "JNI/differential and native parity benchmark Gradle commands must reuse the prepared native build.")
         require("steps.native-build-cache.outputs.cache-hit == 'true'" in workflow,
                 "Cached tuning sweep skip record is missing.")
 
