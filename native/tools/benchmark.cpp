@@ -1,6 +1,7 @@
 #include "mineriscraft/rv64_dbt.hpp"
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -631,7 +632,16 @@ int main(int argc, char** argv) try {
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
               << "\nmips=" << mips << "\npc=0x" << std::hex << state.pc
               << " expectedPc=0x" << expected.pc << std::dec
-              << "\ncachedBlocks=" << dbt.cached_blocks() << "\nvalidation=PASS\n";
+              << "\ncachedBlocks=" << dbt.cached_blocks()
+              << "\ncachedRegions=" << dbt.cached_region_count()
+              << "\nregionBuilds=" << dbt.region_build_count()
+              << "\noptimizationLevel=" << (std::getenv("MINE_RV64_DBT_OPT_LEVEL")
+                      ? std::getenv("MINE_RV64_DBT_OPT_LEVEL") : "O1")
+              << "\nregionBlockLimit=" << (std::getenv("MINE_RV64_DBT_REGION_BLOCKS")
+                      ? std::getenv("MINE_RV64_DBT_REGION_BLOCKS") : "16")
+              << "\nmaxCachedRegions=" << (std::getenv("MINE_RV64_DBT_MAX_CACHED_REGIONS")
+                      ? std::getenv("MINE_RV64_DBT_MAX_CACHED_REGIONS") : "16")
+              << "\nvalidation=PASS\n";
     for (unsigned i = 1; i < 32; ++i) {
         if (state.x[i] != 0 || expected.x[i] != 0)
             std::cout << "x" << i << "=" << state.x[i] << " expectedX" << i << "=" << expected.x[i] << "\n";

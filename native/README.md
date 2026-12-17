@@ -183,8 +183,13 @@ MIPS results do not establish Linux or Minecraft workload performance.
 - All cached blocks are emitted into one LLVM function as a control-flow graph.
 - Known branch targets and fallthroughs are direct LLVM basic-block edges.
 - Guest integer registers and the local PC/retired counters are represented by
-  allocas that LLVM's O2 pipeline promotes to SSA values and PHI nodes across
-  block boundaries and loops.
+  allocas that the selected LLVM optimization pipeline can promote to SSA values
+  and PHI nodes across block boundaries and loops.
+- Benchmark tuning is opt-in through `MINE_RV64_DBT_OPT_LEVEL=O1|O2`,
+  `MINE_RV64_DBT_REGION_BLOCKS=1..256`, and
+  `MINE_RV64_DBT_MAX_CACHED_REGIONS=1..1024`. Defaults remain O1, 16 blocks,
+  and 16 cached regions. The benchmark prints active settings, region builds,
+  and cache size; keep warmup, measurement, and batch arguments identical when comparing.
 - CpuState is committed only at region exits: instruction budget, host stop
   request, or a transfer to an untranslated guest PC.
 - A guard runs before every guest instruction. A budget may end inside a

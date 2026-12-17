@@ -420,7 +420,39 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> external_invalidations{0};
     std::atomic<std::uint64_t> invalidated_blocks{0};
     std::atomic<std::uint64_t> invalidated_regions{0};
+    std::atomic<std::uint64_t> region_hits{0};
+    std::atomic<std::uint64_t> region_misses{0};
+    std::atomic<std::uint64_t> region_evictions{0};
 };
+
+static std::size_t configured_size(const char* name, std::size_t fallback,
+        std::size_t minimum, std::size_t maximum) {
+    const char* value = std::getenv(name);
+    if (!value || !*value) return fallback;
+    char* end = nullptr;
+    const auto parsed = std::strtoull(value, &end, 10);
+    if (!end || *end != '\0' || parsed < minimum || parsed > maximum) {
+        throw std::invalid_argument(std::string("Invalid ") + name
+                + ": expected " + std::to_string(minimum) + ".." + std::to_string(maximum));
+    }
+    return static_cast<std::size_t>(parsed);
+}
+
+static std::string configured_optimization_level_name() {
+    const char* value = std::getenv("MINE_RV64_DBT_OPT_LEVEL");
+    const std::string level = value && *value ? value : "O1";
+    if (level != "O0" && level != "O1" && level != "O2" && level != "O3") {
+        throw std::invalid_argument("MINE_RV64_DBT_OPT_LEVEL must be O0, O1, O2, or O3");
+    }
+    return level;
+}
+
+static llvm::OptimizationLevel optimization_level_for(const std::string& level) {
+    if (level == "O0") return llvm::OptimizationLevel::O0;
+    if (level == "O1") return llvm::OptimizationLevel::O1;
+    if (level == "O2") return llvm::OptimizationLevel::O2;
+    return llvm::OptimizationLevel::O3;
+}
 
 static bool dbt_timing_enabled() {
     static const bool enabled = [] {
@@ -463,6 +495,9 @@ static void dbt_timing_report_if_due() {
     const auto invalidations = s.external_invalidations.exchange(0, std::memory_order_relaxed);
     const auto invalidated_blocks = s.invalidated_blocks.exchange(0, std::memory_order_relaxed);
     const auto invalidated_regions = s.invalidated_regions.exchange(0, std::memory_order_relaxed);
+    const auto region_hits = s.region_hits.exchange(0, std::memory_order_relaxed);
+    const auto region_misses = s.region_misses.exchange(0, std::memory_order_relaxed);
+    const auto region_evictions = s.region_evictions.exchange(0, std::memory_order_relaxed);
     const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
@@ -477,7 +512,8 @@ static void dbt_timing_report_if_due() {
             "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
             "orc-add-ms=%.3f orc-lookup-ms=%.3f "
             "native-exec-ms=%.3f native-exec-calls=%llu "
-            "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu\n",
+            "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
+            "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
             static_cast<unsigned long long>(interval), ram / 1.0e6, rebuild / 1.0e6,
             static_cast<unsigned long long>(rebuilds),
             optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
@@ -485,7 +521,10 @@ static void dbt_timing_report_if_due() {
             static_cast<unsigned long long>(executions),
             static_cast<unsigned long long>(invalidations),
             static_cast<unsigned long long>(invalidated_blocks),
-            static_cast<unsigned long long>(invalidated_regions));
+            static_cast<unsigned long long>(invalidated_regions),
+            static_cast<unsigned long long>(region_hits),
+            static_cast<unsigned long long>(region_misses),
+            static_cast<unsigned long long>(region_evictions));
 }
 } // namespace
 
@@ -513,10 +552,14 @@ struct Rv64Dbt::Impl {
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
-    static constexpr std::size_t max_region_blocks = 16;
-    // Retain distinct budget-resume entry points without allowing ORC code to grow
-    // without bound. Hot loops with a small number of instruction phases stay resident.
-    static constexpr std::size_t max_cached_regions = 16;
+    const std::size_t max_region_blocks{
+            configured_size("MINE_RV64_DBT_REGION_BLOCKS", 16, 1, 256)};
+    // Bound retained ORC code while allowing benchmark runs to compare LRU capacities.
+    const std::size_t max_cached_regions{
+            configured_size("MINE_RV64_DBT_MAX_CACHED_REGIONS", 16, 1, 1024)};
+    const std::string optimization_level_name{configured_optimization_level_name()};
+    const llvm::OptimizationLevel optimization_level{
+            optimization_level_for(optimization_level_name)};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
     std::string triple;
     std::string dump_directory;
@@ -540,6 +583,11 @@ struct Rv64Dbt::Impl {
         }
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
+        if (dbt_timing_enabled() || trace_regions) {
+            std::fprintf(stderr,
+                    "[rv64-dbt-config] opt=%s region-blocks=%zu max-cached-regions=%zu\n",
+                    optimization_level_name.c_str(), max_region_blocks, max_cached_regions);
+        }
 
         if (const auto* directory = std::getenv("MINE_RV64_DBT_DUMP_DIR");
                 directory && *directory) {
@@ -565,6 +613,9 @@ struct Rv64Dbt::Impl {
             if (candidate->scheduler_block == scheduler_block
                     && candidate->block_starts.contains(pc)) {
                 candidate->last_used = ++region_use_clock;
+                if (dbt_timing_enabled()) {
+                    dbt_timing_stats().region_hits.fetch_add(1, std::memory_order_relaxed);
+                }
                 if (trace_regions) {
                     std::fprintf(stderr,
                             "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\n",
@@ -580,6 +631,9 @@ struct Rv64Dbt::Impl {
 
     void discard_region(std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
             const char* reason) {
+        if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
+            dbt_timing_stats().region_evictions.fetch_add(1, std::memory_order_relaxed);
+        }
         if (trace_regions) {
             std::fprintf(stderr,
                     "[rv64-dbt] region-discard id=%llu reason=%s blocks=%zu cached-before=%zu\n",
@@ -1331,7 +1385,7 @@ struct Rv64Dbt::Impl {
                 output.flush();
             }
         }
-        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O1);
+        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(optimization_level);
         if (dbt_timing_enabled()) {
             const auto timing_start = std::chrono::steady_clock::now();
             pipeline.run(*module, module_analyses);
@@ -1455,6 +1509,9 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         }
         auto* selected_region = impl_->find_region(state.pc, scheduler_block);
         if (!selected_region) {
+            if (dbt_timing_enabled()) {
+                dbt_timing_stats().region_misses.fetch_add(1, std::memory_order_relaxed);
+            }
             auto found = impl_->cache.find(state.pc);
             if (found == impl_->cache.end()) {
                 auto decoded = impl_->decode_at(state, state.pc);
