@@ -83,6 +83,8 @@ public:
 private:
     std::uint64_t run_internal(CpuState& state, std::uint64_t instruction_count,
             bool scheduler_block);
+    void invalidate_range_internal(std::uint64_t address, std::uint64_t size,
+            bool invalidate_reservations);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

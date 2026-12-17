@@ -918,35 +918,28 @@ struct Rv64Dbt::Impl {
                     builder.SetInsertPoint(access);
 
                     llvm::Value* value = nullptr;
+                    const unsigned bits = width * 8U;
+                    auto* memory_type = llvm::IntegerType::get(context, bits);
+                    auto* memory_address = builder.CreateInBoundsGEP(i8, ram_pointer, offset);
                     if (is_load) {
-                        llvm::Value* assembled = ci(0);
-                        for (unsigned byte = 0; byte < width; ++byte) {
-                            auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
-                                    builder.CreateAdd(offset, ci(byte)));
-                            auto* loaded = builder.CreateLoad(i8, byte_address);
-                            loaded->setAlignment(llvm::Align(1));
-                            llvm::Value* extended = builder.CreateZExt(loaded, i64);
-                            if (byte != 0) extended = builder.CreateShl(extended, ci(byte * 8U));
-                            assembled = builder.CreateOr(assembled, extended);
-                        }
-                        const unsigned bits = width * 8U;
+                        // Alignment has already been checked architecturally. A single
+                        // width-specific host load replaces the previous byte loop while
+                        // retaining alignment=1 for the guest RAM mapping.
+                        auto* loaded = builder.CreateLoad(memory_type, memory_address);
+                        loaded->setAlignment(llvm::Align(1));
                         if (sign_extend && bits < 64U) {
-                            auto* narrow = builder.CreateTrunc(assembled,
-                                    llvm::IntegerType::get(context, bits));
-                            value = builder.CreateSExt(narrow, i64);
+                            value = builder.CreateSExt(loaded, i64);
+                        } else if (bits < 64U) {
+                            value = builder.CreateZExt(loaded, i64);
                         } else {
-                            value = assembled;
+                            value = loaded;
                         }
                         store_register(builder, rd, value);
                     } else {
-                        for (unsigned byte = 0; byte < width; ++byte) {
-                            auto* shifted = byte == 0 ? rhs : builder.CreateLShr(rhs, ci(byte * 8U));
-                            auto* stored = builder.CreateTrunc(shifted, i8);
-                            auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
-                                    builder.CreateAdd(offset, ci(byte)));
-                            auto* destination = builder.CreateStore(stored, byte_address);
-                            destination->setAlignment(llvm::Align(1));
-                        }
+                        llvm::Value* stored = rhs;
+                        if (bits < 64U) stored = builder.CreateTrunc(rhs, memory_type);
+                        auto* destination = builder.CreateStore(stored, memory_address);
+                        destination->setAlignment(llvm::Align(1));
                         // Every guest store invalidates LR/SC reservations through
                         // the shared epoch, but ordinary data stores stay inside JIT.
                         auto* epoch_pointer = load_integer(builder, state, i8, pointer,
@@ -1536,7 +1529,8 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             if (!execute_atomic(state)) break;
             ++total;
             if (state.memory_write_size) {
-                invalidate_range(state.memory_write_address, state.memory_write_size);
+                invalidate_range_internal(state.memory_write_address,
+                        state.memory_write_size, false);
                 state.memory_write_size = 0;
             }
             if (scheduler_block) break;
@@ -1545,7 +1539,8 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::CodeWrite)) {
             // The generated function has returned, so clearing its ORC resources
             // is safe. Data-only stores leave the current region intact.
-            invalidate_range(state.memory_write_address, state.memory_write_size);
+            invalidate_range_internal(state.memory_write_address,
+                    state.memory_write_size, false);
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             if (scheduler_block) break;
             continue;
@@ -1585,11 +1580,16 @@ void Rv64Dbt::clear_stop(CpuState& state) noexcept {
 }
 
 void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
+    invalidate_range_internal(address, size, true);
+}
+
+void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
+        bool invalidate_reservations) {
     if (!size) return;
-    if (dbt_timing_enabled()) {
+    if (invalidate_reservations && dbt_timing_enabled()) {
         dbt_timing_stats().external_invalidations.fetch_add(1, std::memory_order_relaxed);
     }
-    if (impl_->ram_sync) {
+    if (invalidate_reservations && impl_->ram_sync) {
         impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
     }
     const auto end = size > std::numeric_limits<std::uint64_t>::max() - address
