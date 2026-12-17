@@ -354,14 +354,11 @@ jobs:
           name: native-dbt-linux-x86_64
           path: native-dbt-runtimes/linux-x86_64
 
-      - name: Verify both staged runtime manifests
+      - name: Verify both staged runtime manifests and library hashes
         shell: bash
         run: |
           set -euo pipefail
-          test -s native-dbt-runtimes/windows-x86_64/native-runtime.properties
-          test -s native-dbt-runtimes/linux-x86_64/native-runtime.properties
-          grep -qx 'platform=windows-x86_64' native-dbt-runtimes/windows-x86_64/native-runtime.properties
-          grep -qx 'platform=linux-x86_64' native-dbt-runtimes/linux-x86_64/native-runtime.properties
+          python3 tools/verify-native-runtime-manifests.py
 
       - name: Build Fabric and NeoForge JARs with both runtimes
         shell: bash
