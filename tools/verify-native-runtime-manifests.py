@@ -2,12 +2,11 @@
 """Validate staged multi-platform Native DBT runtime manifests and payload hashes."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import re
 import sys
 from pathlib import Path
-
-ROOT = Path.cwd()
 EXPECTED = {
     "windows-x86_64": {
         "machine": "AMD64",
@@ -26,8 +25,8 @@ def fail(message: str) -> None:
     raise ValueError(message)
 
 
-def verify(platform: str, expected: dict[str, str]) -> None:
-    directory = ROOT / "native-dbt-runtimes" / platform
+def verify(runtime_root: Path, platform: str, expected: dict[str, str]) -> None:
+    directory = runtime_root / platform
     manifest = directory / "native-runtime.properties"
     if not manifest.is_file() or manifest.stat().st_size == 0:
         fail(f"{platform}: missing or empty manifest: {manifest}")
@@ -82,9 +81,17 @@ def verify(platform: str, expected: dict[str, str]) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--runtime-root",
+        type=Path,
+        default=Path("native-dbt-runtimes"),
+        help="directory containing the platform runtime folders (default: native-dbt-runtimes)",
+    )
+    args = parser.parse_args()
     try:
         for platform, expected in EXPECTED.items():
-            verify(platform, expected)
+            verify(args.runtime_root, platform, expected)
     except (OSError, UnicodeError, ValueError) as error:
         print(f"[FAIL] Native runtime manifest validation: {error}", file=sys.stderr)
         return 1
