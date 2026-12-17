@@ -646,7 +646,8 @@ int main(int argc, char** argv) try {
         expected.x[3] = loops;
         expected.x[10] = base + 256;
         expected.x[31] = 0;
-        expected.pc = base;
+        // The final BNE is not taken after x31 reaches zero.
+        expected.pc = base + 24;
     } else {
         const auto loops = total / block_size;
         expected.x[1] = loops * (trace ? 255ULL : 1ULL);
@@ -662,7 +663,24 @@ int main(int argc, char** argv) try {
             stored |= std::uint64_t(ram[256 + byte]) << (byte * 8U);
         state_ok = state_ok && stored == (total / block_size);
     }
-    if (!state_ok) throw std::runtime_error("CPU state validation failed against independent reference");
+    if (!state_ok) {
+        std::cerr << "state-mismatch: pc=0x" << std::hex << state.pc
+                  << " expectedPc=0x" << expected.pc << std::dec << '\\n';
+        for (unsigned i = 1; i < 32; ++i) {
+            if (state.x[i] != expected.x[i]) {
+                std::cerr << "state-mismatch: x" << i << "=" << state.x[i]
+                          << " expected=" << expected.x[i] << '\\n';
+            }
+        }
+        if (memory) {
+            std::uint64_t stored = 0;
+            for (unsigned byte = 0; byte < 8; ++byte)
+                stored |= std::uint64_t(ram[256 + byte]) << (byte * 8U);
+            std::cerr << "state-mismatch: memory[0x100]=" << stored
+                      << " expected=" << (total / block_size) << '\\n';
+        }
+        throw std::runtime_error("CPU state validation failed against independent reference");
+    }
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
