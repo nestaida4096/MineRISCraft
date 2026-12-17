@@ -214,13 +214,19 @@ int main() try {
             }
             // The region is already compiled. The run has a billion-instruction
             // budget, so this delay places the request inside its execution window.
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
             dbt.request_stop(s);
         });
         run_call_started.store(true,std::memory_order_release);
         constexpr std::uint64_t large_budget=1'000'000'000ULL;
         const auto executed= dbt.run(s,large_budget);
         stopper.join();
+        if (!(executed>0&&executed<large_budget)) {
+            std::cerr << "concurrent-stop diagnostics: executed=" << executed
+                      << " budget=" << large_budget
+                      << " exit_reason=" << s.exit_reason
+                      << " stop_requested=" << static_cast<unsigned>(s.stop_requested) << '\\n';
+        }
         require(executed>0&&executed<large_budget,
                 "concurrent stop interrupts an active native run");
         require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
@@ -1679,7 +1685,7 @@ int main() try {
     require(dbt.run(s,2)==2,"warm asynchronous stop loop");
     s.pc=base;s.retired=0;s.x[1]=0;s.stop_requested=0;
     std::thread stopper([&dbt,&s] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
         dbt.request_stop(s);
     });
     const auto interrupted = dbt.run(s, UINT64_MAX);
