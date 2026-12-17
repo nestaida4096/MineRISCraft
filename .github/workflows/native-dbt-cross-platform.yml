@@ -255,7 +255,7 @@ jobs:
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
