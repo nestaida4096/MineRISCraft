@@ -423,25 +423,11 @@ jobs:
           cp fabric/build/libs/*-fabric.jar release/
           cp neoforge/build/libs/*-neoforge.jar release/
 
-      - name: Verify both platform payloads in each final JAR
+      - name: Verify both platform payloads and SHA-256 hashes in each final JAR
         shell: bash
         run: |
           set -euo pipefail
-          for jar_file in release/*.jar; do
-            entries="$(jar tf "$jar_file")"
-            for platform in windows-x86_64 linux-x86_64; do
-              prefix="META-INF/native/$platform/"
-              grep -Fqx "${prefix}native-runtime.properties" <<< "$entries"
-              manifest="build/native-dbt-runtimes/$platform/native-runtime.properties"
-              libraries="$(sed -n 's/^libraries=//p' "$manifest")"
-              [[ -n "$libraries" ]]
-              IFS=';' read -r -a names <<< "$libraries"
-              for library in "${names[@]}"; do
-                grep -Fqx "${prefix}${library}" <<< "$entries"
-              done
-            done
-            echo "PASS: $jar_file contains Windows x86-64 and Linux x86-64 runtimes."
-          done
+          python3 tools/verify-native-runtime-jars.py --runtime-root build/native-dbt-runtimes --jar-dir release
 
       - name: Upload multi-platform release JARs
         uses: actions/upload-artifact@v4

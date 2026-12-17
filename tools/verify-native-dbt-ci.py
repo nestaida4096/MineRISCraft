@@ -105,8 +105,12 @@ def main() -> int:
                 "Package build does not require both native runtime platforms.")
         require("nativeRuntimePlatforms" in common_build,
                 "Gradle does not enforce the requested multi-platform runtime set.")
-        require('manifest="build/native-dbt-runtimes/$platform/native-runtime.properties"' in workflow,
-                "Final JAR validator does not inspect the staged package runtime root.")
+        require("tools/verify-native-runtime-jars.py --runtime-root build/native-dbt-runtimes --jar-dir release" in workflow,
+                "Final JAR validator must use the CRLF-safe Python ZIP/hash verifier.")
+        jar_verifier = read("tools/verify-native-runtime-jars.py")
+        require("splitlines()" in jar_verifier and "zipfile.ZipFile" in jar_verifier
+                and "hashlib.sha256" in jar_verifier,
+                "Final JAR validator must normalize line endings and verify embedded library hashes.")
 
         require("cancel-in-progress: false" in workflow,
                 "A newer push must not cancel an active run before its verified caches are saved.")
@@ -122,6 +126,7 @@ def main() -> int:
             "tools/stage-native-runtime.ps1",
             "tools/stage-native-runtime.sh",
             "tools/verify-native-runtime-manifests.py",
+            "tools/verify-native-runtime-jars.py",
             "tools/compare-native-benchmarks.py",
         ):
             read(relative)
@@ -135,6 +140,7 @@ def main() -> int:
 
         for relative in (
             "tools/verify-native-runtime-manifests.py",
+            "tools/verify-native-runtime-jars.py",
             "tools/compare-native-benchmarks.py",
         ):
             compile(read(relative), relative, "exec")
