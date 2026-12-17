@@ -22,6 +22,7 @@
 #include <llvm/Support/TargetSelect.h>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstdio>
 #include <atomic>
@@ -404,6 +405,65 @@ void store_integer(llvm::IRBuilder<>& builder, llvm::Value* state,
     builder.CreateStore(value, builder.CreateBitCast(
             address, llvm::PointerType::getUnqual(builder.getContext())));
 }
+
+// Opt-in timing diagnostics. Disabled unless MINE_RV64_DBT_TIMING=1.
+struct DbtTimingStats {
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<std::uint64_t> ram_wait_ns{0};
+    std::atomic<std::uint64_t> rebuild_ns{0};
+    std::atomic<std::uint64_t> rebuild_count{0};
+    std::atomic<std::uint64_t> optimize_ns{0};
+    std::atomic<std::uint64_t> orc_add_ns{0};
+    std::atomic<std::uint64_t> orc_lookup_ns{0};
+    std::atomic<std::uint64_t> native_exec_ns{0};
+    std::atomic<std::uint64_t> native_exec_count{0};
+};
+
+static bool dbt_timing_enabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("MINE_RV64_DBT_TIMING");
+        return value && value[0] != '\0' && value[0] != '0';
+    }();
+    return enabled;
+}
+
+static DbtTimingStats& dbt_timing_stats() {
+    static DbtTimingStats stats;
+    return stats;
+}
+
+static void dbt_timing_add(std::atomic<std::uint64_t>& target,
+        std::chrono::steady_clock::duration duration) {
+    target.fetch_add(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()),
+            std::memory_order_relaxed);
+}
+
+static void dbt_timing_report_if_due() {
+    auto& s = dbt_timing_stats();
+    const auto call = s.calls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((call % 64) != 0) return;
+
+    const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
+    const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
+    const auto optimize = s.optimize_ns.exchange(0, std::memory_order_relaxed);
+    const auto add = s.orc_add_ns.exchange(0, std::memory_order_relaxed);
+    const auto lookup = s.orc_lookup_ns.exchange(0, std::memory_order_relaxed);
+    const auto execute = s.native_exec_ns.exchange(0, std::memory_order_relaxed);
+    const auto executions = s.native_exec_count.exchange(0, std::memory_order_relaxed);
+
+    std::fprintf(stderr,
+            "[rv64-dbt-timing] calls=64 ram-lock-wait-ms=%.3f "
+            "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
+            "orc-add-ms=%.3f orc-lookup-ms=%.3f "
+            "native-exec-ms=%.3f native-exec-calls=%llu\n",
+            ram / 1.0e6, rebuild / 1.0e6,
+            static_cast<unsigned long long>(rebuilds),
+            optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
+            execute / 1.0e6,
+            static_cast<unsigned long long>(executions));
+}
 } // namespace
 
 struct Rv64Dbt::Impl {
@@ -430,7 +490,7 @@ struct Rv64Dbt::Impl {
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
-    static constexpr std::size_t max_region_blocks = 128;
+    static constexpr std::size_t max_region_blocks = 16;
     // Retain distinct budget-resume entry points without allowing ORC code to grow
     // without bound. Hot loops with a small number of instruction phases stay resident.
     static constexpr std::size_t max_cached_regions = 16;
@@ -511,9 +571,9 @@ struct Rv64Dbt::Impl {
         regions.erase(item);
     }
 
-    Block decode(const CpuState& state) const {
+    Block decode_at(const CpuState& state, std::uint64_t start_pc) const {
         Block block;
-        auto pc = state.pc;
+        auto pc = start_pc;
         while (block.instructions.size() < Rv64Dbt::max_block_instructions) {
             if (pc & 1U) { block.fault=true; block.fault_pc=pc; block.fault_value=pc; block.exception_cause=0; break; }
             std::uint16_t half=0;
@@ -553,11 +613,11 @@ struct Rv64Dbt::Impl {
             if(op==0x2fU||op==0x63U||op==0x6fU||op==0x67U||op==0x73U
                     ||(op==0x0fU&&((((ins>>12)&7U)==0U)||(((ins>>12)&7U)==1U)))) break;
         }
-        block.byte_size=pc-state.pc;
+        block.byte_size=pc-start_pc;
         return block;
     }
 
-    void rebuild_region(std::uint64_t entry_pc, bool scheduler_block) {
+    void rebuild_region(const CpuState& guest_state, std::uint64_t entry_pc, bool scheduler_block) {
         // Build a bounded reachable region. Large guest programs are split into
         // native regions instead of recompiling the entire cache.
         std::unordered_set<std::uint64_t> selected_blocks;
@@ -566,9 +626,15 @@ struct Rv64Dbt::Impl {
                 < (scheduler_block ? std::size_t{1} : max_region_blocks)) {
             const auto guest_pc = pending.front();
             pending.pop_front();
-            const auto found = cache.find(guest_pc);
-            if (found == cache.end() || !selected_blocks.insert(guest_pc).second) {
+            if (!selected_blocks.insert(guest_pc).second) {
                 continue;
+            }
+            auto found = cache.find(guest_pc);
+            if (found == cache.end()) {
+                // Decode reachable successors during region construction so ordinary
+                // control flow does not require a separate LLVM compilation per block.
+                // Scheduler mode still selects only its current block (limit = 1).
+                found = cache.emplace(guest_pc, decode_at(guest_state, guest_pc)).first;
             }
             const auto& decoded = found->second;
             if (decoded.fault || decoded.instructions.empty()) {
@@ -1249,8 +1315,15 @@ struct Rv64Dbt::Impl {
                 output.flush();
             }
         }
-        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
-        pipeline.run(*module, module_analyses);
+        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O1);
+        if (dbt_timing_enabled()) {
+            const auto timing_start = std::chrono::steady_clock::now();
+            pipeline.run(*module, module_analyses);
+            dbt_timing_add(dbt_timing_stats().optimize_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+        } else {
+            pipeline.run(*module, module_analyses);
+        }
         if (!dump_directory.empty()) {
             std::error_code error;
             llvm::raw_fd_ostream output(dump_directory + "/" + function_name + ".opt.ll", error);
@@ -1262,11 +1335,32 @@ struct Rv64Dbt::Impl {
 
         llvm::orc::ThreadSafeContext thread_safe_context(std::move(context_owner));
         auto tracker = jit->getMainJITDylib().createResourceTracker();
-        if (auto error = jit->addIRModule(tracker,
+        bool add_failed = false;
+        if (dbt_timing_enabled()) {
+            const auto timing_start = std::chrono::steady_clock::now();
+            auto error = jit->addIRModule(tracker,
+                    llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)));
+            dbt_timing_add(dbt_timing_stats().orc_add_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+            if (error) {
+                add_failed = true;
+                throw std::runtime_error("ORC add region module failed: " + error_text(std::move(error)));
+            }
+        } else if (auto error = jit->addIRModule(tracker,
                 llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)))) {
             throw std::runtime_error("ORC add region module failed: " + error_text(std::move(error)));
         }
-        auto symbol = jit->lookup(function_name);
+        if (add_failed) {
+            throw std::runtime_error("ORC add region module failed");
+        }
+        auto symbol = [&] {
+            if (!dbt_timing_enabled()) return jit->lookup(function_name);
+            const auto timing_start = std::chrono::steady_clock::now();
+            auto result = jit->lookup(function_name);
+            dbt_timing_add(dbt_timing_stats().orc_lookup_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+            return result;
+        }();
         if (!symbol) {
             if (auto error = tracker->remove()) {
                 llvm::consumeError(std::move(error));
@@ -1319,7 +1413,16 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
     state.reservation_epoch_source = &impl_->ram_sync->reservation_epoch;
     // Coarse-grained serialization is stronger than aq/rl and prevents races
     // between ordinary RAM accesses and atomic instructions on this backing.
-    std::unique_lock<std::mutex> ram_execution_lock(impl_->ram_sync->execution);
+    std::unique_lock<std::mutex> ram_execution_lock(
+            impl_->ram_sync->execution, std::defer_lock);
+    if (dbt_timing_enabled()) {
+        const auto timing_start = std::chrono::steady_clock::now();
+        ram_execution_lock.lock();
+        dbt_timing_add(dbt_timing_stats().ram_wait_ns,
+                std::chrono::steady_clock::now() - timing_start);
+    } else {
+        ram_execution_lock.lock();
+    }
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
@@ -1338,7 +1441,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         if (!selected_region) {
             auto found = impl_->cache.find(state.pc);
             if (found == impl_->cache.end()) {
-                auto decoded = impl_->decode(state);
+                auto decoded = impl_->decode_at(state, state.pc);
                 impl_->cache.emplace(state.pc, std::move(decoded));
             }
             if (impl_->trace_regions) {
@@ -1347,13 +1450,31 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                         static_cast<unsigned long long>(state.pc), impl_->regions.size(),
                         scheduler_block ? 1U : 0U);
             }
-            impl_->rebuild_region(state.pc, scheduler_block);
+            if (dbt_timing_enabled()) {
+                const auto timing_start = std::chrono::steady_clock::now();
+                impl_->rebuild_region(state, state.pc, scheduler_block);
+                dbt_timing_add(dbt_timing_stats().rebuild_ns,
+                        std::chrono::steady_clock::now() - timing_start);
+                dbt_timing_stats().rebuild_count.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                impl_->rebuild_region(state, state.pc, scheduler_block);
+            }
             selected_region = impl_->find_region(state.pc, scheduler_block);
         }
         if (!selected_region) throw std::runtime_error("native region is not available");
 
         const auto input_pc = state.pc;
-        const auto executed = selected_region->function(&state, instruction_count - total);
+        const auto executed = [&] {
+            if (!dbt_timing_enabled()) {
+                return selected_region->function(&state, instruction_count - total);
+            }
+            const auto timing_start = std::chrono::steady_clock::now();
+            const auto result = selected_region->function(&state, instruction_count - total);
+            dbt_timing_add(dbt_timing_stats().native_exec_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+            dbt_timing_stats().native_exec_count.fetch_add(1, std::memory_order_relaxed);
+            return result;
+        }();
         if (impl_->trace_regions) {
             const auto reason = static_cast<ExitReason>(state.exit_reason);
             const char* reason_name = "unknown";
@@ -1428,6 +1549,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("native region made no progress");
         }
     }
+    if (dbt_timing_enabled()) dbt_timing_report_if_due();
     return total;
 }
 

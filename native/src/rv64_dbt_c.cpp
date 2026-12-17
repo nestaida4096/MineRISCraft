@@ -2,6 +2,9 @@
 #include "mineriscraft/rv64_dbt.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstddef>
 #include <cstring>
 #include <exception>
@@ -81,6 +84,37 @@ void write_error(char* destination, size_t capacity, const char* message) {
     destination[copied] = '\0';
 }
 
+static bool c_api_timing_enabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("MINE_RV64_DBT_TIMING");
+        return value && value[0] != '\0' && value[0] != '0';
+    }();
+    return enabled;
+}
+
+struct CApiTimingStats {
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<std::uint64_t> lock_wait_ns{0};
+};
+
+static CApiTimingStats& c_api_timing_stats() {
+    static CApiTimingStats stats;
+    return stats;
+}
+
+static void c_api_timing_record(std::chrono::steady_clock::duration duration) {
+    auto& stats = c_api_timing_stats();
+    stats.lock_wait_ns.fetch_add(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()),
+            std::memory_order_relaxed);
+    const auto call = stats.calls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((call % 64) == 0) {
+        const auto total = stats.lock_wait_ns.exchange(0, std::memory_order_relaxed);
+        std::fprintf(stderr,
+                "[rv64-dbt-timing] c-api-calls=64 c-api-lock-wait-ms=%.3f\n",
+                total / 1.0e6);
+    }
+}
 int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
         char* error_message, size_t error_capacity, bool scheduler_block) {
@@ -90,7 +124,14 @@ int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         return -1;
     }
 
-    std::lock_guard<std::mutex> lock(dbt->run_mutex);
+    std::unique_lock<std::mutex> lock(dbt->run_mutex, std::defer_lock);
+    if (c_api_timing_enabled()) {
+        const auto timing_start = std::chrono::steady_clock::now();
+        lock.lock();
+        c_api_timing_record(std::chrono::steady_clock::now() - timing_start);
+    } else {
+        lock.lock();
+    }
     copy_in(dbt->active_state, *state);
     const auto starting_retired = dbt->active_state.retired;
     dbt->active.store(&dbt->active_state, std::memory_order_release);
