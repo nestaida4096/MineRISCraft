@@ -2,9 +2,6 @@ name: Cross-platform Native DBT
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - experiment/windows-native-dbt-static-crt
 
 permissions:
   contents: read
@@ -479,12 +476,31 @@ jobs:
           name: mineriscraft-multi-platform-jars
           path: release
 
+      - name: Build Sedna dependency for smoke harness (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location sedna
+          try {
+            .\\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          if (!(Test-Path "sedna/build/libs/sedna-0.0.0.jar" -PathType Leaf)) { throw "Sedna JAR was not created." }
+
       - name: Build smoke harness and support classpath (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Sedna dependency for smoke harness (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
+          test -s sedna/build/libs/sedna-0.0.0.jar
 
       - name: Build smoke harness and support classpath (Linux)
         if: runner.os == 'Linux'
