@@ -360,6 +360,13 @@ jobs:
           set -euo pipefail
           python3 tools/verify-native-runtime-manifests.py
 
+      - name: Build the local Sedna composite dependency for packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
+          test -s sedna/build/libs/sedna-0.0.0.jar
+
       - name: Build Fabric and NeoForge JARs with both runtimes
         shell: bash
         run: |
