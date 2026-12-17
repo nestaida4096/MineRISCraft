@@ -17,7 +17,7 @@ import java.util.Objects;
  * guest RAM region remain on Sedna's interpreter.</p>
  */
 public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoCloseable {
-    private static final long RAM_BASE = 0x80000000L;
+    static final long RAM_BASE = 0x80000000L;
     // Bound each JNI transition without throttling Native to tiny 256-instruction slices.
     // Sedna's scheduler window remains the hard upper bound, and the DBT checks asynchronous
     // stop requests at every guest instruction boundary.
@@ -237,8 +237,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     /**
      * Performs an external write to this CPU's mapped guest RAM without racing Native execution.
-     * The callback runs after any in-flight Native scheduler block has returned; all translated
-     * code and LR/SC reservations are invalidated before the next Native block can start.
+     * The callback runs after any in-flight Native scheduler block has returned; Sedna's
+     * architectural caches and LR/SC reservation are cleared, while DBT translations are
+     * invalidated only when they overlap the supplied guest-physical write range.
      */
     public synchronized void withExternalRamWrite(final long guestAddress, final long size,
                                                   final Runnable writer) {

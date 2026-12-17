@@ -81,7 +81,7 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
             return;
         }
         if (cpu instanceof NativeR5Cpu nativeCpu) {
-            final long guestAddress = 0x80000000L + Integer.toUnsignedLong(offset);
+            final long guestAddress = NativeR5Cpu.RAM_BASE + Integer.toUnsignedLong(offset);
             final MemoryAccessException[] failure = new MemoryAccessException[1];
             nativeCpu.withExternalRamWrite(guestAddress, size, () -> {
                 try {
