@@ -76,6 +76,10 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
 
     private void externalWrite(final int offset, final long size,
                                final MemoryWrite write) throws MemoryAccessException {
+        if (size == 0) {
+            write.run();
+            return;
+        }
         if (cpu instanceof NativeR5Cpu nativeCpu) {
             final long guestAddress = 0x80000000L + Integer.toUnsignedLong(offset);
             final MemoryAccessException[] failure = new MemoryAccessException[1];
