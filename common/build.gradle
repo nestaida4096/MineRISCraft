@@ -144,6 +144,16 @@ tasks.register("stageNativeRuntimeResources") {
         def outputDirectory = nativeRuntimeResources.get().asFile
         delete outputDirectory
 
+        def requestedPlatformNames = providers.gradleProperty("nativeRuntimePlatforms")
+                .getOrElse("").split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+        def requestedPlatforms = requestedPlatformNames as Set
+        def supportedMultiPlatformSet = ["windows-x86_64", "linux-x86_64"] as Set
+        if (!requestedPlatforms.isEmpty()
+                && (requestedPlatformNames.size() != requestedPlatforms.size()
+                    || requestedPlatforms != supportedMultiPlatformSet)) {
+            throw new GradleException("nativeRuntimePlatforms must request each supported platform exactly once: windows-x86_64,linux-x86_64")
+        }
+
         def runtimeDirectories = []
         if (new File(nativePackagingDirectory, "native-runtime.properties").isFile()) {
             // Backwards-compatible single-platform input used by local development tasks.
@@ -156,8 +166,17 @@ tasks.register("stageNativeRuntimeResources") {
         }
 
         if (runtimeDirectories.isEmpty()) {
+            if (!requestedPlatforms.isEmpty()) {
+                throw new GradleException("Required Native DBT runtime directories are missing under ${nativePackagingDirectory}: ${requestedPlatforms}")
+            }
             logger.lifecycle("Native DBT runtime not packaged: no staged native-runtime.properties in ${nativePackagingDirectory}")
             return
+        }
+        if (!requestedPlatforms.isEmpty()) {
+            def actualDirectoryNames = runtimeDirectories.collect { it.name } as Set
+            if (actualDirectoryNames != requestedPlatforms) {
+                throw new GradleException("Incomplete Native DBT runtime set under ${nativePackagingDirectory}: expected ${requestedPlatforms}, found ${actualDirectoryNames}")
+            }
         }
 
         def packagedPlatforms = [] as Set

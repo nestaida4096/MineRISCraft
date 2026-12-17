@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Fail-fast consistency checks for the MineRISCraft cross-platform Native DBT CI pipeline."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(relative: str) -> str:
+    path = ROOT / relative
+    if not path.is_file():
+        raise ValueError(f"required CI input is missing: {relative}")
+    return path.read_text(encoding="utf-8")
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def main() -> int:
+    try:
+        workflow = read(".github/workflows/native-dbt-cross-platform.yml")
+        properties = read("gradle.properties")
+        common_build = read("common/build.gradle")
+        cmake = read("native/CMakeLists.txt")
+
+        property_map = {}
+        for line in properties.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                property_map[key.strip()] = value.strip()
+        require(property_map.get("org.gradle.caching") == "true",
+                "Gradle task-output caching is disabled in gradle.properties.")
+
+        gradle_blocks = re.split(r"(?=^      - name: )", workflow, flags=re.MULTILINE)
+        setup_gradle_blocks = [block for block in gradle_blocks
+                               if "uses: gradle/actions/setup-gradle@" in block]
+        require(len(setup_gradle_blocks) >= 3,
+                "Expected Gradle cache setup in native, package, and packaged-smoke jobs.")
+        for index, block in enumerate(setup_gradle_blocks, 1):
+            require("cache-read-only: false" in block,
+                    f"Gradle cache setup block {index} is read-only; feature-branch cache writes are required.")
+
+        cache_at = workflow.find("id: native-build-cache")
+        configure_at = workflow.find("- name: Configure Native DBT (Windows)")
+        require(cache_at >= 0 and configure_at > cache_at,
+                "Native CMake cache must be restored before CMake configure/build.")
+        for token in ("path: native/build", "native/CMakeLists.txt",
+                      "native/include/**", "native/src/**", "native/tests/**",
+                      "native/tools/**", "llvm22.1.8"):
+            require(token in workflow[cache_at:configure_at],
+                    f"Native CMake cache key is missing input: {token}")
+
+        require("steps.native-build-cache.outputs.cache-hit != 'true'" in workflow,
+                "JIT tuning sweep is not gated on an exact native build cache hit.")
+        require("steps.native-build-cache.outputs.cache-hit == 'true'" in workflow,
+                "Cached tuning sweep skip record is missing.")
+
+        for platform in ("windows-x86_64", "linux-x86_64"):
+            require(f"path: build/native-dbt-runtimes/{platform}" in workflow,
+                    f"Package download path is inconsistent for {platform}.")
+            require(f"name: native-dbt-{platform}" in workflow,
+                    f"Native artifact upload name is missing for {platform}.")
+        require("--runtime-root build/native-dbt-runtimes" in workflow,
+                "Manifest validator and package runtime root differ.")
+        require("-PnativeRuntimeDir=build/native-dbt-runtimes" in workflow,
+                "Gradle and package runtime roots differ.")
+        require("-PnativeRuntimePlatforms=windows-x86_64,linux-x86_64" in workflow,
+                "Package build does not require both native runtime platforms.")
+        require("nativeRuntimePlatforms" in common_build,
+                "Gradle does not enforce the requested multi-platform runtime set.")
+        require('manifest="build/native-dbt-runtimes/$platform/native-runtime.properties"' in workflow,
+                "Final JAR validator does not inspect the staged package runtime root.")
+
+        require("cancel-in-progress: true" in workflow,
+                "Superseded branch runs are not cancelled.")
+        require("needs: build-native" in workflow and
+                "needs: package-multi-platform-jars" in workflow,
+                "Native -> package -> smoke job dependency chain is incomplete.")
+        require("gradle :fabric:remapJar :neoforge:remapJar" in workflow,
+                "Fabric/NeoForge packaging task invocation is missing.")
+        require("Build the local Sedna composite dependency for packaging" in workflow,
+                "The package job must build the local Sedna JAR before Loom remapping.")
+
+        for relative in (
+            "tools/stage-native-runtime.ps1",
+            "tools/stage-native-runtime.sh",
+            "tools/verify-native-runtime-manifests.py",
+            "tools/compare-native-benchmarks.py",
+        ):
+            read(relative)
+
+        for target in (
+            "mineriscraft_rv64_dbt", "mineriscraft_rv64_dbt_c",
+            "mineriscraft_rv64_dbt_jni", "rv64-dbt-benchmark",
+            "rv64-dbt-tests", "rv64-dbt-c-api-tests",
+        ):
+            require(target in cmake, f"Native CMake target/test is missing: {target}")
+
+        for relative in (
+            "tools/verify-native-runtime-manifests.py",
+            "tools/compare-native-benchmarks.py",
+        ):
+            compile(read(relative), relative, "exec")
+
+        print("[PASS] Gradle cache is enabled and writable.")
+        print("[PASS] Native CMake cache key covers all compilation inputs.")
+        print("[PASS] Native tuning is skipped only for an exact build-cache hit.")
+        print("[PASS] Windows/Linux runtime paths, manifests, and Gradle packaging inputs agree.")
+        print("[PASS] Fabric/NeoForge package and final smoke job dependencies are present.")
+        print("[PASS] Required helper scripts, CMake targets, and Python syntax are valid.")
+        print("Native DBT CI preflight: PASS")
+        return 0
+    except (OSError, UnicodeError, ValueError) as error:
+        print(f"[FAIL] Native DBT CI preflight: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

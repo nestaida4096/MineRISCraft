@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-dbt-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-native:
     name: Build, test and benchmark (${{ matrix.platform }})
@@ -43,11 +47,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-read-only: false
 
       - name: Set up Python for benchmark report comparison
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Validate build pipeline before expensive setup
+        shell: bash
+        run: python tools/verify-native-dbt-ci.py
 
       - name: Set up LLVM development package (Windows)
         if: runner.os == 'Windows'
@@ -105,6 +113,16 @@ jobs:
           echo "LLVM_DIR=$(dirname "$llvm_config")" >> "$GITHUB_ENV"
           echo "Using LLVM config: $llvm_config"
 
+      - name: Restore native CMake build cache
+        id: native-build-cache
+        uses: actions/cache@v4
+        with:
+          path: native/build
+          # Bump v1 when the CMake generator, compiler family, CRT model, or LLVM toolchain changes.
+          key: native-dbt-cmake-v1-${{ runner.os }}-llvm22.1.8-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
+          restore-keys: |
+            native-dbt-cmake-v1-${{ runner.os }}-llvm22.1.8-
+
       - name: Configure Native DBT (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -143,7 +161,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Compare JIT optimization, region size and LRU settings (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
@@ -177,7 +195,7 @@ jobs:
           Remove-Item Env:MINE_RV64_DBT_MAX_CACHED_REGIONS -ErrorAction SilentlyContinue
 
       - name: Compare JIT optimization, region size and LRU settings (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -202,6 +220,16 @@ jobs:
             echo "JIT sweep: opt=$opt workload=memory"
             "$benchmark" 1000002 10000002 250002 --memory 2>&1 | tee -a native-tuning-benchmarks.log
           done
+
+      - name: Record skipped JIT tuning sweep (Windows cache hit)
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
+
+      - name: Record skipped JIT tuning sweep (Linux cache hit)
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
 
       - name: Stage Windows runtime dependency closure
         if: runner.os == 'Windows'
@@ -341,6 +369,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-read-only: false
 
       - name: Download Windows runtime
         uses: actions/download-artifact@v4
@@ -372,7 +401,8 @@ jobs:
         run: |
           set -euo pipefail
           gradle :fabric:remapJar :neoforge:remapJar \
-            -PnativeRuntimeDir=build/native-dbt-runtimes -PsednaDir=sedna \
+            -PnativeRuntimeDir=build/native-dbt-runtimes \
+            -PnativeRuntimePlatforms=windows-x86_64,linux-x86_64 -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
           mkdir -p release
           cp fabric/build/libs/*-fabric.jar release/
@@ -440,6 +470,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-read-only: false
 
       - name: Download multi-platform JARs
         uses: actions/download-artifact@v4
