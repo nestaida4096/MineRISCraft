@@ -1,0 +1,21 @@
+name: Cross-platform Native DBT
+
+# Dispatch entry point on the default branch.
+# Select experiment/windows-native-dbt-static-crt in the "Run workflow" ref selector
+# to execute the full platform build defined by that branch.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-guidance:
+    name: Dispatch guidance
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Explain target ref selection
+        run: |
+          echo "This is the default-branch dispatch entry point."
+          echo "Select experiment/windows-native-dbt-static-crt in the Run workflow ref selector."
+          echo "The selected ref supplies the workflow definition and source tree."
