@@ -142,7 +142,9 @@ sourceSets.main.resources.srcDir(nativeRuntimeResources)
 tasks.register("stageNativeRuntimeResources") {
     group = "build"
     description = "Stages verified Windows and Linux Native DBT runtimes into common JAR resources."
-    inputs.dir(nativePackagingDirectory)
+    // Runtime staging is optional for ordinary builds and packaged-JAR smoke jobs.
+    // Release packaging still validates required platforms in doLast when requested.
+    inputs.dir(nativePackagingDirectory).optional()
     outputs.dir(nativeRuntimeResources)
     doLast {
         def outputDirectory = nativeRuntimeResources.get().asFile
