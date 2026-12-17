@@ -564,6 +564,30 @@ int main() try {
             "DIVUW/REMUW by zero pair");
 
 
+    // Bounded LRU retention evicts the least recently used compiled region and
+    // preserves recently used entries without rebuilding them.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    for (unsigned index=0; index<20; ++index) {
+        const auto offset=static_cast<std::size_t>(index)*16U;
+        emit(ram,offset,0x00100093U + (index<<20U)); // ADDI x1,x0,index+1
+        emit(ram,offset+4U,0x0000006fU);             // JAL x0,0
+    }
+    for (unsigned index=0; index<20; ++index) {
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();
+        s.pc=base+static_cast<std::uint64_t>(index)*16U;
+        require(dbt.run(s,1)==1,"compile independent LRU region");
+    }
+    require(dbt.cached_region_count()==16,
+            "compiled region cache respects the configured default LRU bound");
+    const auto lru_builds=dbt.region_build_count();
+    s.pc=base+19U*16U;
+    require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds,
+            "most recently used region remains cached");
+    s.pc=base;
+    require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds+1,
+            "least recently used region is rebuilt after eviction");
+
     // A guest store that overwrites translated instructions must stop at the
     // store boundary, invalidate the overlapping block, and execute new bytes.
     dbt.invalidate_all();
