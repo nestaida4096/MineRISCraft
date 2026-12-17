@@ -277,7 +277,7 @@ jobs:
         run: |
           Push-Location sedna
           try {
-            .\\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            .\gradlew.bat jar --no-daemon --stacktrace --console=plain
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
 
@@ -494,7 +494,7 @@ jobs:
         run: |
           Push-Location sedna
           try {
-            .\\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            .\gradlew.bat jar --no-daemon --stacktrace --console=plain
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
           if (!(Test-Path "sedna/build/libs/sedna-0.0.0.jar" -PathType Leaf)) { throw "Sedna JAR was not created." }
