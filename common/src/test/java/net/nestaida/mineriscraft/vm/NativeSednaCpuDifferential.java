@@ -157,10 +157,23 @@ public final class NativeSednaCpuDifferential {
             final ByteBuffer dmaCode = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
             dmaCode.putInt(0x00200513); // addi a0, zero, 2
             dmaCode.flip();
+            final NativeR5Cpu.NativeExecutionMetrics beforeDma = cpu.executionMetrics();
+            final long cachedBeforeDma = beforeDma.cachedBlockCount();
+            require(cachedBeforeDma > 0,
+                    "Native translations exist before the coherent DMA code write");
+
             // VirtIO DescriptorChain.put(ByteBuffer) uses this exact bulk-copy path.
             MemoryMaps.store(board.getMemoryMap(), RAM_BASE, dmaCode);
-            require(cpu.executionMetrics().cachedBlockCount() == 0,
-                    "coherent DMA write explicitly invalidates the Native translation cache");
+
+            final NativeR5Cpu.NativeExecutionMetrics afterDma = cpu.executionMetrics();
+            require(afterDma.externalRamWriteCount() == beforeDma.externalRamWriteCount() + 1,
+                    "coherent DMA write is reported through the external RAM write contract");
+            require(afterDma.externalRamWriteBytes() == beforeDma.externalRamWriteBytes() + Integer.BYTES,
+                    "coherent DMA write reports the exact modified byte range");
+            require(afterDma.cachedBlockCount() < cachedBeforeDma,
+                    "coherent DMA write removes overlapping Native translations while preserving "
+                            + "unrelated cached blocks (before=" + cachedBeforeDma
+                            + ", after=" + afterDma.cachedBlockCount() + ")");
             board.step(1);
 
             require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 2,
