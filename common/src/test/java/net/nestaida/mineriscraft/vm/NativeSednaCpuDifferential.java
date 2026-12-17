@@ -2252,7 +2252,8 @@ public final class NativeSednaCpuDifferential {
             replacement.flip();
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
-                cpu.withExternalRamWrite(() -> {
+                final int replacementSize = replacement.remaining();
+                cpu.withExternalRamWrite(RAM_BASE + 16, replacementSize, () -> {
                     try {
                         ram.store(16, replacement);
                     } catch (final Exception error) {
