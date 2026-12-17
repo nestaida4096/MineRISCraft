@@ -448,7 +448,7 @@ static std::uint64_t dbt_timing_report_interval() {
         if (!value || !*value) return std::uint64_t{1};
         char* end = nullptr;
         const auto parsed = std::strtoull(value, &end, 10);
-        return end && *end == '\\0' && parsed >= 1 && parsed <= 4096
+        return end && *end == '\0' && parsed >= 1 && parsed <= 4096
                 ? static_cast<std::uint64_t>(parsed) : std::uint64_t{1};
     }();
     return interval;
