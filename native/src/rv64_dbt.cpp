@@ -629,7 +629,8 @@ struct Rv64Dbt::Impl {
         return nullptr;
     }
 
-    void discard_region(std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
+    std::vector<std::unique_ptr<CompiledRegion>>::iterator discard_region(
+            std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
             const char* reason) {
         if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
             dbt_timing_stats().region_evictions.fetch_add(1, std::memory_order_relaxed);
@@ -645,7 +646,7 @@ struct Rv64Dbt::Impl {
                 llvm::consumeError(std::move(error));
             }
         }
-        regions.erase(item);
+        return regions.erase(item);
     }
 
     Block decode_at(const CpuState& state, std::uint64_t start_pc) const {
@@ -1681,7 +1682,7 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
             if (dbt_timing_enabled()) {
                 dbt_timing_stats().invalidated_regions.fetch_add(1, std::memory_order_relaxed);
             }
-            impl_->discard_region(iterator, "range-invalidation");
+            iterator = impl_->discard_region(iterator, "range-invalidation");
         } else {
             ++iterator;
         }
