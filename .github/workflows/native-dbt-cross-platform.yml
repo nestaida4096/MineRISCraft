@@ -224,12 +224,14 @@ jobs:
       - name: Record skipped JIT tuning sweep (Windows cache hit)
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true'
         shell: pwsh
-        run: Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
+        run: |
+          Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
 
       - name: Record skipped JIT tuning sweep (Linux cache hit)
         if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
         shell: bash
-        run: echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
+        run: |
+          echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
 
       - name: Stage Windows runtime dependency closure
         if: runner.os == 'Windows'

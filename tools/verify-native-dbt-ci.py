@@ -24,6 +24,11 @@ def require(condition: bool, message: str) -> None:
 def main() -> int:
     try:
         workflow = read(".github/workflows/native-dbt-cross-platform.yml")
+        # A colon followed by a space is unsafe in an unquoted, single-line YAML run scalar.
+        for line_number, line in enumerate(workflow.splitlines(), 1):
+            match = re.match(r"^\s+run:\s+(.+)$", line)
+            if match and match.group(1) != "|" and ": " in match.group(1):
+                raise ValueError(f"quote or use a block scalar for run: at workflow line {line_number}")
         properties = read("gradle.properties")
         common_build = read("common/build.gradle")
         cmake = read("native/CMakeLists.txt")
