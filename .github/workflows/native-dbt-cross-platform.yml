@@ -128,9 +128,7 @@ jobs:
         with:
           path: native/build
           # Bump v2 when the cache-key schema or toolchain identity changes.
-          key: native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-${{ hashFiles('.github/workflows/native-dbt-cross-platform.yml', 'native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
-          restore-keys: |
-            native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-
+          key: native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
 
       - name: Configure Native DBT (Windows)
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
