@@ -346,19 +346,19 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: native-dbt-windows-x86_64
-          path: native-dbt-runtimes/windows-x86_64
+          path: build/native-dbt-runtimes/windows-x86_64
 
       - name: Download Linux runtime
         uses: actions/download-artifact@v4
         with:
           name: native-dbt-linux-x86_64
-          path: native-dbt-runtimes/linux-x86_64
+          path: build/native-dbt-runtimes/linux-x86_64
 
       - name: Verify both staged runtime manifests and library hashes
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/verify-native-runtime-manifests.py
+          python3 tools/verify-native-runtime-manifests.py --runtime-root build/native-dbt-runtimes
 
       - name: Build the local Sedna composite dependency for packaging
         shell: bash
@@ -372,7 +372,7 @@ jobs:
         run: |
           set -euo pipefail
           gradle :fabric:remapJar :neoforge:remapJar \
-            -PnativeRuntimeDir=native-dbt-runtimes -PsednaDir=sedna \
+            -PnativeRuntimeDir=build/native-dbt-runtimes -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
           mkdir -p release
           cp fabric/build/libs/*-fabric.jar release/
@@ -387,7 +387,7 @@ jobs:
             for platform in windows-x86_64 linux-x86_64; do
               prefix="META-INF/native/$platform/"
               grep -Fqx "${prefix}native-runtime.properties" <<< "$entries"
-              manifest="native-dbt-runtimes/$platform/native-runtime.properties"
+              manifest="build/native-dbt-runtimes/$platform/native-runtime.properties"
               libraries="$(sed -n 's/^libraries=//p' "$manifest")"
               [[ -n "$libraries" ]]
               IFS=';' read -r -a names <<< "$libraries"
