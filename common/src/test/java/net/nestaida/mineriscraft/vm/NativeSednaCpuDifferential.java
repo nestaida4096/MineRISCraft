@@ -2253,9 +2253,9 @@ public final class NativeSednaCpuDifferential {
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 final int replacementSize = replacement.remaining();
-                cpu.withExternalRamWrite(RAM_BASE + 16, replacementSize, () -> {
+                cpu.withExternalRamWrite(RAM_BASE + 8, replacementSize, () -> {
                     try {
-                        ram.store(16, replacement);
+                        ram.store(8, replacement);
                     } catch (final Exception error) {
                         throw new IllegalStateException("external guest RAM write failed", error);
                     }
@@ -2265,7 +2265,7 @@ public final class NativeSednaCpuDifferential {
             } else {
                 ram.store(16, replacement);
             }
-            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 16);
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 8);
             if (nativeCpu) {
                 // Pay the scheduler debt carried by the previous native batch, then
                 // allow the patched instruction to execute in the next cycle window.
