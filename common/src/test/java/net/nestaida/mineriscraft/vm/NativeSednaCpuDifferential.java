@@ -2263,7 +2263,7 @@ public final class NativeSednaCpuDifferential {
                 require(readNativeEngine(cpu).cachedBlockCount() == 0,
                         "serialized external RAM write invalidates Native translations");
             } else {
-                ram.store(16, replacement);
+                ram.store(8, replacement);
             }
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 8);
             if (nativeCpu) {
