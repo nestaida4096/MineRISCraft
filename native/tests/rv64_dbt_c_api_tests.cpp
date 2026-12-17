@@ -141,7 +141,7 @@ int main() try {
                   << " executed=" << executed
                   << " exit_reason=" << state.exit_reason
                   << " stop_requested=" << static_cast<unsigned>(state.stop_requested)
-                  << " error=" << error << '\\n';
+                  << " error=" << error << '\n';
     }
     require(status == 0 && executed < 100000000
             && state.exit_reason == 2,
