@@ -206,7 +206,9 @@ def main() -> int:
         require("run_mutex" in native_lock_smoke
                 and "shared RAM execution mutex contention" in native_lock_smoke
                 and "contention exercised" in native_lock_smoke
-                and "instruction_budget" in native_lock_smoke,
+                and "instruction_budget" in native_lock_smoke
+                and "verify_cross_handle_code_invalidation" in native_lock_smoke
+                and "mcrv64_dbt_invalidate_range" in native_lock_smoke,
                 "Native lock contention test does not exercise the C API run mutex and shared RAM mutex.")
         require('tasks.register("testNativeDbtLockDiagnostics"' in common_build
                 and "mineriscraft.nativeDbt.lockDiagnostics=true" in common_build,
