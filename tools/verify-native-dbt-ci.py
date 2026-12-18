@@ -63,7 +63,7 @@ def main() -> int:
 
         require("actions/cache/restore@v4" in workflow and "actions/cache/save@v4" in workflow,
                 "Native CMake cache must restore early and save immediately after successful CTest.")
-        save_at = workflow.index("Save verified native CMake build cache")
+        save_at = workflow.index("Save verified native static-CRT CMake cache (Windows)")
         require(workflow.index("Run CTest (Linux)") < save_at and
                 workflow.index("Run CTest (Windows)") < save_at,
                 "Native CMake cache must be saved only after the platform's CTest step.")
@@ -73,12 +73,26 @@ def main() -> int:
             if block_end < 0:
                 block_end = len(workflow)
             block = workflow[block_start:block_end]
-            require("steps.native-build-cache.outputs.cache-hit != 'true'" in block,
+            expected_cache_id = "native-build-cache-linux" if configure_step.endswith("(Linux)") else "native-build-cache"
+            require(f"steps.{expected_cache_id}.outputs.cache-hit != 'true'" in block,
                     f"{configure_step} must be skipped on an exact native cache hit.")
+        require("native-dbt-llvm-static-crt-v1-windows-msvc14.44.35207" in workflow and
+                "path: native/build/llvm-static-crt-22.1.8" in workflow,
+                "Windows LLVM static-CRT build must have an independent toolchain cache.")
+        require("MINERISCRAFT_USE_STATIC_CRT=ON" in workflow and
+                "NMake Makefiles" in workflow and
+                "native/build/native-static-crt" in workflow,
+                "Windows Native DBT must use the local NMake/static-CRT build configuration.")
+        require("toolset: 14.44.35207" in workflow and
+                "cmake==3.31.4" in workflow and
+                "10.0.26100.0" in workflow,
+                "Windows Actions toolchain versions must match the validated local environment.")
+        require("Verify Windows DLLs use static CRT" in workflow,
+                "Windows static-CRT import verification is missing.")
         require("Build Native DBT (Windows)" in workflow and
                 "Build Native DBT (Linux)" in workflow,
                 "Windows/Linux native build steps must be split from CTest.")
-        require(workflow.count("steps.native-build-cache.outputs.cache-hit != 'true'") >= 5,
+        require(workflow.count("steps.native-build-cache.outputs.cache-hit != 'true'") >= 4,
                 "Exact cache hits must skip configure, compile, tuning, and cache save.")
         require("steps.native-build-cache.outputs.cache-hit != 'true'" in workflow,
                 "JIT tuning sweep is not gated on an exact native build cache hit.")
