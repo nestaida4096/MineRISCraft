@@ -1415,6 +1415,7 @@ struct Rv64Dbt::Impl {
 
         llvm::orc::ThreadSafeContext thread_safe_context(std::move(context_owner));
         auto tracker = jit->getMainJITDylib().createResourceTracker();
+        const auto orc_add_start = std::chrono::steady_clock::now();
         bool add_failed = false;
         if (dbt_timing_enabled()) {
             const auto timing_start = std::chrono::steady_clock::now();
@@ -1433,6 +1434,8 @@ struct Rv64Dbt::Impl {
         if (add_failed) {
             throw std::runtime_error("ORC add region module failed");
         }
+        const auto orc_add_elapsed = std::chrono::steady_clock::now() - orc_add_start;
+        const auto orc_lookup_start = std::chrono::steady_clock::now();
         auto symbol = [&] {
             if (!dbt_timing_enabled()) return jit->lookup(function_name);
             const auto timing_start = std::chrono::steady_clock::now();
@@ -1441,6 +1444,16 @@ struct Rv64Dbt::Impl {
                     std::chrono::steady_clock::now() - timing_start);
             return result;
         }();
+        const auto orc_lookup_elapsed = std::chrono::steady_clock::now() - orc_lookup_start;
+        if (trace_regions) {
+            std::fprintf(stderr,
+                    "[rv64-dbt] orc-region id=%llu symbol=%s add-ms=%.3f lookup-ms=%.3f "
+                    "lookup-may-materialize=1 blocks=%zu\n",
+                    static_cast<unsigned long long>(built_region_id), function_name.c_str(),
+                    std::chrono::duration<double, std::milli>(orc_add_elapsed).count(),
+                    std::chrono::duration<double, std::milli>(orc_lookup_elapsed).count(),
+                    selected_blocks.size());
+        }
         if (!symbol) {
             if (auto error = tracker->remove()) {
                 llvm::consumeError(std::move(error));
