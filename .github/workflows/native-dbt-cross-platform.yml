@@ -176,13 +176,13 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ctest --test-dir native/build -C Release --output-on-failure
+          ctest --test-dir native/build -C Release --output-on-failure --verbose
 
       - name: Run CTest (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ctest --test-dir native/build -C Release --output-on-failure
+          ctest --test-dir native/build -C Release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save verified native CMake build cache
