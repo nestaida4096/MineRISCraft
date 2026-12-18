@@ -160,6 +160,7 @@ jobs:
         env:
           NATIVE_BUILD_CACHE_HIT: ${{ steps.native-build-cache.outputs.cache-hit }}
         run: |
+          set -euo pipefail
           if [[ "$NATIVE_BUILD_CACHE_HIT" != "true" ]]; then
             echo "::error::test-only requires a previously verified native/build cache for this exact commit and toolchain."
             echo "Run build-and-test once on this commit, then select test-only."
