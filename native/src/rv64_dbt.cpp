@@ -1044,6 +1044,16 @@ struct Rv64Dbt::Impl {
                         static_cast<unsigned long long>(guest_pc));
             }
         }
+        // Once reachable guest blocks are decoded, the remaining work reads
+        // only this handle's cache (protected by its C API run mutex) and builds
+        // LLVM IR. It no longer touches guest RAM, so release the shared-RAM
+        // execution mutex before IR construction, optimization, and ORC JIT.
+        struct RelockOnExit {
+            RamExecutionLockTiming& timing;
+            ~RelockOnExit() { timing.resume(); }
+        } relock_on_exit{ram_lock_timing};
+        ram_lock_timing.pause();
+
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -1732,16 +1742,6 @@ struct Rv64Dbt::Impl {
                 builder.CreateSelect(ordinary_exit, budget_reason, default_reason));
         store_integer(builder, state, i8, i32, offsetof(CpuState, exit_reason), reason);
         builder.CreateRet(executed_total);
-
-        // IR now contains decoded guest instructions and no longer needs to read
-        // guest RAM. Release the shared-RAM execution mutex for LLVM optimization
-        // and ORC materialization. The per-handle C API run mutex still protects
-        // this Impl's cache/JIT state.
-        struct RelockOnExit {
-            RamExecutionLockTiming& timing;
-            ~RelockOnExit() { timing.resume(); }
-        } relock_on_exit{ram_lock_timing};
-        ram_lock_timing.pause();
 
         llvm::LoopAnalysisManager loop_analyses;
         llvm::FunctionAnalysisManager function_analyses;
