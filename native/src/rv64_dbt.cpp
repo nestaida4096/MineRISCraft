@@ -609,6 +609,8 @@ struct Rv64Dbt::Impl {
     std::mutex orc_phase_mutex;
     using OrcClock = std::chrono::steady_clock;
     std::unordered_map<std::string, OrcClock::time_point> orc_codegen_started;
+    std::unordered_map<std::string, std::uint64_t> orc_codegen_elapsed_ns;
+    std::unordered_map<std::string, std::uint64_t> orc_object_sizes;
     std::unordered_map<std::string, OrcClock::time_point> orc_object_ready;
     std::unordered_map<std::string, OrcClock::time_point> orc_object_loaded;
     std::string triple;
@@ -682,13 +684,17 @@ struct Rv64Dbt::Impl {
                         std::lock_guard<std::mutex> lock(orc_phase_mutex);
                         const auto started = orc_codegen_started.find(module_name);
                         if (started != orc_codegen_started.end()) {
-                            dbt_timing_add(dbt_timing_stats().orc_codegen_ns,
-                                    now - started->second);
+                            const auto elapsed_ns = static_cast<std::uint64_t>(
+                                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                            now - started->second).count());
+                            dbt_timing_stats().orc_codegen_ns.fetch_add(elapsed_ns, std::memory_order_relaxed);
+                            orc_codegen_elapsed_ns[module_name] = elapsed_ns;
                             orc_codegen_started.erase(started);
                         }
+                        const auto object_size = static_cast<std::uint64_t>(object->getBufferSize());
                         dbt_timing_stats().orc_object_count.fetch_add(1, std::memory_order_relaxed);
-                        dbt_timing_stats().orc_object_bytes.fetch_add(
-                                object->getBufferSize(), std::memory_order_relaxed);
+                        dbt_timing_stats().orc_object_bytes.fetch_add(object_size, std::memory_order_relaxed);
+                        orc_object_sizes[module_name] = object_size;
                         orc_object_ready[module_name] = now;
                     }
                 }
@@ -1761,12 +1767,28 @@ struct Rv64Dbt::Impl {
         }();
         const auto orc_lookup_elapsed = std::chrono::steady_clock::now() - orc_lookup_start;
         if (trace_regions) {
+            double codegen_ms = 0.0;
+            std::uint64_t object_bytes = 0;
+            {
+                std::lock_guard<std::mutex> lock(orc_phase_mutex);
+                const auto codegen = orc_codegen_elapsed_ns.find(function_name);
+                if (codegen != orc_codegen_elapsed_ns.end()) {
+                    codegen_ms = static_cast<double>(codegen->second) / 1.0e6;
+                    orc_codegen_elapsed_ns.erase(codegen);
+                }
+                const auto object = orc_object_sizes.find(function_name);
+                if (object != orc_object_sizes.end()) {
+                    object_bytes = object->second;
+                    orc_object_sizes.erase(object);
+                }
+            }
             std::fprintf(stderr,
                     "[rv64-dbt] orc-region id=%llu symbol=%s add-ms=%.3f lookup-ms=%.3f "
-                    "lookup-may-materialize=1 blocks=%zu\n",
+                    "codegen-ms=%.3f object-bytes=%llu lookup-may-materialize=1 blocks=%zu\n",
                     static_cast<unsigned long long>(built_region_id), function_name.c_str(),
                     std::chrono::duration<double, std::milli>(orc_add_elapsed).count(),
                     std::chrono::duration<double, std::milli>(orc_lookup_elapsed).count(),
+                    codegen_ms, static_cast<unsigned long long>(object_bytes),
                     selected_blocks.size());
         }
         if (!symbol) {
