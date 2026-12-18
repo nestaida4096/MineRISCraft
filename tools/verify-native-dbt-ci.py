@@ -135,6 +135,7 @@ def main() -> int:
             "mineriscraft_rv64_dbt", "mineriscraft_rv64_dbt_c",
             "mineriscraft_rv64_dbt_jni", "rv64-dbt-benchmark",
             "rv64-dbt-tests", "rv64-dbt-c-api-tests",
+            "rv64-dbt-jit-cold-regions",
         ):
             require(target in cmake, f"Native CMake target/test is missing: {target}")
 
