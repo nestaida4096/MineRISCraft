@@ -162,8 +162,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$NATIVE_BUILD_CACHE_HIT" != "true" ]]; then
-            echo "::error::test-only requires a previously verified native/build cache for this exact commit and toolchain."
-            echo "Run build-and-test once on this commit, then select test-only."
+            echo "::error::test-only requires a previously verified build cache for the current Native DBT sources and toolchain."
+            echo "Run build-and-test once for the current Native DBT sources and toolchain, then select test-only."
             exit 2
           fi
           test -f native/build/CTestTestfile.cmake || {
@@ -183,8 +183,8 @@ jobs:
           NATIVE_BUILD_CACHE_HIT: ${{ steps.native-build-cache.outputs.cache-hit }}
         run: |
           if [[ "$NATIVE_BUILD_CACHE_HIT" != "true" ]]; then
-            echo "::error::test-only requires a previously verified native/build cache for this exact commit and toolchain."
-            echo "Run build-and-test once on this commit, then select test-only."
+            echo "::error::test-only requires a previously verified build cache for the current Native DBT sources and toolchain."
+            echo "Run build-and-test once for the current Native DBT sources and toolchain, then select test-only."
             exit 2
           fi
           test -f native/build/CTestTestfile.cmake || {
@@ -428,6 +428,7 @@ jobs:
             benchmark-native.log
             benchmark-comparison.txt
             native-tuning-benchmarks.log
+            ctest-inventory.log
             native/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 14
