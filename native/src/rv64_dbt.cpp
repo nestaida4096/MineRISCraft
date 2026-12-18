@@ -686,7 +686,10 @@ struct Rv64Dbt::Impl {
                 auto region_symbol = [](llvm::orc::MaterializationResponsibility& responsibility) {
                     for (const auto& item : responsibility.getSymbols()) {
                         const auto name = (*item.first).str();
-                        if (name.rfind("rv64_region_", 0) == 0) return name;
+                        // Normalize target-specific C symbol prefixes (for example,
+                        // a leading underscore on some object formats).
+                        const auto marker = name.find("rv64_region_");
+                        if (marker != std::string::npos) return name.substr(marker);
                     }
                     return std::string{};
                 };
