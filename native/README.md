@@ -17,6 +17,33 @@ cmake --build native/build --parallel
 ctest --test-dir native/build --output-on-failure
 ~~~
 
+### Cold ORC/JIT startup stress test
+
+Before launching Minecraft, run the deterministic cold-compilation test:
+
+~~~bash
+ctest --test-dir native/build -V -R rv64-dbt-jit-cold-regions
+~~~
+
+On Windows, use the Release build directory:
+
+~~~powershell
+ctest --test-dir native/build -C Release -V -R rv64-dbt-jit-cold-regions
+~~~
+
+This test executes one synthetic RV64 program that forces 35 new ORC regions to
+be materialized, with 16 basic blocks per region and a mixed 35-instruction
+body per block (32 ALU instructions, one store, one load, and one jump).
+It retires 19,600 guest instructions in one Rv64Dbt::run call. CTest sets
+the workload to O1, 16 blocks per region, and a 128-region cache to match the
+reported VM configuration. The verbose output includes region-build,
+optimization, ORC lookup, code-generation, linking, finalization, and
+invalidation timings.
+
+This reproduces the cold multi-region JIT workload shape without Minecraft,
+Sedna, VM devices, or JNI. It is a controlled stress test, not an exact replay
+of the guest firmware instruction stream.
+
 The equivalent opt-in Gradle task is:
 
 ~~~bash
