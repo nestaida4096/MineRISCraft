@@ -1817,8 +1817,13 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
         const auto block_end = block_size > std::numeric_limits<std::uint64_t>::max() - block_start
                 ? std::numeric_limits<std::uint64_t>::max() : block_start + block_size;
         const bool overlaps_translated_bytes = address < block_end && block_start < end;
+        const auto fault_pc = iterator->second.fault_pc;
+        const auto fault_end = fault_pc > std::numeric_limits<std::uint64_t>::max() - 4U
+                ? std::numeric_limits<std::uint64_t>::max() : fault_pc + 4U;
+        // Fault blocks retain up to four bytes at the fault site for decode retry.
+        // Match that complete protected range, not only its first byte.
         const bool overlaps_fault_site = iterator->second.fault
-                && iterator->second.fault_pc >= address && iterator->second.fault_pc < end;
+                && address < fault_end && fault_pc < end;
         if (overlaps_translated_bytes || overlaps_fault_site) {
             invalidated_starts.insert(block_start);
             iterator = impl_->cache.erase(iterator);
