@@ -675,6 +675,21 @@ int main() try {
     require(dbt.run(s,1)==1&&s.x[3]==9,
             "rewritten dynamic target is retranslated with the new instruction");
 
+    // Writes to any byte of a cached faulting instruction must retire the
+    // decoded fault block. Checking only fault_pc leaves stale faults when a
+    // writer changes a later byte of the same 32-bit instruction.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00100093U); // ADDI x1,x0,1
+    emit(ram,4,0xffffffffU); // Invalid 32-bit instruction
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1,
+            "faulting instruction is decoded and cached after its prefix");
+    ram[5]=0xfe;
+    dbt.invalidate_range(base+5,1);
+    require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
+            "write to a non-leading byte invalidates the cached fault site");
+
     // Ordinary RAM stores remain in the generated region while each store
     // still advances the shared LR/SC reservation epoch.
     dbt.invalidate_all();
