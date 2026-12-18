@@ -707,6 +707,8 @@ struct Rv64Dbt::Impl {
     std::string triple;
     std::string dump_directory;
     std::shared_ptr<RamSync> ram_sync;
+    // Last shared code epoch observed while holding the RAM execution mutex.
+    std::uint64_t observed_code_epoch{};
     std::uint64_t region_id{};
     std::uint64_t region_use_clock{};
     bool trace_regions{};
@@ -1910,6 +1912,17 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                 stats.ram_wait_over_10s, acquired - wait_started);
     }
     RamExecutionLockTiming ram_lock_timing(measure_ram_lock, acquired, ram_execution_lock);
+    const auto current_code_epoch = impl_->ram_sync->code_epoch.load(std::memory_order_acquire);
+    if (impl_->observed_code_epoch != current_code_epoch) {
+        // Another DBT handle may have modified guest code since this handle last
+        // ran. Its local decoded blocks and ORC regions are not shared, so retire
+        // them before executing or reusing any translation.
+        impl_->cache.clear();
+        impl_->cache_starts.clear();
+        impl_->translated_code_ranges_dirty = true;
+        impl_->clear_region("shared-code-epoch-changed");
+        impl_->observed_code_epoch = current_code_epoch;
+    }
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
@@ -2080,7 +2093,8 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     // A JIT build that temporarily releases execution can detect concurrent code
     // invalidation before publishing its compiled region.
     if (impl_->ram_sync) {
-        impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
+        impl_->observed_code_epoch =
+                impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
     }
     const bool measure_invalidation = dbt_timing_enabled();
     const auto invalidation_start = measure_invalidation
