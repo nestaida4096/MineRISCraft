@@ -17,6 +17,37 @@ cmake --build native/build --parallel
 ctest --test-dir native/build --output-on-failure
 ~~~
 
+### Build-and-test and test-only modes
+
+Use the repository runner to build all Native DBT targets and then execute CTest:
+
+~~~powershell
+powershell -ExecutionPolicy Bypass -File tools/run-native-dbt-tests.ps1
+~~~
+
+To run tests only, without invoking CMake build:
+
+~~~powershell
+powershell -ExecutionPolicy Bypass -File tools/run-native-dbt-tests.ps1 -TestOnly
+~~~
+
+On Linux, use the matching Bash runner:
+
+~~~bash
+bash tools/run-native-dbt-tests.sh
+bash tools/run-native-dbt-tests.sh --test-only
+~~~
+
+Test-only mode requires an existing configured build directory and all selected
+test executables. It checks the CTest inventory before execution and fails early
+if a binary is missing. It never runs CMake configure or build. Both modes save
+a timestamped log under the build directory. Use the TestRegex or regex option
+to select a subset of the registered tests.
+
+The manual GitHub Actions workflow also offers build-and-test and test-only
+modes. CI test-only requires a verified CMake cache for the exact source and
+toolchain; run build-and-test once before choosing test-only.
+
 The equivalent opt-in Gradle task is:
 
 ~~~bash
