@@ -18,6 +18,7 @@ constexpr std::size_t alu_instructions_per_block = 32;
 constexpr std::size_t instructions_per_block = alu_instructions_per_block + 3;
 constexpr std::size_t total_blocks = region_count * blocks_per_region;
 constexpr std::size_t total_instructions = total_blocks * instructions_per_block;
+constexpr std::size_t external_invalidation_notifications = 544;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -118,6 +119,26 @@ int main() try {
     require(dbt.cached_blocks() == total_blocks,
             "decoded block cache did not retain all generated basic blocks");
 
+    // Reproduce the observed high notification count with writes well outside
+    // every translated code range. These notifications must not evict code.
+    const auto invalidation_address = guest_base + code_bytes + 2048U;
+    const auto invalidation_started = std::chrono::steady_clock::now();
+    for (std::size_t index = 0; index < external_invalidation_notifications; ++index) {
+        dbt.invalidate_range(invalidation_address, 1U);
+    }
+    const auto invalidation_elapsed = std::chrono::steady_clock::now() - invalidation_started;
+    const auto invalidation_ms =
+            std::chrono::duration<double, std::milli>(invalidation_elapsed).count();
+
+    // A cache hit flushes the accumulated timing counters without another build.
+    state.pc = guest_base;
+    require(dbt.run(state, 1U) == 1U,
+            "cached region did not resume after non-overlapping invalidations");
+    require(dbt.region_build_count() == region_count
+            && dbt.cached_region_count() == region_count
+            && dbt.cached_blocks() == total_blocks,
+            "non-overlapping invalidations unexpectedly discarded translated code");
+
     std::cout << "MineRISCraft cold ORC region stress test\n"
               << "hostTriple=" << dbt.host_triple() << '\n'
               << "regionsRequested=" << region_count << '\n'
@@ -128,6 +149,8 @@ int main() try {
               << "retired=" << retired << '\n'
               << "elapsedMs=" << elapsed_ms << '\n'
               << "averageRegionBuildWallMs=" << elapsed_ms / region_count << '\n'
+              << "externalInvalidationNotifications=" << external_invalidation_notifications << '\n'
+              << "externalInvalidationWallMs=" << invalidation_ms << '\n'
               << "regionBuilds=" << dbt.region_build_count() << '\n'
               << "cachedRegions=" << dbt.cached_region_count() << '\n'
               << "cachedBlocks=" << dbt.cached_blocks() << '\n'
