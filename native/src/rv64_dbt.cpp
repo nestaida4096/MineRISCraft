@@ -621,8 +621,12 @@ struct Rv64Dbt::Impl {
             for (const auto& item : cache) {
                 const auto begin = item.first;
                 const auto& block = item.second;
+                const auto fault_span = block.fault_pc >= begin
+                        ? block.fault_pc - begin : 0U;
+                const auto fault_length = fault_span > std::numeric_limits<std::uint64_t>::max() - 4U
+                        ? std::numeric_limits<std::uint64_t>::max() : fault_span + 4U;
                 const auto length = block.fault
-                        ? (block.fault_pc >= begin ? block.fault_pc - begin + 4U : 0U)
+                        ? (block.fault_pc >= begin ? fault_length : 0U)
                         : block.byte_size;
                 if (!length) continue;
                 const auto end = length > std::numeric_limits<std::uint64_t>::max() - begin
