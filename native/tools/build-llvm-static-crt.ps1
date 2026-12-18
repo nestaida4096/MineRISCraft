@@ -118,8 +118,8 @@ foreach ($entry in $requiredCacheEntries) {
     }
 }
 
-Write-Host "Building LLVM static libraries. This builds from source and may take substantial disk space."
-& cmake --build $buildDirectory --parallel $Jobs
+Write-Host "Building LLVM static libraries sequentially; NMake parallel mode is intentionally disabled."
+& cmake --build $buildDirectory
 if ($LASTEXITCODE -ne 0) {
     throw "LLVM build failed with exit code $LASTEXITCODE."
 }
