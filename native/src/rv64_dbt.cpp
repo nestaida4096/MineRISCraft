@@ -732,11 +732,16 @@ struct Rv64Dbt::Impl {
             } else if (opcode == 0x6fU) {
                 pending.push_back(control_pc + imm_j(last));
             } else if (opcode == 0x67U) {
+                // JALR targets are runtime values and cannot be predicted from
+                // the decoded-block cache. Do not enqueue every cached block:
+                // unordered_map iteration selects an arbitrary subset when the
+                // region block limit is reached, compiling unrelated code and
+                // making region composition dependent on hash iteration order.
+                // The generated JALR switch still dispatches to blocks already
+                // selected through static control flow. Other targets leave the
+                // region and are resolved by run_internal()/find_region(), which
+                // reuses an existing region or builds one from the actual target.
                 ++jalr_blocks_seen;
-                for (const auto& cached : cache) {
-                    ++jalr_cached_candidates;
-                    pending.push_back(cached.first);
-                }
             } else {
                 pending.push_back(guest_pc + decoded.byte_size);
             }
