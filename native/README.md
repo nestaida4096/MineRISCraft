@@ -52,7 +52,10 @@ a subset of the registered tests.
 
 The manual GitHub Actions workflow also offers build-and-test and test-only
 modes. CI test-only requires a verified CMake cache for the exact source and
-toolchain; run build-and-test once before choosing test-only.
+toolchain; run build-and-test once before choosing test-only. The workflow's
+`codegen_opt_level` input selects O1 (the new default) or O2 (the previous
+backend default), so run the same build-and-test workload twice to compare cold
+JIT timings and Native throughput on Windows and Linux.
 
 ## Windows x64 build
 
