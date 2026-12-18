@@ -133,7 +133,7 @@ add_test(NAME rv64-dbt-jit-cold-regions COMMAND rv64-dbt-jit-cold-regions)
 set_tests_properties(rv64-dbt-jit-cold-regions PROPERTIES
     TIMEOUT 180
     ENVIRONMENT
-        "MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1;MINE_RV64_DBT_OPT_LEVEL=O1;MINE_RV64_DBT_REGION_BLOCKS=16;MINE_RV64_DBT_MAX_CACHED_REGIONS=128")
+        "MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TRACE_REGIONS=1;MINE_RV64_DBT_TIMING_INTERVAL=1;MINE_RV64_DBT_OPT_LEVEL=O1;MINE_RV64_DBT_REGION_BLOCKS=16;MINE_RV64_DBT_MAX_CACHED_REGIONS=128")
 
 add_executable(rv64-dbt-c-api-tests tests/rv64_dbt_c_api_tests.cpp)
 target_compile_features(rv64-dbt-c-api-tests PRIVATE cxx_std_20)
