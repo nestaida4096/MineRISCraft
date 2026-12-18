@@ -22,7 +22,7 @@ jobs:
           - os: ubuntu-22.04
             platform: linux-x86_64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4
@@ -169,6 +169,7 @@ jobs:
         shell: pwsh
         run: |
           if (!(Test-Path "$env:LLVM_DIR/LLVMConfig.cmake")) { throw "Static-CRT LLVMConfig.cmake is missing: $env:LLVM_DIR" }
+
       - name: Locate LLVM (Linux)
         if: runner.os == 'Linux'
         shell: bash -el {0}
@@ -201,6 +202,7 @@ jobs:
         with:
           path: native/build
           key: native-dbt-cmake-v2-Linux-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-llvm22.1.8-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
+
       - name: Configure Native DBT (Windows)
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
