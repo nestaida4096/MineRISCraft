@@ -185,23 +185,30 @@ jobs:
           echo "Native cache toolchain: $cache_tag"
           echo "Using LLVM config: $llvm_config"
 
-      - name: Restore native CMake build cache
+      - name: Restore native static-CRT CMake cache (Windows)
         id: native-build-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v4
+        with:
+          path: native/build/native-static-crt
+          # Bump v3 when the cache schema, CRT model or toolchain identity changes.
+          key: native-dbt-cmake-v3-windows-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-static-crt-mt-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
+
+      - name: Restore native CMake cache (Linux)
+        id: native-build-cache-linux
+        if: runner.os == 'Linux'
         uses: actions/cache/restore@v4
         with:
           path: native/build
-          # Bump v2 when the cache-key schema or toolchain identity changes.
-          key: native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
-
+          key: native-dbt-cmake-v2-Linux-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-llvm22.1.8-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
       - name: Configure Native DBT (Windows)
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
+          cmake -S native -B native/build/native-static-crt -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DMINERISCRAFT_USE_STATIC_CRT=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Configure Native DBT (Linux)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && steps.native-build-cache-linux.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -212,11 +219,11 @@ jobs:
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          cmake --build native/build --config Release --parallel
+          cmake --build native/build/native-static-crt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Native DBT (Linux)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && steps.native-build-cache-linux.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -233,21 +240,35 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ctest --test-dir native/build -C Release --output-on-failure
+          ctest --test-dir native/build/native-static-crt --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Save verified native CMake build cache
-        if: steps.native-build-cache.outputs.cache-hit != 'true'
+      - name: Verify Windows DLLs use static CRT (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./native/tools/verify-windows-static-crt.ps1 -BuildDirectory native/build/native-static-crt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save verified native static-CRT CMake cache (Windows)
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/build/native-static-crt
+          key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
+
+      - name: Save verified native CMake cache (Linux)
+        if: runner.os == 'Linux' && steps.native-build-cache-linux.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: native/build
-          key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
+          key: ${{ steps.native-build-cache-linux.outputs.cache-primary-key }}
 
       - name: Compare JIT optimization, region size and LRU settings (Windows)
         if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
+          $benchmark = Join-Path (Get-Location) "native/build/native-static-crt/rv64-dbt-benchmark.exe"
           if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
           $log = "native-tuning-benchmarks.log"
           Remove-Item $log -ErrorAction SilentlyContinue
@@ -278,7 +299,7 @@ jobs:
           Remove-Item Env:MINE_RV64_DBT_MAX_CACHED_REGIONS -ErrorAction SilentlyContinue
 
       - name: Compare JIT optimization, region size and LRU settings (Linux)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && steps.native-build-cache-linux.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -311,7 +332,7 @@ jobs:
           Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
 
       - name: Record skipped JIT tuning sweep (Linux cache hit)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
+        if: runner.os == 'Linux' && steps.native-build-cache-linux.outputs.cache-hit == 'true'
         shell: bash
         run: |
           echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
@@ -320,7 +341,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory "native-dbt-runtimes/windows-x86_64"
+          ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/native-static-crt -LlvmBin ([string]::Empty) -OutputDirectory "native-dbt-runtimes/windows-x86_64"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Linux runtime dependency closure
@@ -424,7 +445,7 @@ jobs:
             benchmark-native.log
             benchmark-comparison.txt
             native-tuning-benchmarks.log
-            native/build/Testing/Temporary/LastTest.log
+            native/build/native-static-crt/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 14
 
