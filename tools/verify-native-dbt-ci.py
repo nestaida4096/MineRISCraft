@@ -32,6 +32,8 @@ def main() -> int:
         properties = read("gradle.properties")
         common_build = read("common/build.gradle")
         cmake = read("native/CMakeLists.txt")
+        powershell_test_runner = read("tools/run-native-dbt-tests.ps1")
+        shell_test_runner = read("tools/run-native-dbt-tests.sh")
 
         property_map = {}
         for line in properties.splitlines():
@@ -50,6 +52,34 @@ def main() -> int:
         for index, block in enumerate(setup_gradle_blocks, 1):
             require("cache-read-only: false" in block,
                     f"Gradle cache setup block {index} is read-only; feature-branch cache writes are required.")
+
+        require("run_mode:" in workflow and
+                "default: build-and-test" in workflow and
+                "- build-and-test" in workflow and "- test-only" in workflow,
+                "Manual Native DBT workflow must expose build-and-test and test-only modes.")
+        require("NATIVE_BUILD_CACHE_HIT" in workflow and
+                "inputs.run_mode == 'test-only'" in workflow and
+                "Run build-and-test once on this commit" in workflow,
+                "test-only mode must require an exact previously verified native CMake cache.")
+        require("if: inputs.run_mode != 'test-only'" in workflow,
+                "Non-test stages must be skipped in test-only mode.")
+
+        for label in ("Configure Native DBT (Windows)", "Configure Native DBT (Linux)",
+                      "Build Native DBT (Windows)", "Build Native DBT (Linux)"):
+            start = workflow.index("- name: " + label)
+            end = workflow.find("- name: ", start + 8)
+            block = workflow[start:end if end >= 0 else len(workflow)]
+            require("inputs.run_mode != 'test-only'" in block,
+                    f"{label} must not run in test-only mode.")
+
+        require("-TestOnly" in powershell_test_runner and
+                "cmake --build" in powershell_test_runner and
+                "ctest" in powershell_test_runner,
+                "PowerShell runner must support build-and-test and test-only modes.")
+        require("--test-only" in shell_test_runner and
+                "cmake --build" in shell_test_runner and
+                "ctest" in shell_test_runner,
+                "Shell runner must support build-and-test and test-only modes.")
 
         cache_at = workflow.find("id: native-build-cache")
         configure_at = workflow.find("- name: Configure Native DBT (Windows)")
@@ -125,6 +155,8 @@ def main() -> int:
         for relative in (
             "tools/stage-native-runtime.ps1",
             "tools/stage-native-runtime.sh",
+            "tools/run-native-dbt-tests.ps1",
+            "tools/run-native-dbt-tests.sh",
             "tools/verify-native-runtime-manifests.py",
             "tools/verify-native-runtime-jars.py",
             "tools/compare-native-benchmarks.py",
@@ -149,6 +181,7 @@ def main() -> int:
         print("[PASS] Gradle cache is enabled and writable.")
         print("[PASS] Native CMake cache key covers all compilation inputs.")
         print("[PASS] Native tuning is skipped only for an exact build-cache hit.")
+        print("[PASS] Native DBT has build-and-test and cached test-only modes.")
         print("[PASS] Windows/Linux runtime paths, manifests, and Gradle packaging inputs agree.")
         print("[PASS] Fabric/NeoForge package and final smoke job dependencies are present.")
         print("[PASS] Required helper scripts, CMake targets, and Python syntax are valid.")
