@@ -244,8 +244,10 @@ MIPS results do not establish Linux or Minecraft workload performance.
   handles using the same RAM. A shared code-invalidation epoch is checked after
   reacquiring the mutex; if another handle invalidated guest code during JIT,
   the new ORC region and local decoded/compiled caches are discarded and the
-  region is rebuilt from current RAM. This is a conservative retry strategy:
-  correctness takes priority over avoiding a rare repeated compilation.
+  region is rebuilt from current RAM. Each handle also compares its last-seen
+  shared code epoch before reusing cached translations, so invalidations made by
+  another handle are observed on the next run. This is a conservative retry
+  strategy: correctness takes priority over avoiding a rare repeated compilation.
 - Java-side monitor and JNI timing is opt-in with
   `-Dmineriscraft.nativeDbt.lockDiagnostics=true`. The cross-platform workflow
   runs `:common:testNativeDbtLockDiagnostics`, which reports
