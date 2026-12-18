@@ -746,11 +746,10 @@ struct Rv64Dbt::Impl {
             std::sort(ordered.begin(), ordered.end());
             std::fprintf(stderr,
                     "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu "
-                    "jalr-blocks=%zu jalr-candidates=%zu candidates-omitted=%zu\n",
+                    "jalr-blocks-seen=%zu jalr-cache-candidates=%zu selected-blocks=%zu\n",
                     static_cast<unsigned long long>(region_id),
                     static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size(),
-                    jalr_blocks_seen, jalr_cached_candidates,
-                    jalr_cached_candidates > ordered.size() ? jalr_cached_candidates - ordered.size() : 0U);
+                    jalr_blocks_seen, jalr_cached_candidates, ordered.size());
             for (const auto guest_pc : ordered) {
                 std::fprintf(stderr, "[rv64-dbt]   block=0x%016llx\n",
                         static_cast<unsigned long long>(guest_pc));
