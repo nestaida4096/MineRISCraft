@@ -169,6 +169,11 @@ jobs:
             echo "::error::Restored native CMake cache has no CTestTestfile.cmake."
             exit 2
           }
+          ctest --test-dir native/build -C Release -N 2>&1 | tee ctest-inventory.log
+          if grep -q "Could not find executable" ctest-inventory.log || grep -Eqi "Total Tests:[[:space:]]*0|No tests were found" ctest-inventory.log; then
+            echo "::error::The restored cache is missing one or more native test executables."
+            exit 2
+          fi
 
       - name: Require the exact cached build for test-only mode (Linux)
         if: inputs.run_mode == 'test-only' && runner.os == 'Linux'
@@ -185,6 +190,11 @@ jobs:
             echo "::error::Restored native CMake cache has no CTestTestfile.cmake."
             exit 2
           }
+          ctest --test-dir native/build -C Release -N 2>&1 | tee ctest-inventory.log
+          if grep -q "Could not find executable" ctest-inventory.log || grep -Eqi "Total Tests:[[:space:]]*0|No tests were found" ctest-inventory.log; then
+            echo "::error::The restored cache is missing one or more native test executables."
+            exit 2
+          fi
 
       - name: Configure Native DBT (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
