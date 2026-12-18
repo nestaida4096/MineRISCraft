@@ -59,7 +59,7 @@ def main() -> int:
                 "Manual Native DBT workflow must expose build-and-test and test-only modes.")
         require("NATIVE_BUILD_CACHE_HIT" in workflow and
                 "inputs.run_mode == 'test-only'" in workflow and
-                "Run build-and-test once on this commit" in workflow,
+                "Run build-and-test once for the current Native DBT sources and toolchain" in workflow,
                 "test-only mode must require an exact previously verified native CMake cache.")
         require("if: inputs.run_mode != 'test-only'" in workflow,
                 "Non-test stages must be skipped in test-only mode.")
