@@ -2094,8 +2094,18 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     // A JIT build that temporarily releases execution can detect concurrent code
     // invalidation before publishing its compiled region.
     if (impl_->ram_sync) {
-        impl_->observed_code_epoch =
-                impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+        const auto previous_epoch =
+                impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
+        if (impl_->observed_code_epoch != previous_epoch) {
+            // Do not let a local range invalidation accidentally acknowledge an
+            // earlier write notification from another handle while retaining
+            // unrelated stale translations from that handle's old epoch.
+            impl_->cache.clear();
+            impl_->cache_starts.clear();
+            impl_->translated_code_ranges_dirty = true;
+            impl_->clear_region("shared-code-epoch-changed-before-invalidation");
+        }
+        impl_->observed_code_epoch = previous_epoch + 1;
     }
     const bool measure_invalidation = dbt_timing_enabled();
     const auto invalidation_start = measure_invalidation
