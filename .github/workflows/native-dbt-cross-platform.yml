@@ -11,6 +11,14 @@ on:
         options:
           - build-and-test
           - test-only
+      codegen_opt_level:
+        description: "LLVM host machine-code generation optimization level for A/B testing."
+        required: true
+        type: choice
+        default: O1
+        options:
+          - O1
+          - O2
 
 permissions:
   contents: read
@@ -32,6 +40,8 @@ jobs:
             platform: linux-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      MINE_RV64_DBT_CODEGEN_OPT_LEVEL: ${{ inputs.codegen_opt_level }}
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4

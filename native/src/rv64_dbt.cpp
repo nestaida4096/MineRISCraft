@@ -1,6 +1,7 @@
 #include "mineriscraft/rv64_dbt.hpp"
 
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
+#include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ObjectTransformLayer.h>
 #include <llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h>
@@ -479,6 +480,27 @@ static llvm::OptimizationLevel optimization_level_for(const std::string& level) 
     return llvm::OptimizationLevel::O3;
 }
 
+// Machine-code generation is a separate optimization stage from the IR
+// pipeline above. Use LLVM's lower-cost O1 codegen pipeline by default to
+// reduce cold ORC materialization time; callers can restore O2 or select
+// another level for workload-specific throughput comparisons.
+static std::string configured_codegen_optimization_level_name() {
+    const char* value = std::getenv("MINE_RV64_DBT_CODEGEN_OPT_LEVEL");
+    const std::string level = value && *value ? value : "O1";
+    if (level != "O0" && level != "O1" && level != "O2" && level != "O3") {
+        throw std::invalid_argument(
+                "MINE_RV64_DBT_CODEGEN_OPT_LEVEL must be O0, O1, O2, or O3");
+    }
+    return level;
+}
+
+static llvm::CodeGenOptLevel codegen_optimization_level_for(const std::string& level) {
+    if (level == "O0") return llvm::CodeGenOptLevel::None;
+    if (level == "O1") return llvm::CodeGenOptLevel::Less;
+    if (level == "O2") return llvm::CodeGenOptLevel::Default;
+    return llvm::CodeGenOptLevel::Aggressive;
+}
+
 static bool dbt_timing_enabled() {
     static const bool enabled = [] {
         const char* value = std::getenv("MINE_RV64_DBT_TIMING");
@@ -708,6 +730,10 @@ struct Rv64Dbt::Impl {
     const std::string optimization_level_name{configured_optimization_level_name()};
     const llvm::OptimizationLevel optimization_level{
             optimization_level_for(optimization_level_name)};
+    const std::string codegen_optimization_level_name{
+            configured_codegen_optimization_level_name()};
+    const llvm::CodeGenOptLevel codegen_optimization_level{
+            codegen_optimization_level_for(codegen_optimization_level_name)};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
     // Sorted, merged [begin, end) pairs for every decoded block currently in cache.
     // Generated code reads this live table through CpuState, so later cache growth
@@ -737,7 +763,15 @@ struct Rv64Dbt::Impl {
                 || llvm::InitializeNativeTargetAsmParser()) {
             throw std::runtime_error("LLVM host target init failed");
         }
-        auto created = llvm::orc::LLJITBuilder().create();
+        auto target_machine = llvm::orc::JITTargetMachineBuilder::detectHost();
+        if (!target_machine) {
+            throw std::runtime_error("LLVM host target-machine detection failed: "
+                    + error_text(target_machine.takeError()));
+        }
+        target_machine->setCodeGenOptLevel(codegen_optimization_level);
+        auto created = llvm::orc::LLJITBuilder()
+                .setJITTargetMachineBuilder(std::move(*target_machine))
+                .create();
         if (!created) {
             throw std::runtime_error("LLJIT creation failed: " + error_text(created.takeError()));
         }
@@ -745,8 +779,10 @@ struct Rv64Dbt::Impl {
         triple = llvm::sys::getDefaultTargetTriple();
         if (dbt_timing_enabled() || trace_regions) {
             std::fprintf(stderr,
-                    "[rv64-dbt-config] opt=%s region-blocks=%zu max-cached-regions=%zu\n",
-                    optimization_level_name.c_str(), max_region_blocks, max_cached_regions);
+                    "[rv64-dbt-config] opt=%s codegen-opt=%s region-blocks=%zu "
+                    "max-cached-regions=%zu\n",
+                    optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
+                    max_region_blocks, max_cached_regions);
         }
 
         if (const auto* directory = std::getenv("MINE_RV64_DBT_DUMP_DIR");

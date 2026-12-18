@@ -52,7 +52,10 @@ a subset of the registered tests.
 
 The manual GitHub Actions workflow also offers build-and-test and test-only
 modes. CI test-only requires a verified CMake cache for the exact source and
-toolchain; run build-and-test once before choosing test-only.
+toolchain; run build-and-test once before choosing test-only. The workflow's
+`codegen_opt_level` input selects O1 (the new default) or O2 (the previous
+backend default), so run the same build-and-test workload twice to compare cold
+JIT timings and Native throughput on Windows and Linux.
 
 ## Windows x64 build
 
@@ -222,7 +225,13 @@ MIPS results do not establish Linux or Minecraft workload performance.
 - Guest integer registers and the local PC/retired counters are represented by
   allocas that the selected LLVM optimization pipeline can promote to SSA values
   and PHI nodes across block boundaries and loops.
-- Benchmark tuning is opt-in through `MINE_RV64_DBT_OPT_LEVEL=O1|O2`,
+- LLVM IR optimization and host machine-code generation are configured separately.
+  `MINE_RV64_DBT_OPT_LEVEL` controls the IR pipeline; `MINE_RV64_DBT_CODEGEN_OPT_LEVEL=O0|O1|O2|O3`
+  controls LLVM's target code-generation pipeline. Codegen defaults to O1 (the
+  lower-cost machine-code pipeline) to reduce cold ORC materialization work;
+  set it to O2 to restore LLVM's default codegen optimization level when
+  comparing steady-state throughput. The active codegen level is printed in
+  `[rv64-dbt-config]`. Benchmark tuning is opt-in through `MINE_RV64_DBT_OPT_LEVEL=O1|O2`,
   `MINE_RV64_DBT_REGION_BLOCKS=1..256`, and
   `MINE_RV64_DBT_MAX_CACHED_REGIONS=1..1024`. Defaults remain O1, 16 blocks,
   and 16 cached regions. The benchmark prints active settings, region builds,
