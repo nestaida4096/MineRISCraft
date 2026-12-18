@@ -228,9 +228,13 @@ MIPS results do not establish Linux or Minecraft workload performance.
   and 16 cached regions. The benchmark prints active settings, region builds,
   and cache size; keep warmup, measurement, and batch arguments identical when comparing.
 - Set `MINE_RV64_DBT_TIMING=1` to report native execution, region construction,
-  LLVM optimization, ORC add/lookup, invalidation, cache-hit/miss, and
-  LRU-eviction metrics. RAM execution mutex diagnostics include wait and hold
-  totals, maximum durations, and counts exceeding 1, 5, and 10 seconds.
+  LLVM IR construction, LLVM optimization, ORC add/lookup/codegen/link/finalize,
+  invalidation, cache-hit/miss, and LRU-eviction metrics. IR diagnostics also
+  report generated basic-block and instruction counts; ORC diagnostics report
+  emitted object count and total object bytes. This lets cold-JIT timings be
+  normalized against the amount of generated IR and machine code. RAM execution
+  mutex diagnostics include wait and hold totals, maximum durations, and counts
+  exceeding 1, 5, and 10 seconds.
   `MINE_RV64_DBT_TIMING_INTERVAL` controls the report interval in native run
   calls (default 1).
 - The C ABI reports `mcrv64_dbt::run_mutex` wait and hold totals, maximums,
