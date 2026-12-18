@@ -186,6 +186,8 @@ def main() -> int:
         require("code_epoch" in native_core
                 and "ram_lock_timing.pause()" in native_core
                 and "ram_lock_timing.resume()" in native_core
+                and "observed_code_epoch" in native_core
+                and "shared-code-epoch-changed" in native_core
                 and "jit-code-epoch-changed" in native_core,
                 "JIT codegen must release the shared-RAM mutex and reject code invalidated during compilation.")
         require("c-api.run_mutex" in native_c_api
