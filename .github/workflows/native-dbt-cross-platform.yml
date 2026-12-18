@@ -2,6 +2,15 @@ name: Cross-platform Native DBT
 
 on:
   workflow_dispatch:
+    inputs:
+      run_mode:
+        description: "Build and test normally, or run only CTest from an exact verified cache."
+        required: true
+        type: choice
+        default: build-and-test
+        options:
+          - build-and-test
+          - test-only
 
 permissions:
   contents: read
@@ -28,6 +37,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Checkout the matching Sedna fork
+        if: inputs.run_mode != 'test-only'
         uses: actions/checkout@v4
         with:
           repository: nestaida4096/sedna
@@ -35,12 +45,14 @@ jobs:
           path: sedna
 
       - name: Set up Java 21
+        if: inputs.run_mode != 'test-only'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
+        if: inputs.run_mode != 'test-only'
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
@@ -142,15 +154,47 @@ jobs:
           # Bump v2 when the cache-key schema or toolchain identity changes.
           key: native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
 
+      - name: Require the exact cached build for test-only mode (Windows)
+        if: inputs.run_mode == 'test-only' && runner.os == 'Windows'
+        shell: bash
+        env:
+          NATIVE_BUILD_CACHE_HIT: ${{ steps.native-build-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$NATIVE_BUILD_CACHE_HIT" != "true" ]]; then
+            echo "::error::test-only requires a previously verified native/build cache for this exact commit and toolchain."
+            echo "Run build-and-test once on this commit, then select test-only."
+            exit 2
+          fi
+          test -f native/build/CTestTestfile.cmake || {
+            echo "::error::Restored native CMake cache has no CTestTestfile.cmake."
+            exit 2
+          }
+
+      - name: Require the exact cached build for test-only mode (Linux)
+        if: inputs.run_mode == 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          NATIVE_BUILD_CACHE_HIT: ${{ steps.native-build-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$NATIVE_BUILD_CACHE_HIT" != "true" ]]; then
+            echo "::error::test-only requires a previously verified native/build cache for this exact commit and toolchain."
+            echo "Run build-and-test once on this commit, then select test-only."
+            exit 2
+          fi
+          test -f native/build/CTestTestfile.cmake || {
+            echo "::error::Restored native CMake cache has no CTestTestfile.cmake."
+            exit 2
+          }
+
       - name: Configure Native DBT (Windows)
-        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure Native DBT (Linux)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -158,14 +202,14 @@ jobs:
             "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX"
 
       - name: Build Native DBT (Windows)
-        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           cmake --build native/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Native DBT (Linux)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -186,14 +230,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save verified native CMake build cache
-        if: steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && steps.native-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: native/build
           key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
 
       - name: Compare JIT optimization, region size and LRU settings (Windows)
-        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
@@ -227,7 +271,7 @@ jobs:
           Remove-Item Env:MINE_RV64_DBT_MAX_CACHED_REGIONS -ErrorAction SilentlyContinue
 
       - name: Compare JIT optimization, region size and LRU settings (Linux)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -254,26 +298,26 @@ jobs:
           done
 
       - name: Record skipped JIT tuning sweep (Windows cache hit)
-        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true'
         shell: pwsh
         run: |
           Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
 
       - name: Record skipped JIT tuning sweep (Linux cache hit)
-        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
         shell: bash
         run: |
           echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
 
       - name: Stage Windows runtime dependency closure
-        if: runner.os == 'Windows'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           ./tools/stage-native-runtime.ps1 -ReleaseDirectory native/build/Release -LlvmBin "$env:LLVM_PREFIX/Library/bin" -OutputDirectory "native-dbt-runtimes/windows-x86_64"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Linux runtime dependency closure
-        if: runner.os == 'Linux'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -282,7 +326,7 @@ jobs:
           bash tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
 
       - name: Build the local Sedna composite dependency (Windows)
-        if: runner.os == 'Windows'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           Push-Location sedna
@@ -292,28 +336,28 @@ jobs:
           } finally { Pop-Location }
 
       - name: Build the local Sedna composite dependency (Linux)
-        if: runner.os == 'Linux'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
 
       - name: Verify Sedna fallback without a bundled runtime (Windows)
-        if: runner.os == 'Windows'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           gradle :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Sedna fallback without a bundled runtime (Linux)
-        if: runner.os == 'Linux'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
         run: |
           set -euo pipefail
           gradle :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
 
       - name: Run JNI smoke and Sedna differential tests (Windows)
-        if: runner.os == 'Windows'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
@@ -321,7 +365,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
-        if: runner.os == 'Linux'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -330,7 +374,7 @@ jobs:
             --no-daemon --stacktrace --console=plain
 
       - name: Benchmark Interpreter and Native with identical workload (Windows)
-        if: runner.os == 'Windows'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
@@ -341,7 +385,7 @@ jobs:
           python tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
       - name: Benchmark Interpreter and Native with identical workload (Linux)
-        if: runner.os == 'Linux'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -355,7 +399,7 @@ jobs:
           python3 tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
       - name: Upload staged platform runtime
-        if: always()
+        if: always() && inputs.run_mode != 'test-only'
         uses: actions/upload-artifact@v4
         with:
           name: native-dbt-${{ matrix.platform }}
@@ -378,6 +422,7 @@ jobs:
           retention-days: 14
 
   package-multi-platform-jars:
+    if: inputs.run_mode != 'test-only'
     name: Package one JAR with both native runtimes
     needs: build-native
     runs-on: ubuntu-22.04
@@ -457,6 +502,7 @@ jobs:
           retention-days: 14
 
   packaged-runtime-smoke:
+    if: inputs.run_mode != 'test-only'
     name: Final packaged-JAR smoke (${{ matrix.platform }})
     needs: package-multi-platform-jars
     strategy:
