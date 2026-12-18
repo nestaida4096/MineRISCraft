@@ -24,6 +24,30 @@ void write_loop(std::vector<std::uint8_t>& ram) {
     }
 }
 
+void write_nop(std::vector<std::uint8_t>& ram) {
+    constexpr std::uint32_t instruction = 0x00000013U;
+    for (unsigned byte = 0; byte < 4; ++byte) {
+        ram[byte] = static_cast<std::uint8_t>(instruction >> (byte * 8));
+    }
+}
+
+void verify_cross_handle_code_invalidation(mcrv64_dbt* writer,
+        mcrv64_dbt* reader, mcrv64_cpu_state& reader_state,
+        std::vector<std::uint8_t>& ram) {
+    // The reader has already translated JAL x0,0. Change it to NOP and notify
+    // only the writer handle; the shared code epoch must retire the reader's
+    // private stale translation before its next run.
+    write_nop(ram);
+    mcrv64_dbt_invalidate_range(writer, ram_base, 4);
+    reader_state.pc = ram_base;
+    std::uint64_t executed = 0;
+    char error[256]{};
+    const int status = mcrv64_dbt_run(reader, &reader_state, 1, &executed,
+            error, sizeof(error));
+    require(status == 0 && executed == 1 && reader_state.pc == ram_base + 4,
+            "shared code epoch did not invalidate another handle's cached translation");
+}
+
 mcrv64_cpu_state make_state(std::vector<std::uint8_t>& ram) {
     mcrv64_cpu_state state{};
     state.ram = ram.data();
@@ -98,6 +122,7 @@ int main() try {
     auto second_state = make_state(ram);
     run_pair(first_dbt, first_state, second_dbt, second_state,
             "shared-RAM execution mutex contention");
+    verify_cross_handle_code_invalidation(first_dbt, second_dbt, second_state, ram);
     mcrv64_dbt_destroy(first_dbt);
     mcrv64_dbt_destroy(second_dbt);
 

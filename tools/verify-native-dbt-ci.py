@@ -182,6 +182,14 @@ def main() -> int:
                 and "ram-lock-wait-max-ms" in native_core
                 and "ram_hold_over_10s" in native_core,
                 "Native shared-RAM mutex wait/hold and long-duration metrics are incomplete.")
+
+        require("code_epoch" in native_core
+                and "ram_lock_timing.pause()" in native_core
+                and "ram_lock_timing.resume()" in native_core
+                and "observed_code_epoch" in native_core
+                and "shared-code-epoch-changed" in native_core
+                and "jit-code-epoch-changed" in native_core,
+                "JIT codegen must release the shared-RAM mutex and reject code invalidated during compilation.")
         require("c-api.run_mutex" in native_c_api
                 and "hold-max-ms" in native_c_api
                 and "wait-over-10s" in native_c_api,
@@ -198,7 +206,9 @@ def main() -> int:
         require("run_mutex" in native_lock_smoke
                 and "shared RAM execution mutex contention" in native_lock_smoke
                 and "contention exercised" in native_lock_smoke
-                and "instruction_budget" in native_lock_smoke,
+                and "instruction_budget" in native_lock_smoke
+                and "verify_cross_handle_code_invalidation" in native_lock_smoke
+                and "mcrv64_dbt_invalidate_range" in native_lock_smoke,
                 "Native lock contention test does not exercise the C API run mutex and shared RAM mutex.")
         require('tasks.register("testNativeDbtLockDiagnostics"' in common_build
                 and "mineriscraft.nativeDbt.lockDiagnostics=true" in common_build,
