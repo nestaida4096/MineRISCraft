@@ -80,7 +80,6 @@ jobs:
           cache-environment: true
           create-args: >-
             -c conda-forge
-            llvmdev=22.1.8
             zlib
 
       - name: Set up LLVM development package (Linux)
@@ -95,46 +94,81 @@ jobs:
             llvmdev=22.1.8
             zlib
 
-      - name: Locate LLVM and Visual Studio DIA SDK (Windows)
+      - name: Locate the pinned MSVC, SDK, dependency prefix and DIA SDK (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $llvmPrefix = $env:CONDA_PREFIX
-          if (!$llvmPrefix -or !(Test-Path $llvmPrefix)) {
-            throw "The micromamba llvm-dev environment is not active."
-          }
-          $llvmConfig = Get-ChildItem -Path (Join-Path $llvmPrefix "Library") -Filter LLVMConfig.cmake -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (!$llvmConfig) { throw "LLVMConfig.cmake is missing from $llvmPrefix." }
+          if (!$llvmPrefix -or !(Test-Path $llvmPrefix)) { throw "The micromamba zlib dependency environment is not active." }
+          if ($env:VCToolsVersion -ne "14.44.35207") { throw "Expected MSVC 14.44.35207, found '$env:VCToolsVersion'." }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
           $vsInstall = & $vswhere -latest -products "*" -property installationPath
           if (!$vsInstall) { throw "Visual Studio installation was not found." }
           $diaLibrary = Get-ChildItem -Path $vsInstall -Filter "diaguids.lib" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$diaLibrary) { throw "Visual Studio DIA SDK diaguids.lib was not found." }
-          "LLVM_PREFIX=$llvmPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "LLVM_DIR=$($llvmConfig.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "DIA_SDK_LIB_DIR=$($diaLibrary.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          $vsVersion = (& $vswhere -latest -products "*" -property installationVersion).Trim()
           $sdkRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Include"
-          if (!(Test-Path $sdkRoot -PathType Container)) {
-            throw "Windows SDK Include directory was not found: $sdkRoot"
+          $sdkVersion = "10.0.26100.0"
+          if (!(Test-Path (Join-Path $sdkRoot $sdkVersion) -PathType Container)) {
+            $available = (Get-ChildItem $sdkRoot -Directory | Select-Object -ExpandProperty Name) -join ', '
+            throw "Required Windows SDK $sdkVersion is missing. Available: $available"
           }
-          $sdkVersions = @(
-            Get-ChildItem $sdkRoot -Directory |
-              Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-              Sort-Object { [version]$_.Name } -Descending
-          )
-          if ($sdkVersions.Count -eq 0) {
-            $availableSdkDirectories = (Get-ChildItem $sdkRoot -Directory | Select-Object -ExpandProperty Name) -join ', '
-            throw "No versioned Windows SDK Include directory was found under $sdkRoot. Found: $availableSdkDirectories"
-          }
-          $sdkVersion = $sdkVersions[0].Name
-          $cmakeVersion = (cmake --version | Select-Object -First 1) -replace '^cmake version ', ''
-          $cacheTag = "vs$vsVersion-sdk$sdkVersion-cmake$cmakeVersion"
-          "NATIVE_TOOLCHAIN_CACHE_TAG=$cacheTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Native cache toolchain: $cacheTag"
-          Write-Host "LLVM: $($llvmConfig.DirectoryName)"
+          $llvmDir = Join-Path $env:GITHUB_WORKSPACE "native\build\llvm-static-crt-22.1.8\build\lib\cmake\llvm"
+          "LLVM_PREFIX=$llvmPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LLVM_DIR=$llvmDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "DIA_SDK_LIB_DIR=$($diaLibrary.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "NATIVE_TOOLCHAIN_CACHE_TAG=msvc14.44.35207-sdk$sdkVersion-cmake3.31.4-llvm22.1.8-mt" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "MSVC toolset: $env:VCToolsVersion"
+          Write-Host "Windows SDK: $sdkVersion"
+          Write-Host "CMake: 3.31.4"
+          Write-Host "LLVM_DIR: $llvmDir"
           Write-Host "DIA SDK: $($diaLibrary.FullName)"
 
+      - name: Restore LLVM static-CRT build cache (Windows)
+        id: llvm-static-crt-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v4
+        with:
+          path: native/build/llvm-static-crt-22.1.8
+          key: native-dbt-llvm-static-crt-v1-windows-msvc14.44.35207-sdk10.0.26100.0-cmake3.31.4-llvm-ca7933e47d3a3451-${{ hashFiles('native/tools/build-llvm-static-crt.ps1') }}
+
+      - name: Build LLVM with static CRT (Windows cache miss)
+        if: runner.os == 'Windows' && steps.llvm-static-crt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          ./native/tools/build-llvm-static-crt.ps1 -DependencyPrefix "$env:LLVM_PREFIX/Library"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify cached LLVM static-CRT build (Windows)
+        if: runner.os == 'Windows' && steps.llvm-static-crt-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $llvmBuild = "native/build/llvm-static-crt-22.1.8/build"
+          $cache = Join-Path $llvmBuild "CMakeCache.txt"
+          $config = Join-Path $llvmBuild "lib/cmake/llvm/LLVMConfig.cmake"
+          if (!(Test-Path $cache) -or !(Test-Path $config)) { throw "LLVM cache is incomplete." }
+          foreach ($entry in @(
+            "CMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded",
+            "LLVM_TARGETS_TO_BUILD:STRING=X86",
+            "LLVM_BUILD_LLVM_DYLIB:BOOL=OFF",
+            "LLVM_ENABLE_ZLIB:BOOL=OFF",
+            "LLVM_ENABLE_ZSTD:BOOL=OFF"
+          )) {
+            if (!(Select-String -Path $cache -SimpleMatch $entry -Quiet)) { throw "Cached LLVM configuration mismatch: $entry" }
+          }
+          Write-Host "PASS: cached LLVM 22.1.8 uses the expected static-CRT configuration."
+
+      - name: Save verified LLVM static-CRT build cache (Windows)
+        if: runner.os == 'Windows' && steps.llvm-static-crt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/build/llvm-static-crt-22.1.8
+          key: ${{ steps.llvm-static-crt-cache.outputs.cache-primary-key }}
+
+      - name: Confirm LLVM static-CRT package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:LLVM_DIR/LLVMConfig.cmake")) { throw "Static-CRT LLVMConfig.cmake is missing: $env:LLVM_DIR" }
       - name: Locate LLVM (Linux)
         if: runner.os == 'Linux'
         shell: bash -el {0}
