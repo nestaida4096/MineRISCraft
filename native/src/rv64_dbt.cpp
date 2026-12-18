@@ -700,6 +700,8 @@ struct Rv64Dbt::Impl {
         // native regions instead of recompiling the entire cache.
         std::unordered_set<std::uint64_t> selected_blocks;
         std::deque<std::uint64_t> pending{entry_pc};
+        std::size_t jalr_blocks_seen = 0;
+        std::size_t jalr_cached_candidates = 0;
         while (!pending.empty() && selected_blocks.size()
                 < (scheduler_block ? std::size_t{1} : max_region_blocks)) {
             const auto guest_pc = pending.front();
@@ -730,7 +732,11 @@ struct Rv64Dbt::Impl {
             } else if (opcode == 0x6fU) {
                 pending.push_back(control_pc + imm_j(last));
             } else if (opcode == 0x67U) {
-                for (const auto& cached : cache) pending.push_back(cached.first);
+                ++jalr_blocks_seen;
+                for (const auto& cached : cache) {
+                    ++jalr_cached_candidates;
+                    pending.push_back(cached.first);
+                }
             } else {
                 pending.push_back(guest_pc + decoded.byte_size);
             }
@@ -739,9 +745,12 @@ struct Rv64Dbt::Impl {
             std::vector<std::uint64_t> ordered(selected_blocks.begin(), selected_blocks.end());
             std::sort(ordered.begin(), ordered.end());
             std::fprintf(stderr,
-                    "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu\n",
+                    "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu "
+                    "jalr-blocks=%zu jalr-candidates=%zu candidates-omitted=%zu\n",
                     static_cast<unsigned long long>(region_id),
-                    static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size());
+                    static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size(),
+                    jalr_blocks_seen, jalr_cached_candidates,
+                    jalr_cached_candidates > ordered.size() ? jalr_cached_candidates - ordered.size() : 0U);
             for (const auto guest_pc : ordered) {
                 std::fprintf(stderr, "[rv64-dbt]   block=0x%016llx\n",
                         static_cast<unsigned long long>(guest_pc));
@@ -1567,12 +1576,20 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
-                    "executed=%llu blocks=%zu reason=%s\n",
+                    "executed=%llu blocks=%zu reason=%s target-cached=%u target-region=%llu\n",
                     static_cast<unsigned long long>(selected_region->id),
                     static_cast<unsigned long long>(input_pc),
                     static_cast<unsigned long long>(state.pc),
                     static_cast<unsigned long long>(executed),
-                    selected_region->block_starts.size(), reason_name);
+                    selected_region->block_starts.size(), reason_name,
+                    impl_->cache.find(state.pc) != impl_->cache.end() ? 1U : 0U,
+                    [&] {
+                        for (const auto& region : impl_->regions) {
+                            if (region->scheduler_block == scheduler_block
+                                    && region->block_starts.contains(state.pc)) return region->id;
+                        }
+                        return std::uint64_t{0};
+                    }());
         }
         if (state.x[0] != 0) throw std::runtime_error("translation region corrupted x0");
         if (executed > instruction_count - total) {
@@ -1652,6 +1669,8 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     }
     const auto end = size > std::numeric_limits<std::uint64_t>::max() - address
             ? std::numeric_limits<std::uint64_t>::max() : address + size;
+    const auto cached_blocks_before = impl_->cache.size();
+    const auto cached_regions_before = impl_->regions.size();
     std::unordered_set<std::uint64_t> invalidated_starts;
     for (auto iterator = impl_->cache.begin(); iterator != impl_->cache.end();) {
         const auto block_start = iterator->first;
@@ -1674,6 +1693,8 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
 
     // A compiled ORC region owns code for every block in block_starts.
     // Retire only regions that contain a block affected by this write.
+    const auto invalidated_block_count = invalidated_starts.size();
+    std::size_t discarded_regions = 0;
     for (auto iterator = impl_->regions.begin(); iterator != impl_->regions.end();) {
         const auto& starts = (*iterator)->block_starts;
         const bool affected = std::any_of(starts.begin(), starts.end(),
@@ -1683,9 +1704,20 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
                 dbt_timing_stats().invalidated_regions.fetch_add(1, std::memory_order_relaxed);
             }
             iterator = impl_->discard_region(iterator, "range-invalidation");
+            ++discarded_regions;
         } else {
             ++iterator;
         }
+    }
+    if (impl_->trace_regions) {
+        std::fprintf(stderr,
+                "[rv64-dbt] invalidate-range source=%s begin=0x%016llx end=0x%016llx size=%llu "
+                "blocks-before=%zu blocks-hit=%zu regions-before=%zu regions-discarded=%zu\n",
+                invalidate_reservations ? "external" : "internal",
+                static_cast<unsigned long long>(address),
+                static_cast<unsigned long long>(end),
+                static_cast<unsigned long long>(size), cached_blocks_before,
+                invalidated_block_count, cached_regions_before, discarded_regions);
     }
 }
 
