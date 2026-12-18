@@ -691,6 +691,26 @@ int main() try {
     require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
             "write to a non-leading byte invalidates the cached fault site");
 
+    // Rewriting an interpreter-required instruction must retire the cached
+    // handoff marker, even when the write touches a non-leading instruction byte.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00500093U); // ADDI x1,x0,5
+    emit(ram,4,0x30009073U); // CSRW mstatus,x1 -> interpreter required
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,8)==1&&s.pc==base+4
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::InterpreterRequired),
+            "unsupported SYSTEM instruction is cached as an interpreter handoff");
+    emit(ram,4,0x00700113U); // Replace CSR with ADDI x2,x0,7.
+    dbt.invalidate_range(base+5,1);
+    require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
+            "write to an interpreter-required instruction invalidates its handoff cache");
+    require(dbt.run(s,1)==1&&s.pc==base+8&&s.x[2]==7
+            &&s.exit_reason!=static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::InterpreterRequired),
+            "rewritten instruction executes natively instead of stale interpreter handoff");
+
     // Ordinary RAM stores remain in the generated region while each store
     // still advances the shared LR/SC reservation epoch.
     dbt.invalidate_all();
