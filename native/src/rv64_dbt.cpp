@@ -1839,6 +1839,7 @@ struct Rv64Dbt::Impl {
             cache_starts.clear();
             translated_code_ranges_dirty = true;
             clear_region("jit-code-epoch-changed");
+            observed_code_epoch = ram_sync->code_epoch.load(std::memory_order_acquire);
             if (trace_regions) {
                 std::fprintf(stderr,
                         "[rv64-dbt] jit-retry reason=shared-code-epoch-changed entry=0x%016llx\n",
