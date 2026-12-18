@@ -182,6 +182,12 @@ def main() -> int:
                 and "ram-lock-wait-max-ms" in native_core
                 and "ram_hold_over_10s" in native_core,
                 "Native shared-RAM mutex wait/hold and long-duration metrics are incomplete.")
+
+        require("code_epoch" in native_core
+                and "ram_execution_lock.unlock()" in native_core
+                and "ram_execution_lock.lock()" in native_core
+                and "jit-code-epoch-changed" in native_core,
+                "JIT codegen must release the shared-RAM mutex and reject code invalidated during compilation.")
         require("c-api.run_mutex" in native_c_api
                 and "hold-max-ms" in native_c_api
                 and "wait-over-10s" in native_c_api,
