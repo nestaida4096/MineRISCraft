@@ -356,6 +356,19 @@ tasks.register("testNativeDbtJni", JavaExec) {
     jvmArgs "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativePackagingDirectory.absolutePath}"
 }
 
+tasks.register("testNativeDbtLockDiagnostics", JavaExec) {
+    group = "verification"
+    description = "Measures Java monitor hold, Native JNI execution, and stop-request return latency."
+    dependsOn tasks.named("testClasses"), tasks.named("buildNativeDbt")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.NativeDbtLockDiagnosticsSmoke"
+    environment "MINE_RV64_DBT_TIMING", "1"
+    environment "MINE_RV64_DBT_TIMING_INTERVAL", "1"
+    jvmArgs "-Dmineriscraft.nativeDbt=true",
+            "-Dmineriscraft.nativeDbt.lockDiagnostics=true",
+            "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativePackagingDirectory.absolutePath}"
+}
+
 
 /*
  * The packaged-JAR smoke runs outside Minecraft, so it must supply the

@@ -414,6 +414,15 @@ void store_integer(llvm::IRBuilder<>& builder, llvm::Value* state,
 struct DbtTimingStats {
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> ram_wait_ns{0};
+    std::atomic<std::uint64_t> ram_wait_max_ns{0};
+    std::atomic<std::uint64_t> ram_wait_over_1s{0};
+    std::atomic<std::uint64_t> ram_wait_over_5s{0};
+    std::atomic<std::uint64_t> ram_wait_over_10s{0};
+    std::atomic<std::uint64_t> ram_hold_ns{0};
+    std::atomic<std::uint64_t> ram_hold_max_ns{0};
+    std::atomic<std::uint64_t> ram_hold_over_1s{0};
+    std::atomic<std::uint64_t> ram_hold_over_5s{0};
+    std::atomic<std::uint64_t> ram_hold_over_10s{0};
     std::atomic<std::uint64_t> rebuild_ns{0};
     std::atomic<std::uint64_t> rebuild_count{0};
     std::atomic<std::uint64_t> optimize_ns{0};
@@ -482,6 +491,66 @@ static void dbt_timing_add(std::atomic<std::uint64_t>& target,
             std::memory_order_relaxed);
 }
 
+static void dbt_timing_update_maximum(std::atomic<std::uint64_t>& maximum,
+        std::uint64_t value) {
+    auto observed = maximum.load(std::memory_order_relaxed);
+    while (value > observed && !maximum.compare_exchange_weak(
+            observed, value, std::memory_order_relaxed, std::memory_order_relaxed)) {
+    }
+}
+
+static void dbt_timing_record_lock_duration(std::atomic<std::uint64_t>& total,
+        std::atomic<std::uint64_t>& maximum,
+        std::atomic<std::uint64_t>& over_1s,
+        std::atomic<std::uint64_t>& over_5s,
+        std::atomic<std::uint64_t>& over_10s,
+        std::chrono::steady_clock::duration duration) {
+    const auto elapsed = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count());
+    total.fetch_add(elapsed, std::memory_order_relaxed);
+    dbt_timing_update_maximum(maximum, elapsed);
+    if (elapsed >= 1'000'000'000ULL) over_1s.fetch_add(1, std::memory_order_relaxed);
+    if (elapsed >= 5'000'000'000ULL) over_5s.fetch_add(1, std::memory_order_relaxed);
+    if (elapsed >= 10'000'000'000ULL) over_10s.fetch_add(1, std::memory_order_relaxed);
+}
+
+class RamExecutionLockTiming {
+public:
+    RamExecutionLockTiming(bool enabled, std::chrono::steady_clock::time_point acquired,
+            std::unique_lock<std::mutex>& lock)
+        : enabled_(enabled), acquired_(acquired), lock_(lock) {
+    }
+
+    ~RamExecutionLockTiming() {
+        finish();
+    }
+
+    void finish() noexcept {
+        if (finished_) return;
+        if (!enabled_) {
+            if (lock_.owns_lock()) lock_.unlock();
+            finished_ = true;
+            return;
+        }
+        const auto hold_duration = std::chrono::steady_clock::now() - acquired_;
+        if (lock_.owns_lock()) lock_.unlock();
+        auto& stats = dbt_timing_stats();
+        dbt_timing_record_lock_duration(stats.ram_hold_ns, stats.ram_hold_max_ns,
+                stats.ram_hold_over_1s, stats.ram_hold_over_5s,
+                stats.ram_hold_over_10s, hold_duration);
+        finished_ = true;
+    }
+
+    RamExecutionLockTiming(const RamExecutionLockTiming&) = delete;
+    RamExecutionLockTiming& operator=(const RamExecutionLockTiming&) = delete;
+
+private:
+    bool enabled_;
+    std::chrono::steady_clock::time_point acquired_;
+    std::unique_lock<std::mutex>& lock_;
+    bool finished_{false};
+};
+
 static std::uint64_t dbt_timing_report_interval() {
     static const std::uint64_t interval = [] {
         const char* value = std::getenv("MINE_RV64_DBT_TIMING_INTERVAL");
@@ -507,6 +576,15 @@ static void dbt_timing_report_if_due() {
     const auto region_misses = s.region_misses.exchange(0, std::memory_order_relaxed);
     const auto region_evictions = s.region_evictions.exchange(0, std::memory_order_relaxed);
     const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto ram_wait_max = s.ram_wait_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto ram_wait_1s = s.ram_wait_over_1s.exchange(0, std::memory_order_relaxed);
+    const auto ram_wait_5s = s.ram_wait_over_5s.exchange(0, std::memory_order_relaxed);
+    const auto ram_wait_10s = s.ram_wait_over_10s.exchange(0, std::memory_order_relaxed);
+    const auto ram_hold = s.ram_hold_ns.exchange(0, std::memory_order_relaxed);
+    const auto ram_hold_max = s.ram_hold_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto ram_hold_1s = s.ram_hold_over_1s.exchange(0, std::memory_order_relaxed);
+    const auto ram_hold_5s = s.ram_hold_over_5s.exchange(0, std::memory_order_relaxed);
+    const auto ram_hold_10s = s.ram_hold_over_10s.exchange(0, std::memory_order_relaxed);
     const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
     const auto optimize = s.optimize_ns.exchange(0, std::memory_order_relaxed);
@@ -521,15 +599,27 @@ static void dbt_timing_report_if_due() {
 
     std::fprintf(stderr,
             "[rv64-dbt-timing] calls=%llu ram-lock-wait-ms=%.3f "
-            "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
+            "ram-lock-wait-max-ms=%.3f ram-lock-wait-over-1s=%llu "
+            "ram-lock-wait-over-5s=%llu ram-lock-wait-over-10s=%llu "
+            "ram-lock-hold-ms=%.3f ram-lock-hold-max-ms=%.3f "
+            "ram-lock-hold-over-1s=%llu ram-lock-hold-over-5s=%llu "
+            "ram-lock-hold-over-10s=%llu region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
             "orc-add-ms=%.3f orc-lookup-ms=%.3f "
             "orc-codegen-ms=%.3f orc-link-ms=%.3f orc-finalize-ms=%.3f "
             "invalidate-ms=%.3f "
             "native-exec-ms=%.3f native-exec-calls=%llu "
             "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
             "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
-            static_cast<unsigned long long>(interval), ram / 1.0e6, rebuild / 1.0e6,
-            static_cast<unsigned long long>(rebuilds),
+            static_cast<unsigned long long>(interval), ram / 1.0e6,
+            ram_wait_max / 1.0e6,
+            static_cast<unsigned long long>(ram_wait_1s),
+            static_cast<unsigned long long>(ram_wait_5s),
+            static_cast<unsigned long long>(ram_wait_10s),
+            ram_hold / 1.0e6, ram_hold_max / 1.0e6,
+            static_cast<unsigned long long>(ram_hold_1s),
+            static_cast<unsigned long long>(ram_hold_5s),
+            static_cast<unsigned long long>(ram_hold_10s),
+            rebuild / 1.0e6, static_cast<unsigned long long>(rebuilds),
             optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
             codegen / 1.0e6, link / 1.0e6, finalize / 1.0e6,
             invalidation / 1.0e6, execute / 1.0e6,
@@ -1744,21 +1834,28 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
     state.reservation_epoch_source = &impl_->ram_sync->reservation_epoch;
     // Coarse-grained serialization is stronger than aq/rl and prevents races
     // between ordinary RAM accesses and atomic instructions on this backing.
+    std::uint64_t total = 0;
     std::unique_lock<std::mutex> ram_execution_lock(
             impl_->ram_sync->execution, std::defer_lock);
-    if (dbt_timing_enabled()) {
-        const auto timing_start = std::chrono::steady_clock::now();
-        ram_execution_lock.lock();
-        dbt_timing_add(dbt_timing_stats().ram_wait_ns,
-                std::chrono::steady_clock::now() - timing_start);
-    } else {
-        ram_execution_lock.lock();
+    const bool measure_ram_lock = dbt_timing_enabled();
+    const auto wait_started = measure_ram_lock
+            ? std::chrono::steady_clock::now()
+            : std::chrono::steady_clock::time_point{};
+    ram_execution_lock.lock();
+    const auto acquired = measure_ram_lock
+            ? std::chrono::steady_clock::now()
+            : std::chrono::steady_clock::time_point{};
+    if (measure_ram_lock) {
+        auto& stats = dbt_timing_stats();
+        dbt_timing_record_lock_duration(stats.ram_wait_ns, stats.ram_wait_max_ns,
+                stats.ram_wait_over_1s, stats.ram_wait_over_5s,
+                stats.ram_wait_over_10s, acquired - wait_started);
     }
+    RamExecutionLockTiming ram_lock_timing(measure_ram_lock, acquired, ram_execution_lock);
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
 
-    std::uint64_t total = 0;
     while (total < instruction_count && !state.halted) {
         // Consume each stop request exactly once. A request racing with this
         // exchange is either consumed here or remains set for the generated
@@ -1898,6 +1995,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("native region made no progress");
         }
     }
+    ram_lock_timing.finish();
     if (dbt_timing_enabled()) dbt_timing_report_if_due();
     return total;
 }

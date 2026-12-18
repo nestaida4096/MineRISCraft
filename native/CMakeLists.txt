@@ -139,3 +139,13 @@ add_executable(rv64-dbt-c-api-tests tests/rv64_dbt_c_api_tests.cpp)
 target_compile_features(rv64-dbt-c-api-tests PRIVATE cxx_std_20)
 target_link_libraries(rv64-dbt-c-api-tests PRIVATE mineriscraft_rv64_dbt_c)
 add_test(NAME rv64-dbt-c-api-tests COMMAND rv64-dbt-c-api-tests)
+
+# Exercise both the per-handle C API run mutex and the process-wide shared-RAM
+# execution mutex under concurrent callers. Keep detailed lock timing opt-in.
+add_executable(rv64-dbt-lock-diagnostics tests/rv64_dbt_lock_diagnostics.cpp)
+target_compile_features(rv64-dbt-lock-diagnostics PRIVATE cxx_std_20)
+target_link_libraries(rv64-dbt-lock-diagnostics PRIVATE mineriscraft_rv64_dbt_c Threads::Threads)
+add_test(NAME rv64-dbt-lock-diagnostics COMMAND rv64-dbt-lock-diagnostics)
+set_tests_properties(rv64-dbt-lock-diagnostics PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1")
