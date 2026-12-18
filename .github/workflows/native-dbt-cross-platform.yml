@@ -372,7 +372,7 @@ jobs:
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object -FilePath native-dbt-lock-diagnostics.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -380,9 +380,9 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
+          gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu \
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna \
-            --no-daemon --stacktrace --console=plain
+            --no-daemon --stacktrace --console=plain 2>&1 | tee native-dbt-lock-diagnostics.log
 
       - name: Benchmark Interpreter and Native with identical workload (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
@@ -428,6 +428,7 @@ jobs:
             benchmark-native.log
             benchmark-comparison.txt
             native-tuning-benchmarks.log
+            native-dbt-lock-diagnostics.log
             ctest-inventory.log
             native/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn

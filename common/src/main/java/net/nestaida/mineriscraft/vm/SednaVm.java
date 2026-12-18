@@ -450,6 +450,18 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     @Override
     public synchronized VmExecutionScheduler.BatchResult executeInstructions(int maximumInstructions) {
+        final long monitorHoldStarted = NativeDbtLockDiagnostics.startTimer();
+        try {
+            return executeInstructionsLocked(maximumInstructions);
+        } finally {
+            if (monitorHoldStarted != 0L) {
+                NativeDbtLockDiagnostics.recordSednaVmMonitorHold(
+                        Math.max(0L, System.nanoTime() - monitorHoldStarted));
+            }
+        }
+    }
+
+    private VmExecutionScheduler.BatchResult executeInstructionsLocked(int maximumInstructions) {
         if (maximumInstructions < 1) {
             throw new IllegalArgumentException("Instruction batch must be positive.");
         }

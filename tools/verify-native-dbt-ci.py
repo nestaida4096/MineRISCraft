@@ -32,6 +32,13 @@ def main() -> int:
         properties = read("gradle.properties")
         common_build = read("common/build.gradle")
         cmake = read("native/CMakeLists.txt")
+        native_core = read("native/src/rv64_dbt.cpp")
+        native_c_api = read("native/src/rv64_dbt_c.cpp")
+        java_native_dbt = read("common/src/main/java/net/nestaida/mineriscraft/vm/NativeRv64Dbt.java")
+        java_sedna_vm = read("common/src/main/java/net/nestaida/mineriscraft/vm/SednaVm.java")
+        java_lock_diagnostics = read("common/src/main/java/net/nestaida/mineriscraft/vm/NativeDbtLockDiagnostics.java")
+        java_lock_smoke = read("common/src/test/java/net/nestaida/mineriscraft/vm/NativeDbtLockDiagnosticsSmoke.java")
+        native_lock_smoke = read("native/tests/rv64_dbt_lock_diagnostics.cpp")
         powershell_test_runner = read("tools/run-native-dbt-tests.ps1")
         shell_test_runner = read("tools/run-native-dbt-tests.sh")
 
@@ -167,9 +174,37 @@ def main() -> int:
             "mineriscraft_rv64_dbt", "mineriscraft_rv64_dbt_c",
             "mineriscraft_rv64_dbt_jni", "rv64-dbt-benchmark",
             "rv64-dbt-tests", "rv64-dbt-c-api-tests",
-            "rv64-dbt-jit-cold-regions",
+            "rv64-dbt-jit-cold-regions", "rv64-dbt-lock-diagnostics",
         ):
             require(target in cmake, f"Native CMake target/test is missing: {target}")
+
+        require("ram-lock-hold-ms" in native_core
+                and "ram-lock-wait-max-ms" in native_core
+                and "ram_hold_over_10s" in native_core,
+                "Native shared-RAM mutex wait/hold and long-duration metrics are incomplete.")
+        require("c-api.run_mutex" in native_c_api
+                and "hold-max-ms" in native_c_api
+                and "wait-over-10s" in native_c_api,
+                "C API run_mutex wait/hold and long-duration metrics are incomplete.")
+        require("recordNativeRunAddress" in java_native_dbt
+                and "recordStopRequestLatency" in java_native_dbt
+                and "recordSednaVmMonitorHold" in java_sedna_vm,
+                "Java JNI execution, stop latency, or SednaVm monitor-hold instrumentation is missing.")
+        require("over-10s" in java_lock_diagnostics
+                and "stop-request-to-jni-return" in java_lock_diagnostics
+                and "requestStop" in java_lock_smoke
+                and "Long.MAX_VALUE" in java_lock_smoke,
+                "Java lock diagnostics summary or asynchronous stop smoke is incomplete.")
+        require("run_mutex" in native_lock_smoke
+                and "shared RAM execution mutex contention" in native_lock_smoke
+                and "contention exercised" in native_lock_smoke
+                and "instruction_budget" in native_lock_smoke,
+                "Native lock contention test does not exercise the C API run mutex and shared RAM mutex.")
+        require('tasks.register("testNativeDbtLockDiagnostics"' in common_build
+                and "mineriscraft.nativeDbt.lockDiagnostics=true" in common_build,
+                "Gradle Java lock diagnostics task or opt-in property is missing.")
+        require(workflow.count(":common:testNativeDbtLockDiagnostics") >= 2,
+                "Cross-platform Windows/Linux jobs must run the Java lock diagnostics smoke.")
 
         for relative in (
             "tools/verify-native-runtime-manifests.py",

@@ -228,9 +228,24 @@ MIPS results do not establish Linux or Minecraft workload performance.
   and 16 cached regions. The benchmark prints active settings, region builds,
   and cache size; keep warmup, measurement, and batch arguments identical when comparing.
 - Set `MINE_RV64_DBT_TIMING=1` to report native execution, region construction,
-  LLVM optimization, ORC add/lookup, RAM-lock wait, invalidation, cache-hit/miss,
-  and LRU-eviction metrics. `MINE_RV64_DBT_TIMING_INTERVAL` controls the report
-  interval in native run calls (default 1).
+  LLVM optimization, ORC add/lookup, invalidation, cache-hit/miss, and
+  LRU-eviction metrics. RAM execution mutex diagnostics include wait and hold
+  totals, maximum durations, and counts exceeding 1, 5, and 10 seconds.
+  `MINE_RV64_DBT_TIMING_INTERVAL` controls the report interval in native run
+  calls (default 1).
+- The C ABI reports `mcrv64_dbt::run_mutex` wait and hold totals, maximums,
+  and 1/5/10-second threshold counts under the same timing switch. The
+  `rv64-dbt-lock-diagnostics` CTest intentionally creates concurrent calls on
+  one DBT handle and concurrent DBT handles sharing one RAM allocation, so both
+  mutex paths are exercised on Windows and Linux.
+- Java-side monitor and JNI timing is opt-in with
+  `-Dmineriscraft.nativeDbt.lockDiagnostics=true`. The cross-platform workflow
+  runs `:common:testNativeDbtLockDiagnostics`, which reports
+  `SednaVm.executeInstructions()` monitor hold time, Native JNI execution time,
+  nativeRunAddress duration, and stop-request-to-JNI-return latency. It also
+  verifies that an address-backed Native run exits after an asynchronous stop
+  request within the smoke-test bound. These diagnostics do not change the
+  monitor/mutex locking strategy or make Native DBT the default engine.
 - CpuState is committed only at region exits: instruction budget, host stop
   request, or a transfer to an untranslated guest PC.
 - A guard runs before every guest instruction. A budget may end inside a

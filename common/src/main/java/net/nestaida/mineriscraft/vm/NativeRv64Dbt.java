@@ -5,6 +5,7 @@ import li.cil.sedna.api.device.PhysicalMemory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
@@ -45,6 +46,8 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private final long ramBase;
     private final long[] state = new long[STATE_LENGTH];
     private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
+    private final AtomicLong activeNativeRunStartedAtNanos = new AtomicLong();
+    private final AtomicLong stopRequestedAtNanos = new AtomicLong();
     private volatile long handle;
 
     public NativeRv64Dbt(ByteBuffer guestRam, long guestRamBase) {
@@ -104,10 +107,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
         if (instructionBudget < 0) {
             throw new IllegalArgumentException("Instruction budget must not be negative.");
         }
-        if (ram != null) {
-            return nativeRun(handle, state, ram, ramBase, instructionBudget, false);
-        }
-        return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase, instructionBudget, false);
+        return executeNative(instructionBudget, false);
     }
 
     /** Executes one decoded guest basic block for Sedna scheduler parity. */
@@ -116,10 +116,40 @@ public final class NativeRv64Dbt implements AutoCloseable {
         if (instructionBudget < 0) {
             throw new IllegalArgumentException("Instruction budget must not be negative.");
         }
-        if (ram != null) {
-            return nativeRun(handle, state, ram, ramBase, instructionBudget, true);
+        return executeNative(instructionBudget, true);
+    }
+
+    private long executeNative(long instructionBudget, boolean schedulerBlock) {
+        final long startedAtNanos = NativeDbtLockDiagnostics.startTimer();
+        if (startedAtNanos != 0L) {
+            stopRequestedAtNanos.set(0L);
+            activeNativeRunStartedAtNanos.set(startedAtNanos);
         }
-        return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase, instructionBudget, true);
+        try {
+            if (ram != null) {
+                return nativeRun(handle, state, ram, ramBase, instructionBudget, schedulerBlock);
+            }
+            return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase,
+                    instructionBudget, schedulerBlock);
+        } finally {
+            if (startedAtNanos != 0L) {
+                final long finishedAtNanos = System.nanoTime();
+                activeNativeRunStartedAtNanos.compareAndSet(startedAtNanos, 0L);
+                NativeDbtLockDiagnostics.recordNativeRun(
+                        Math.max(0L, finishedAtNanos - startedAtNanos));
+                if (ram == null) {
+                    NativeDbtLockDiagnostics.recordNativeRunAddress(
+                            Math.max(0L, finishedAtNanos - startedAtNanos));
+                }
+                final long stopAtNanos = stopRequestedAtNanos.getAndSet(0L);
+                final long requestOffsetNanos = stopAtNanos - startedAtNanos;
+                final long stopToReturnNanos = finishedAtNanos - stopAtNanos;
+                if (stopAtNanos != 0L && requestOffsetNanos >= 0L
+                        && stopToReturnNanos >= 0L) {
+                    NativeDbtLockDiagnostics.recordStopRequestLatency(stopToReturnNanos);
+                }
+            }
+        }
     }
 
     public synchronized void setProgramCounter(long value) {
@@ -184,10 +214,20 @@ public final class NativeRv64Dbt implements AutoCloseable {
         lifecycle.readLock().lock();
         try {
             long current = handle;
-            if (current != 0) nativeRequestStop(current);
+            if (current != 0) {
+                final long activeRunStartedAtNanos = activeNativeRunStartedAtNanos.get();
+                if (activeRunStartedAtNanos != 0L) {
+                    stopRequestedAtNanos.compareAndSet(0L, System.nanoTime());
+                }
+                nativeRequestStop(current);
+            }
         } finally {
             lifecycle.readLock().unlock();
         }
+    }
+
+    boolean isNativeRunActiveForDiagnostics() {
+        return activeNativeRunStartedAtNanos.get() != 0L;
     }
 
     public void clearStop() {
