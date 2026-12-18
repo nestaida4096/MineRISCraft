@@ -35,6 +35,7 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <set>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -553,6 +554,8 @@ struct Rv64Dbt::Impl {
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
+    // Ordered address index for bounded overlap queries during range invalidation.
+    std::set<std::uint64_t> cache_starts;
     const std::size_t max_region_blocks{
             configured_size("MINE_RV64_DBT_REGION_BLOCKS", 16, 1, 256)};
     // Bound retained ORC code while allowing benchmark runs to compare LRU capacities.
@@ -764,6 +767,7 @@ struct Rv64Dbt::Impl {
                 // control flow does not require a separate LLVM compilation per block.
                 // Scheduler mode still selects only its current block (limit = 1).
                 found = cache.emplace(guest_pc, decode_at(guest_state, guest_pc)).first;
+                cache_starts.insert(guest_pc);
                 translated_code_ranges_dirty = true;
             }
             const auto& decoded = found->second;
@@ -1662,6 +1666,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             if (found == impl_->cache.end()) {
                 auto decoded = impl_->decode_at(state, state.pc);
                 impl_->cache.emplace(state.pc, std::move(decoded));
+                impl_->cache_starts.insert(state.pc);
                 impl_->translated_code_ranges_dirty = true;
             }
             if (impl_->trace_regions) {
@@ -1761,6 +1766,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
             // FENCE.I invalidates instruction translations, not data reservations.
             impl_->cache.clear();
+            impl_->cache_starts.clear();
             impl_->translated_code_ranges_dirty = true;
             impl_->clear_region("fence-i");
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
@@ -1811,28 +1817,43 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     const auto cached_blocks_before = impl_->cache.size();
     const auto cached_regions_before = impl_->regions.size();
     std::unordered_set<std::uint64_t> invalidated_starts;
-    for (auto iterator = impl_->cache.begin(); iterator != impl_->cache.end();) {
-        const auto block_start = iterator->first;
-        const auto block_size = iterator->second.byte_size;
+    // A decoded block contains at most max_block_instructions * 4 bytes. Start
+    // the ordered lookup one maximum block span before the write so no overlapping
+    // block can be skipped, then inspect only starts before the write's end.
+    constexpr std::uint64_t max_block_span =
+            static_cast<std::uint64_t>(Rv64Dbt::max_block_instructions) * 4U;
+    const auto first_possible_start = address > max_block_span
+            ? address - max_block_span : 0U;
+    for (auto start = impl_->cache_starts.lower_bound(first_possible_start);
+            start != impl_->cache_starts.end() && *start < end;) {
+        const auto block_start = *start;
+        const auto cached = impl_->cache.find(block_start);
+        if (cached == impl_->cache.end()) {
+            start = impl_->cache_starts.erase(start);
+            continue;
+        }
+        const auto& block = cached->second;
+        const auto block_size = block.byte_size;
         const auto block_end = block_size > std::numeric_limits<std::uint64_t>::max() - block_start
                 ? std::numeric_limits<std::uint64_t>::max() : block_start + block_size;
         const bool overlaps_translated_bytes = address < block_end && block_start < end;
-        const auto fault_pc = iterator->second.fault_pc;
+        const auto fault_pc = block.fault_pc;
         const auto fault_end = fault_pc > std::numeric_limits<std::uint64_t>::max() - 4U
                 ? std::numeric_limits<std::uint64_t>::max() : fault_pc + 4U;
         // Fault blocks retain up to four bytes at the fault site for decode retry.
         // Match that complete protected range, not only its first byte.
-        const bool overlaps_fault_site = iterator->second.fault
+        const bool overlaps_fault_site = block.fault
                 && address < fault_end && fault_pc < end;
         if (overlaps_translated_bytes || overlaps_fault_site) {
             invalidated_starts.insert(block_start);
-            iterator = impl_->cache.erase(iterator);
+            impl_->cache.erase(cached);
+            start = impl_->cache_starts.erase(start);
             impl_->translated_code_ranges_dirty = true;
             if (dbt_timing_enabled()) {
                 dbt_timing_stats().invalidated_blocks.fetch_add(1, std::memory_order_relaxed);
             }
         } else {
-            ++iterator;
+            ++start;
         }
     }
 
@@ -1870,6 +1891,7 @@ void Rv64Dbt::invalidate_code_translations() {
     // Scheduler/cache maintenance is not a guest memory write and must not
     // spuriously invalidate a reservation established by LR.D/LR.W.
     impl_->cache.clear();
+    impl_->cache_starts.clear();
     impl_->translated_code_ranges_dirty = true;
     impl_->clear_region("translation-invalidation");
 }
