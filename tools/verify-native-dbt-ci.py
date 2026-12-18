@@ -153,6 +153,7 @@ def main() -> int:
                     f"Native DBT detailed JIT diagnostic is missing: {diagnostic}")
         require("native/build/Testing/Temporary/LastTest.log" in workflow
                 and "MINE_RV64_DBT_TRACE_REGIONS=1" in native_readme
+                and "MINE_RV64_DBT_TRACE_REGIONS=1" in cmake
                 and "orc-lookup-ms" in native_readme,
                 "Detailed JIT diagnostics or CTest log artifact documentation is missing.")
 
