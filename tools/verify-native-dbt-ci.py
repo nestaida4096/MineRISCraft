@@ -32,6 +32,8 @@ def main() -> int:
         properties = read("gradle.properties")
         common_build = read("common/build.gradle")
         cmake = read("native/CMakeLists.txt")
+        native_source = read("native/src/rv64_dbt.cpp")
+        native_readme = read("native/README.md")
         powershell_test_runner = read("tools/run-native-dbt-tests.ps1")
         shell_test_runner = read("tools/run-native-dbt-tests.sh")
 
@@ -141,6 +143,19 @@ def main() -> int:
         require("splitlines()" in jar_verifier and "zipfile.ZipFile" in jar_verifier
                 and "hashlib.sha256" in jar_verifier,
                 "Final JAR validator must normalize line endings and verify embedded library hashes.")
+
+        for diagnostic in (
+            "region-discovery-ms=", "ir-build-ms=", "ir-pre-opt-insts=",
+            "ir-post-opt-insts=", "orc-object-bytes=", "orc-codegen-ms=",
+            "codegen-ms=%.3f object-bytes=%llu",
+        ):
+            require(diagnostic in native_source,
+                    f"Native DBT detailed JIT diagnostic is missing: {diagnostic}")
+        require("native/build/Testing/Temporary/LastTest.log" in workflow
+                and "MINE_RV64_DBT_TRACE_REGIONS=1" in native_readme
+                and "MINE_RV64_DBT_TRACE_REGIONS=1" in cmake
+                and "orc-lookup-ms" in native_readme,
+                "Detailed JIT diagnostics or CTest log artifact documentation is missing.")
 
         require("cancel-in-progress: false" in workflow,
                 "A newer push must not cancel an active run before its verified caches are saved.")

@@ -416,12 +416,20 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> ram_wait_ns{0};
     std::atomic<std::uint64_t> rebuild_ns{0};
     std::atomic<std::uint64_t> rebuild_count{0};
+    std::atomic<std::uint64_t> region_discovery_ns{0};
+    std::atomic<std::uint64_t> ir_build_ns{0};
+    std::atomic<std::uint64_t> ir_pre_opt_instructions{0};
+    std::atomic<std::uint64_t> ir_post_opt_instructions{0};
+    std::atomic<std::uint64_t> ir_pre_opt_blocks{0};
+    std::atomic<std::uint64_t> ir_post_opt_blocks{0};
     std::atomic<std::uint64_t> optimize_ns{0};
     std::atomic<std::uint64_t> orc_add_ns{0};
     std::atomic<std::uint64_t> orc_lookup_ns{0};
     std::atomic<std::uint64_t> orc_codegen_ns{0};
     std::atomic<std::uint64_t> orc_link_ns{0};
     std::atomic<std::uint64_t> orc_finalize_ns{0};
+    std::atomic<std::uint64_t> orc_object_count{0};
+    std::atomic<std::uint64_t> orc_object_bytes{0};
     std::atomic<std::uint64_t> invalidation_ns{0};
     std::atomic<std::uint64_t> native_exec_ns{0};
     std::atomic<std::uint64_t> native_exec_count{0};
@@ -509,29 +517,44 @@ static void dbt_timing_report_if_due() {
     const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
+    const auto region_discovery = s.region_discovery_ns.exchange(0, std::memory_order_relaxed);
+    const auto ir_build = s.ir_build_ns.exchange(0, std::memory_order_relaxed);
+    const auto ir_pre_instructions = s.ir_pre_opt_instructions.exchange(0, std::memory_order_relaxed);
+    const auto ir_post_instructions = s.ir_post_opt_instructions.exchange(0, std::memory_order_relaxed);
+    const auto ir_pre_blocks = s.ir_pre_opt_blocks.exchange(0, std::memory_order_relaxed);
+    const auto ir_post_blocks = s.ir_post_opt_blocks.exchange(0, std::memory_order_relaxed);
     const auto optimize = s.optimize_ns.exchange(0, std::memory_order_relaxed);
     const auto add = s.orc_add_ns.exchange(0, std::memory_order_relaxed);
     const auto lookup = s.orc_lookup_ns.exchange(0, std::memory_order_relaxed);
     const auto codegen = s.orc_codegen_ns.exchange(0, std::memory_order_relaxed);
     const auto link = s.orc_link_ns.exchange(0, std::memory_order_relaxed);
     const auto finalize = s.orc_finalize_ns.exchange(0, std::memory_order_relaxed);
+    const auto object_count = s.orc_object_count.exchange(0, std::memory_order_relaxed);
+    const auto object_bytes = s.orc_object_bytes.exchange(0, std::memory_order_relaxed);
     const auto invalidation = s.invalidation_ns.exchange(0, std::memory_order_relaxed);
     const auto execute = s.native_exec_ns.exchange(0, std::memory_order_relaxed);
     const auto executions = s.native_exec_count.exchange(0, std::memory_order_relaxed);
 
     std::fprintf(stderr,
             "[rv64-dbt-timing] calls=%llu ram-lock-wait-ms=%.3f "
-            "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
-            "orc-add-ms=%.3f orc-lookup-ms=%.3f "
+            "region-build-ms=%.3f builds=%llu region-discovery-ms=%.3f ir-build-ms=%.3f "
+            "ir-pre-opt-insts=%llu ir-post-opt-insts=%llu ir-pre-opt-blocks=%llu ir-post-opt-blocks=%llu "
+            "optimize-ms=%.3f orc-add-ms=%.3f orc-lookup-ms=%.3f "
             "orc-codegen-ms=%.3f orc-link-ms=%.3f orc-finalize-ms=%.3f "
-            "invalidate-ms=%.3f "
+            "orc-objects=%llu orc-object-bytes=%llu invalidate-ms=%.3f "
             "native-exec-ms=%.3f native-exec-calls=%llu "
             "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
             "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
             static_cast<unsigned long long>(interval), ram / 1.0e6, rebuild / 1.0e6,
-            static_cast<unsigned long long>(rebuilds),
+            static_cast<unsigned long long>(rebuilds), region_discovery / 1.0e6, ir_build / 1.0e6,
+            static_cast<unsigned long long>(ir_pre_instructions),
+            static_cast<unsigned long long>(ir_post_instructions),
+            static_cast<unsigned long long>(ir_pre_blocks),
+            static_cast<unsigned long long>(ir_post_blocks),
             optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
             codegen / 1.0e6, link / 1.0e6, finalize / 1.0e6,
+            static_cast<unsigned long long>(object_count),
+            static_cast<unsigned long long>(object_bytes),
             invalidation / 1.0e6, execute / 1.0e6,
             static_cast<unsigned long long>(executions),
             static_cast<unsigned long long>(invalidations),
@@ -586,6 +609,8 @@ struct Rv64Dbt::Impl {
     std::mutex orc_phase_mutex;
     using OrcClock = std::chrono::steady_clock;
     std::unordered_map<std::string, OrcClock::time_point> orc_codegen_started;
+    std::unordered_map<std::string, std::uint64_t> orc_codegen_elapsed_ns;
+    std::unordered_map<std::string, std::uint64_t> orc_object_sizes;
     std::unordered_map<std::string, OrcClock::time_point> orc_object_ready;
     std::unordered_map<std::string, OrcClock::time_point> orc_object_loaded;
     std::string triple;
@@ -659,10 +684,17 @@ struct Rv64Dbt::Impl {
                         std::lock_guard<std::mutex> lock(orc_phase_mutex);
                         const auto started = orc_codegen_started.find(module_name);
                         if (started != orc_codegen_started.end()) {
-                            dbt_timing_add(dbt_timing_stats().orc_codegen_ns,
-                                    now - started->second);
+                            const auto elapsed_ns = static_cast<std::uint64_t>(
+                                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                            now - started->second).count());
+                            dbt_timing_stats().orc_codegen_ns.fetch_add(elapsed_ns, std::memory_order_relaxed);
+                            orc_codegen_elapsed_ns[module_name] = elapsed_ns;
                             orc_codegen_started.erase(started);
                         }
+                        const auto object_size = static_cast<std::uint64_t>(object->getBufferSize());
+                        dbt_timing_stats().orc_object_count.fetch_add(1, std::memory_order_relaxed);
+                        dbt_timing_stats().orc_object_bytes.fetch_add(object_size, std::memory_order_relaxed);
+                        orc_object_sizes[module_name] = object_size;
                         orc_object_ready[module_name] = now;
                     }
                 }
@@ -859,6 +891,7 @@ struct Rv64Dbt::Impl {
     }
 
     void rebuild_region(const CpuState& guest_state, std::uint64_t entry_pc, bool scheduler_block) {
+        const auto region_discovery_started = std::chrono::steady_clock::now();
         // Build a bounded reachable region. Large guest programs are split into
         // native regions instead of recompiling the entire cache.
         std::unordered_set<std::uint64_t> selected_blocks;
@@ -910,6 +943,15 @@ struct Rv64Dbt::Impl {
                 pending.push_back(guest_pc + decoded.byte_size);
             }
         }
+        if (dbt_timing_enabled()) {
+            dbt_timing_add(dbt_timing_stats().region_discovery_ns,
+                    std::chrono::steady_clock::now() - region_discovery_started);
+        }
+        std::uint64_t selected_guest_instructions = 0;
+        for (const auto guest_pc : selected_blocks) {
+            const auto found = cache.find(guest_pc);
+            if (found != cache.end()) selected_guest_instructions += found->second.instructions.size();
+        }
         if (trace_regions) {
             std::vector<std::uint64_t> ordered(selected_blocks.begin(), selected_blocks.end());
             std::sort(ordered.begin(), ordered.end());
@@ -924,6 +966,7 @@ struct Rv64Dbt::Impl {
                         static_cast<unsigned long long>(guest_pc));
             }
         }
+        const auto ir_build_started = std::chrono::steady_clock::now();
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -1633,6 +1676,29 @@ struct Rv64Dbt::Impl {
                 output.flush();
             }
         }
+        auto count_ir = [&module]() {
+            std::pair<std::uint64_t, std::uint64_t> counts{};
+            for (const auto& ir_function : *module) {
+                for (const auto& ir_block : ir_function) {
+                    ++counts.second;
+                    for (const auto& instruction : ir_block) {
+                        (void)instruction;
+                        ++counts.first;
+                    }
+                }
+            }
+            return counts;
+        };
+        const auto pre_opt_counts = count_ir();
+        if (dbt_timing_enabled()) {
+            auto& timing = dbt_timing_stats();
+            timing.ir_build_ns.fetch_add(
+                    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - ir_build_started).count()),
+                    std::memory_order_relaxed);
+            timing.ir_pre_opt_instructions.fetch_add(pre_opt_counts.first, std::memory_order_relaxed);
+            timing.ir_pre_opt_blocks.fetch_add(pre_opt_counts.second, std::memory_order_relaxed);
+        }
         auto pipeline = pass_builder.buildPerModuleDefaultPipeline(optimization_level);
         if (dbt_timing_enabled()) {
             const auto timing_start = std::chrono::steady_clock::now();
@@ -1641,6 +1707,23 @@ struct Rv64Dbt::Impl {
                     std::chrono::steady_clock::now() - timing_start);
         } else {
             pipeline.run(*module, module_analyses);
+        }
+        const auto post_opt_counts = count_ir();
+        if (dbt_timing_enabled()) {
+            auto& timing = dbt_timing_stats();
+            timing.ir_post_opt_instructions.fetch_add(post_opt_counts.first, std::memory_order_relaxed);
+            timing.ir_post_opt_blocks.fetch_add(post_opt_counts.second, std::memory_order_relaxed);
+        }
+        if (trace_regions) {
+            std::fprintf(stderr,
+                    "[rv64-dbt] ir-region id=%llu guest-instructions=%llu ir-instructions=%llu->%llu "
+                    "ir-blocks=%llu->%llu\n",
+                    static_cast<unsigned long long>(built_region_id),
+                    static_cast<unsigned long long>(selected_guest_instructions),
+                    static_cast<unsigned long long>(pre_opt_counts.first),
+                    static_cast<unsigned long long>(post_opt_counts.first),
+                    static_cast<unsigned long long>(pre_opt_counts.second),
+                    static_cast<unsigned long long>(post_opt_counts.second));
         }
         if (!dump_directory.empty()) {
             std::error_code error;
@@ -1684,12 +1767,28 @@ struct Rv64Dbt::Impl {
         }();
         const auto orc_lookup_elapsed = std::chrono::steady_clock::now() - orc_lookup_start;
         if (trace_regions) {
+            double codegen_ms = 0.0;
+            std::uint64_t object_bytes = 0;
+            {
+                std::lock_guard<std::mutex> lock(orc_phase_mutex);
+                const auto codegen = orc_codegen_elapsed_ns.find(function_name);
+                if (codegen != orc_codegen_elapsed_ns.end()) {
+                    codegen_ms = static_cast<double>(codegen->second) / 1.0e6;
+                    orc_codegen_elapsed_ns.erase(codegen);
+                }
+                const auto object = orc_object_sizes.find(function_name);
+                if (object != orc_object_sizes.end()) {
+                    object_bytes = object->second;
+                    orc_object_sizes.erase(object);
+                }
+            }
             std::fprintf(stderr,
                     "[rv64-dbt] orc-region id=%llu symbol=%s add-ms=%.3f lookup-ms=%.3f "
-                    "lookup-may-materialize=1 blocks=%zu\n",
+                    "codegen-ms=%.3f object-bytes=%llu lookup-may-materialize=1 blocks=%zu\n",
                     static_cast<unsigned long long>(built_region_id), function_name.c_str(),
                     std::chrono::duration<double, std::milli>(orc_add_elapsed).count(),
                     std::chrono::duration<double, std::milli>(orc_lookup_elapsed).count(),
+                    codegen_ms, static_cast<unsigned long long>(object_bytes),
                     selected_blocks.size());
         }
         if (!symbol) {
