@@ -182,6 +182,9 @@ std::int64_t imm_j(std::uint32_t instruction) {
 struct RamSync {
     std::mutex execution;
     std::atomic<std::uint64_t> reservation_epoch{0};
+    // Advances whenever a code range is invalidated on this shared RAM backing.
+    // JIT compilation uses it to reject translations built across a code write.
+    std::atomic<std::uint64_t> code_epoch{0};
 };
 
 struct RamSyncRegistry {
@@ -948,7 +951,9 @@ struct Rv64Dbt::Impl {
         return block;
     }
 
-    void rebuild_region(const CpuState& guest_state, std::uint64_t entry_pc, bool scheduler_block) {
+    bool rebuild_region(const CpuState& guest_state, std::uint64_t entry_pc, bool scheduler_block,
+            std::unique_lock<std::mutex>& ram_execution_lock) {
+        const auto code_epoch_before = ram_sync->code_epoch.load(std::memory_order_acquire);
         // Build a bounded reachable region. Large guest programs are split into
         // native regions instead of recompiling the entire cache.
         std::unordered_set<std::uint64_t> selected_blocks;
@@ -1703,6 +1708,18 @@ struct Rv64Dbt::Impl {
         store_integer(builder, state, i8, i32, offsetof(CpuState, exit_reason), reason);
         builder.CreateRet(executed_total);
 
+        // IR now contains decoded guest instructions and no longer needs to read
+        // guest RAM. Release the shared-RAM execution mutex for LLVM optimization
+        // and ORC materialization. The per-handle C API run mutex still protects
+        // this Impl's cache/JIT state.
+        struct RelockOnExit {
+            std::unique_lock<std::mutex>& lock;
+            ~RelockOnExit() {
+                if (!lock.owns_lock()) lock.lock();
+            }
+        } relock_on_exit{ram_execution_lock};
+        ram_execution_lock.unlock();
+
         llvm::LoopAnalysisManager loop_analyses;
         llvm::FunctionAnalysisManager function_analyses;
         llvm::CGSCCAnalysisManager cgscc_analyses;
@@ -1788,6 +1805,25 @@ struct Rv64Dbt::Impl {
             }
             throw std::runtime_error("ORC region lookup failed: " + error_text(symbol.takeError()));
         }
+        // Re-enter the shared-RAM critical section before publishing the region.
+        // A concurrent guest code write increments code_epoch from its invalidation
+        // path. If that happened while LLVM/ORC ran, discard the just-built code and
+        // all local translations conservatively; the caller will decode and retry.
+        ram_execution_lock.lock();
+        if (ram_sync->code_epoch.load(std::memory_order_acquire) != code_epoch_before) {
+            if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
+            cache.clear();
+            cache_starts.clear();
+            translated_code_ranges_dirty = true;
+            clear_region("jit-code-epoch-changed");
+            if (trace_regions) {
+                std::fprintf(stderr,
+                        "[rv64-dbt] jit-retry reason=shared-code-epoch-changed entry=0x%016llx\n",
+                        static_cast<unsigned long long>(entry_pc));
+            }
+            return false;
+        }
+
         auto compiled = std::make_unique<CompiledRegion>();
         compiled->id = built_region_id;
         compiled->scheduler_block = scheduler_block;
@@ -1804,6 +1840,7 @@ struct Rv64Dbt::Impl {
             discard_region(oldest, "lru-eviction");
         }
         regions.push_back(std::move(compiled));
+        return true;
     }
 
     void clear_region(const char* reason) {
@@ -1885,12 +1922,15 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             }
             if (dbt_timing_enabled()) {
                 const auto timing_start = std::chrono::steady_clock::now();
-                impl_->rebuild_region(state, state.pc, scheduler_block);
+                const bool rebuilt = impl_->rebuild_region(
+                        state, state.pc, scheduler_block, ram_execution_lock);
                 dbt_timing_add(dbt_timing_stats().rebuild_ns,
                         std::chrono::steady_clock::now() - timing_start);
                 dbt_timing_stats().rebuild_count.fetch_add(1, std::memory_order_relaxed);
+                if (!rebuilt) continue;
             } else {
-                impl_->rebuild_region(state, state.pc, scheduler_block);
+                if (!impl_->rebuild_region(
+                        state, state.pc, scheduler_block, ram_execution_lock)) continue;
             }
             selected_region = impl_->find_region(state.pc, scheduler_block);
         }
@@ -2015,6 +2055,12 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
 void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
         bool invalidate_reservations) {
     if (!size) return;
+    // This epoch is shared by every DBT handle attached to the same RAM backing.
+    // A JIT build that temporarily releases execution can detect concurrent code
+    // invalidation before publishing its compiled region.
+    if (impl_->ram_sync) {
+        impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
+    }
     const bool measure_invalidation = dbt_timing_enabled();
     const auto invalidation_start = measure_invalidation
             ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
