@@ -75,9 +75,9 @@ run_logged() {
   echo "===== $label =====" | tee -a "$log"
   set +e
   "$@" 2>&1 | tee -a "$log"
-  local code=\${PIPESTATUS[0]}
+  local code=${PIPESTATUS[0]}
   set -e
-  echo "\${label}_EXIT=$code" | tee -a "$log"
+  echo "${label}_EXIT=$code" | tee -a "$log"
   return "$code"
 }
 
