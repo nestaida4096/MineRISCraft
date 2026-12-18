@@ -652,17 +652,18 @@ int main() try {
     emit(ram,4,0x00010067U);      // JALR x0,x2,0
     emit(ram,2048,0x00500293U);   // ADDI x5,x0,5
     emit(ram,2052,0x0000006fU);   // JAL x0,0
+    emit(ram,3072,0x00700193U);   // ADDI x3,x0,7 (dynamic JALR target)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base+2048;
     require(dbt.run(s,1)==1,"prewarm distant translated range");
     s.pc=base;
     s.x[1]=0x00700193U;           // ADDI x3,x0,7
-    s.x[10]=base+1024;
+    s.x[10]=base+3072;
     s.x[2]=base+3072;
     require(dbt.run(s,1)==1
             &&s.exit_reason==static_cast<std::uint32_t>(
                     mineriscraft::dbt::ExitReason::BudgetExhausted),
             "initial dynamic-target store does not require invalidation");
-    s.pc=base+1024;
+    s.pc=base+3072;
     require(dbt.run(s,1)==1&&s.x[3]==7,
             "dynamic JALR target is decoded and translated after the old region");
     const auto blocks_with_dynamic_target=dbt.cached_blocks();
@@ -671,7 +672,7 @@ int main() try {
     require(dbt.run(s,1)==1,"older store region executes after target translation");
     require(dbt.cached_blocks()+1U==blocks_with_dynamic_target,
             "older region observes and invalidates a dynamically added code range");
-    s.pc=base+1024;
+    s.pc=base+3072;
     require(dbt.run(s,1)==1&&s.x[3]==9,
             "rewritten dynamic target is retranslated with the new instruction");
 
