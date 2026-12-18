@@ -44,6 +44,12 @@ struct CpuState {
     std::uint8_t* reservation_ram{};
     // Internal shared epoch source; set by run_internal and never crosses the C/JNI ABI.
     std::atomic<std::uint64_t>* reservation_epoch_source{};
+    // Internal, run-scoped view of decoded instruction ranges used by generated stores.
+    // These fields are populated by run_internal and are not part of the C/JNI ABI.
+    const std::uint64_t* translated_code_ranges{}; // flat [begin, end) pairs
+    std::uint64_t translated_code_range_count{};
+    std::uint64_t translated_code_range_begin{};
+    std::uint64_t translated_code_range_end{};
 };
 
 class Rv64Dbt final {
