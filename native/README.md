@@ -312,3 +312,20 @@ Windows DLL/JNI build and an M-mode microbenchmark do not prove that a
 S-mode UEFI Shell workload is accelerated. Confirm non-zero
 `nativeRuns` and `nativeInstructionsRetired` in the benchmark/runtime
 metrics before claiming Native execution.
+
+## JIT compilation diagnostics
+
+Set `MINE_RV64_DBT_TIMING=1` to report aggregate region discovery, LLVM IR
+construction, IR optimization, ORC lookup/code generation, linking, and native
+execution timings. The timing line also reports IR instruction/basic-block
+counts before and after optimization, plus the number and total size of emitted
+ORC object files. Set `MINE_RV64_DBT_TRACE_REGIONS=1` alongside timing to emit
+per-region guest-instruction counts, IR size changes, ORC code-generation time,
+and object-file size.
+
+The ORC lookup duration includes lazy materialization; do not add
+`orc-lookup-ms` to `orc-codegen-ms`. The latter is a sub-interval measured
+from the IR transform callback until the object transform callback. Object
+size and IR counts help distinguish expensive code generation caused by large
+IR from high per-instruction backend cost. These diagnostics are opt-in and
+do not change the default optimization level or generated execution semantics.
