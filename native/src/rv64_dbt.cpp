@@ -947,7 +947,6 @@ struct Rv64Dbt::Impl {
             dbt_timing_add(dbt_timing_stats().region_discovery_ns,
                     std::chrono::steady_clock::now() - region_discovery_started);
         }
-        const auto ir_build_started = std::chrono::steady_clock::now();
         std::uint64_t selected_guest_instructions = 0;
         for (const auto guest_pc : selected_blocks) {
             const auto found = cache.find(guest_pc);
@@ -967,6 +966,7 @@ struct Rv64Dbt::Impl {
                         static_cast<unsigned long long>(guest_pc));
             }
         }
+        const auto ir_build_started = std::chrono::steady_clock::now();
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
