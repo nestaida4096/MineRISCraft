@@ -4,6 +4,7 @@
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ObjectTransformLayer.h>
 #include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
+#include <llvm/IR/Attributes.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -561,6 +562,11 @@ struct Rv64Dbt::Impl {
     const llvm::OptimizationLevel optimization_level{
             optimization_level_for(optimization_level_name)};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
+    // Sorted, merged [begin, end) pairs for every decoded block currently in cache.
+    // Generated code reads this live table through CpuState, so later cache growth
+    // cannot leave older regions with stale self-modifying-code guards.
+    std::vector<std::uint64_t> translated_code_ranges;
+    bool translated_code_ranges_dirty{true};
     std::string triple;
     std::string dump_directory;
     std::shared_ptr<RamSync> ram_sync;
@@ -606,6 +612,46 @@ struct Rv64Dbt::Impl {
                 return std::move(object);
             });
         }
+    }
+
+    void refresh_translated_code_ranges(CpuState& state) {
+        if (translated_code_ranges_dirty) {
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
+            ranges.reserve(cache.size());
+            for (const auto& item : cache) {
+                const auto begin = item.first;
+                const auto& block = item.second;
+                const auto length = block.fault
+                        ? (block.fault_pc >= begin ? block.fault_pc - begin + 4U : 0U)
+                        : block.byte_size;
+                if (!length) continue;
+                const auto end = length > std::numeric_limits<std::uint64_t>::max() - begin
+                        ? std::numeric_limits<std::uint64_t>::max() : begin + length;
+                if (begin < end) ranges.emplace_back(begin, end);
+            }
+            std::sort(ranges.begin(), ranges.end());
+            translated_code_ranges.clear();
+            translated_code_ranges.reserve(ranges.size() * 2U);
+            for (const auto& range : ranges) {
+                if (translated_code_ranges.empty()
+                        || range.first > translated_code_ranges.back()) {
+                    translated_code_ranges.push_back(range.first);
+                    translated_code_ranges.push_back(range.second);
+                } else {
+                    translated_code_ranges.back() = std::max(
+                            translated_code_ranges.back(), range.second);
+                }
+            }
+            translated_code_ranges_dirty = false;
+        }
+
+        state.translated_code_ranges = translated_code_ranges.empty()
+                ? nullptr : translated_code_ranges.data();
+        state.translated_code_range_count = translated_code_ranges.size() / 2U;
+        state.translated_code_range_begin = translated_code_ranges.empty()
+                ? std::numeric_limits<std::uint64_t>::max() : translated_code_ranges.front();
+        state.translated_code_range_end = translated_code_ranges.empty()
+                ? 0U : translated_code_ranges.back();
     }
 
     CompiledRegion* find_region(std::uint64_t pc, bool scheduler_block) {
@@ -714,6 +760,7 @@ struct Rv64Dbt::Impl {
                 // control flow does not require a separate LLVM compilation per block.
                 // Scheduler mode still selects only its current block (limit = 1).
                 found = cache.emplace(guest_pc, decode_at(guest_state, guest_pc)).first;
+                translated_code_ranges_dirty = true;
             }
             const auto& decoded = found->second;
             if (decoded.fault || decoded.instructions.empty()) {
@@ -759,28 +806,6 @@ struct Rv64Dbt::Impl {
                         static_cast<unsigned long long>(guest_pc));
             }
         }
-        // The generated region uses a conservative envelope around every cached
-        // translation. Stores outside this envelope cannot modify translated code
-        // and therefore do not need to leave JIT code. Exact overlap is still
-        // checked by invalidate_range() on the rare code-write exit.
-        std::uint64_t translated_code_begin = std::numeric_limits<std::uint64_t>::max();
-        std::uint64_t translated_code_end = 0;
-        for (const auto& cached : cache) {
-            const auto begin = cached.first;
-            const auto length = cached.second.fault
-                    ? (cached.second.fault_pc >= begin
-                        ? cached.second.fault_pc - begin + 4U : 0U)
-                    : cached.second.byte_size;
-            const auto end = length > std::numeric_limits<std::uint64_t>::max() - begin
-                    ? std::numeric_limits<std::uint64_t>::max() : begin + length;
-            translated_code_begin = std::min(translated_code_begin, begin);
-            translated_code_end = std::max(translated_code_end, end);
-        }
-        if (translated_code_begin == std::numeric_limits<std::uint64_t>::max()) {
-            translated_code_begin = entry_pc;
-            translated_code_end = entry_pc;
-        }
-
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -839,6 +864,83 @@ struct Rv64Dbt::Impl {
         auto constant = [i64](llvm::IRBuilder<>& b, std::uint64_t value) -> llvm::ConstantInt* {
             return llvm::ConstantInt::get(i64, value);
         };
+
+        // Ranges are a sorted, merged flat array: begin0,end0,begin1,end1,...
+        // Find the first interval whose end is greater than write_begin and test
+        // whether its begin is before write_end. This remains correct as the cache
+        // grows because the table pointer/count are refreshed before each region call.
+        auto* range_check_type = llvm::FunctionType::get(
+                llvm::Type::getInt1Ty(context), {pointer, i64, i64, i64}, false);
+        auto* range_check = llvm::Function::Create(range_check_type,
+                llvm::GlobalValue::InternalLinkage, "rv64_code_range_overlaps", module.get());
+        range_check->addFnAttr(llvm::Attribute::NoInline);
+        auto range_argument = range_check->arg_begin();
+        llvm::Value* range_data = &*range_argument++;
+        llvm::Value* range_count = &*range_argument++;
+        llvm::Value* write_begin = &*range_argument++;
+        llvm::Value* write_end = &*range_argument++;
+        range_data->setName("ranges");
+        range_count->setName("range.count");
+        write_begin->setName("write.begin");
+        write_end->setName("write.end");
+        {
+            auto* range_entry = llvm::BasicBlock::Create(context, "range.entry", range_check);
+            auto* range_search = llvm::BasicBlock::Create(context, "range.search", range_check);
+            auto* range_probe = llvm::BasicBlock::Create(context, "range.probe", range_check);
+            auto* range_advance = llvm::BasicBlock::Create(context, "range.advance", range_check);
+            auto* range_narrow = llvm::BasicBlock::Create(context, "range.narrow", range_check);
+            auto* range_candidate = llvm::BasicBlock::Create(context, "range.candidate", range_check);
+            auto* range_inspect = llvm::BasicBlock::Create(context, "range.inspect", range_check);
+            auto* range_missing = llvm::BasicBlock::Create(context, "range.missing", range_check);
+            llvm::IRBuilder<> range_builder(context);
+            range_builder.SetInsertPoint(range_entry);
+            range_builder.CreateBr(range_search);
+
+            range_builder.SetInsertPoint(range_search);
+            auto* low = range_builder.CreatePHI(i64, 3, "low");
+            auto* high = range_builder.CreatePHI(i64, 3, "high");
+            low->addIncoming(llvm::ConstantInt::get(i64, 0), range_entry);
+            high->addIncoming(range_count, range_entry);
+            auto* has_candidate = range_builder.CreateICmpULT(low, high);
+            range_builder.CreateCondBr(has_candidate, range_probe, range_candidate);
+
+            range_builder.SetInsertPoint(range_probe);
+            auto* distance = range_builder.CreateSub(high, low);
+            auto* midpoint = range_builder.CreateAdd(low,
+                    range_builder.CreateLShr(distance, llvm::ConstantInt::get(i64, 1)));
+            auto* end_index = range_builder.CreateAdd(
+                    range_builder.CreateMul(midpoint, llvm::ConstantInt::get(i64, 2)),
+                    llvm::ConstantInt::get(i64, 1));
+            auto* end_address = range_builder.CreateInBoundsGEP(i64, range_data, end_index);
+            auto* candidate_end = range_builder.CreateLoad(i64, end_address);
+            auto* range_before_write = range_builder.CreateICmpULE(candidate_end, write_begin);
+            range_builder.CreateCondBr(range_before_write, range_advance, range_narrow);
+
+            range_builder.SetInsertPoint(range_advance);
+            auto* next_low = range_builder.CreateAdd(midpoint, llvm::ConstantInt::get(i64, 1));
+            range_builder.CreateBr(range_search);
+            low->addIncoming(next_low, range_advance);
+            high->addIncoming(high, range_advance);
+
+            range_builder.SetInsertPoint(range_narrow);
+            range_builder.CreateBr(range_search);
+            low->addIncoming(low, range_narrow);
+            high->addIncoming(midpoint, range_narrow);
+
+            range_builder.SetInsertPoint(range_candidate);
+            auto* found_candidate = range_builder.CreateICmpULT(low, range_count);
+            range_builder.CreateCondBr(found_candidate, range_inspect, range_missing);
+
+            range_builder.SetInsertPoint(range_inspect);
+            auto* begin_index = range_builder.CreateMul(low, llvm::ConstantInt::get(i64, 2));
+            auto* begin_address = range_builder.CreateInBoundsGEP(i64, range_data, begin_index);
+            auto* candidate_begin = range_builder.CreateLoad(i64, begin_address);
+            range_builder.CreateRet(range_builder.CreateICmpULT(candidate_begin, write_end));
+
+            range_builder.SetInsertPoint(range_missing);
+            range_builder.CreateRet(llvm::ConstantInt::getFalse(context));
+        }
+
         auto load_register = [&](llvm::IRBuilder<>& b, unsigned index) -> llvm::Value* {
             if (index == 0) return static_cast<llvm::Value*>(llvm::ConstantInt::get(i64, 0));
             return static_cast<llvm::Value*>(b.CreateLoad(i64, registers[index]));
@@ -1017,20 +1119,34 @@ struct Rv64Dbt::Impl {
                                 ci(1), llvm::MaybeAlign(alignof(std::uint64_t)),
                                 llvm::AtomicOrdering::AcquireRelease);
 
-                        // Only stores that may overlap any cached translation need a
-                        // host safe point. The conservative envelope avoids embedding a
-                        // potentially large list of translated ranges in every store.
+                        // First reject stores outside the overall code envelope cheaply.
+                        // Inside the envelope, use the current exact decoded-code intervals;
+                        // this avoids leaving JIT for writes into gaps between code segments.
                         auto* store_end = builder.CreateAdd(address, ci(width));
-                        auto* starts_before_code_end = builder.CreateICmpULT(
-                                address, ci(translated_code_end));
-                        auto* ends_after_code_start = builder.CreateICmpUGT(
-                                store_end, ci(translated_code_begin));
-                        auto* may_modify_code = builder.CreateAnd(
+                        auto* code_begin = load_integer(builder, state, i8, i64,
+                                offsetof(CpuState, translated_code_range_begin));
+                        auto* code_end = load_integer(builder, state, i8, i64,
+                                offsetof(CpuState, translated_code_range_end));
+                        auto* starts_before_code_end = builder.CreateICmpULT(address, code_end);
+                        auto* ends_after_code_start = builder.CreateICmpUGT(store_end, code_begin);
+                        auto* may_overlap_envelope = builder.CreateAnd(
                                 starts_before_code_end, ends_after_code_start);
+                        auto* range_check_block = llvm::BasicBlock::Create(context,
+                                "memory.code_range_check." + std::to_string(guest_pc), function);
                         auto* code_write = llvm::BasicBlock::Create(context,
                                 "memory.code_write." + std::to_string(guest_pc), function);
                         auto* ordinary_store = llvm::BasicBlock::Create(context,
                                 "memory.store_continue." + std::to_string(guest_pc), function);
+                        builder.CreateCondBr(may_overlap_envelope,
+                                range_check_block, ordinary_store);
+
+                        builder.SetInsertPoint(range_check_block);
+                        auto* code_ranges = load_integer(builder, state, i8, pointer,
+                                offsetof(CpuState, translated_code_ranges));
+                        auto* code_range_count = load_integer(builder, state, i8, i64,
+                                offsetof(CpuState, translated_code_range_count));
+                        auto* may_modify_code = builder.CreateCall(range_check,
+                                {code_ranges, code_range_count, address, store_end});
                         builder.CreateCondBr(may_modify_code, code_write, ordinary_store);
 
                         builder.SetInsertPoint(code_write);
@@ -1542,6 +1658,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             if (found == impl_->cache.end()) {
                 auto decoded = impl_->decode_at(state, state.pc);
                 impl_->cache.emplace(state.pc, std::move(decoded));
+                impl_->translated_code_ranges_dirty = true;
             }
             if (impl_->trace_regions) {
                 std::fprintf(stderr,
@@ -1561,6 +1678,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             selected_region = impl_->find_region(state.pc, scheduler_block);
         }
         if (!selected_region) throw std::runtime_error("native region is not available");
+        impl_->refresh_translated_code_ranges(state);
 
         const auto input_pc = state.pc;
         const auto executed = [&] {
@@ -1639,6 +1757,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
             // FENCE.I invalidates instruction translations, not data reservations.
             impl_->cache.clear();
+            impl_->translated_code_ranges_dirty = true;
             impl_->clear_region("fence-i");
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             if (scheduler_block) break;
@@ -1699,6 +1818,7 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
         if (overlaps_translated_bytes || overlaps_fault_site) {
             invalidated_starts.insert(block_start);
             iterator = impl_->cache.erase(iterator);
+            impl_->translated_code_ranges_dirty = true;
             if (dbt_timing_enabled()) {
                 dbt_timing_stats().invalidated_blocks.fetch_add(1, std::memory_order_relaxed);
             }
@@ -1741,6 +1861,7 @@ void Rv64Dbt::invalidate_code_translations() {
     // Scheduler/cache maintenance is not a guest memory write and must not
     // spuriously invalidate a reservation established by LR.D/LR.W.
     impl_->cache.clear();
+    impl_->translated_code_ranges_dirty = true;
     impl_->clear_region("translation-invalidation");
 }
 
