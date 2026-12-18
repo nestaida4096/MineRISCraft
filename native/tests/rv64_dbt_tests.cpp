@@ -623,6 +623,58 @@ int main() try {
             "self-modifying code updated guest RAM bytes");
 
 
+    // Stores into gaps between decoded code ranges must not leave the JIT region.
+    // The direct jump makes both ends of the envelope known while the target data
+    // address remains between the two translated blocks.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00152023U);     // SW x1,0(x10)
+    emit(ram,4,0x3fc0006fU);     // JAL x0,+1020 -> base+1024
+    emit(ram,1024,0x00700113U);  // ADDI x2,x0,7
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=0x12345678U;
+    s.x[10]=base+512;
+    require(dbt.run(s,1)==1
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::BudgetExhausted),
+            "store into a gap between translated ranges stays in the generated region");
+    require(dbt.cached_blocks()==2,
+            "gap-store regression retains both decoded code blocks");
+
+    // Existing regions must observe blocks decoded later. First compile a region
+    // at a distant PC so the subsequent JALR block has a wide address envelope.
+    // Then compile a store/JALR region, translate its dynamic target, and rewrite
+    // that target. The old region must consult the refreshed range table and retire
+    // the stale target translation.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00152023U);      // SW x1,0(x10)
+    emit(ram,4,0x00010067U);      // JALR x0,x2,0
+    emit(ram,2048,0x00500293U);   // ADDI x5,x0,5
+    emit(ram,2052,0x0000006fU);   // JAL x0,0
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base+2048;
+    require(dbt.run(s,1)==1,"prewarm distant translated range");
+    s.pc=base;
+    s.x[1]=0x00700193U;           // ADDI x3,x0,7
+    s.x[10]=base+1024;
+    s.x[2]=base+3072;
+    require(dbt.run(s,1)==1
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::BudgetExhausted),
+            "initial dynamic-target store does not require invalidation");
+    s.pc=base+1024;
+    require(dbt.run(s,1)==1&&s.x[3]==7,
+            "dynamic JALR target is decoded and translated after the old region");
+    const auto blocks_with_dynamic_target=dbt.cached_blocks();
+    s.x[1]=0x00900193U;           // Replace target with ADDI x3,x0,9.
+    s.pc=base;
+    require(dbt.run(s,1)==1,"older store region executes after target translation");
+    require(dbt.cached_blocks()+1U==blocks_with_dynamic_target,
+            "older region observes and invalidates a dynamically added code range");
+    s.pc=base+1024;
+    require(dbt.run(s,1)==1&&s.x[3]==9,
+            "rewritten dynamic target is retranslated with the new instruction");
+
     // Ordinary RAM stores remain in the generated region while each store
     // still advances the shared LR/SC reservation epoch.
     dbt.invalidate_all();
