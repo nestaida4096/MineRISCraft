@@ -59,7 +59,7 @@ $listCode = $LASTEXITCODE
 $listText = $listOutput | Out-String
 $listOutput | Tee-Object -FilePath $logPath -Append
 if ($listCode -ne 0 -or $listText -match "Could not find executable" -or
-        $listText -match "Total Tests:\s*0") {
+        $listText -match "Total Tests:\s*0" -or $listText -match "No tests were found") {
     "TEST_INVENTORY_EXIT=$listCode" | Add-Content -Path $logPath
     Write-Host "TEST INVENTORY FAILED: missing test binaries, stale CMake files, or an empty TestRegex."
     Write-Host "For test-only mode, build the targets once without -TestOnly."
