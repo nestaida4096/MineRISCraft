@@ -100,7 +100,7 @@ list_code=$?
 set -e
 printf '%s\n' "$list_output" | tee -a "$log"
 if ((list_code != 0)) || grep -q "Could not find executable" <<<"$list_output" ||
-   grep -Eq "Total Tests:[[:space:]]*0" <<<"$list_output"; then
+   grep -Eqi "Total Tests:[[:space:]]*0|No tests were found" <<<"$list_output"; then
   echo "TEST_INVENTORY_EXIT=$list_code" | tee -a "$log"
   echo "TEST INVENTORY FAILED: missing test binaries, stale CMake files, or an empty regex." | tee -a "$log"
   echo "For test-only mode, build the targets once without --test-only." | tee -a "$log"
