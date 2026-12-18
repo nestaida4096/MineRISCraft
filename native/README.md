@@ -34,11 +34,13 @@ ctest --test-dir native/build -C Release -V -R rv64-dbt-jit-cold-regions
 This test executes one synthetic RV64 program that forces 35 new ORC regions to
 be materialized, with 16 basic blocks per region and a mixed 35-instruction
 body per block (32 ALU instructions, one store, one load, and one jump).
-It retires 19,600 guest instructions in one Rv64Dbt::run call. CTest sets
-the workload to O1, 16 blocks per region, and a 128-region cache to match the
-reported VM configuration. The verbose output includes region-build,
-optimization, ORC lookup, code-generation, linking, finalization, and
-invalidation timings.
+It retires 19,600 guest instructions in one Rv64Dbt::run call, then
+sends 544 non-overlapping external code-invalidation notifications and resumes
+through a cached region. CTest sets the workload to O1, 16 blocks per region,
+and a 128-region cache to match the reported VM configuration. The verbose
+output includes region-build, optimization, ORC lookup, code-generation,
+linking, finalization, and invalidation timings. The second timing sample
+isolates the 544-notification invalidation path from the cold JIT sample.
 
 This reproduces the cold multi-region JIT workload shape without Minecraft,
 Sedna, VM devices, or JNI. It is a controlled stress test, not an exact replay
