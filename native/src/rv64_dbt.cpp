@@ -2200,6 +2200,8 @@ void Rv64Dbt::invalidate_all() {
     // Public full invalidation is also the notification path for external RAM writes.
     if (impl_->ram_sync) {
         impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
+        impl_->observed_code_epoch =
+                impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
     }
     invalidate_code_translations();
 }
