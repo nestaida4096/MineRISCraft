@@ -238,9 +238,9 @@ MIPS results do not establish Linux or Minecraft workload performance.
   `rv64-dbt-lock-diagnostics` CTest intentionally creates concurrent calls on
   one DBT handle and concurrent DBT handles sharing one RAM allocation, so both
   mutex paths are exercised on Windows and Linux.
-- During a cold JIT build, the shared-RAM execution mutex is released after guest
-  instructions have been decoded and LLVM IR has been constructed. LLVM
-  optimization and ORC materialization then run without blocking other DBT
+- During a cold JIT build, the shared-RAM execution mutex is released immediately after reachable guest instructions have been decoded,
+  before LLVM IR construction, optimization, and ORC materialization. Those
+  compiler phases then run without blocking other DBT
   handles using the same RAM. A shared code-invalidation epoch is checked after
   reacquiring the mutex; if another handle invalidated guest code during JIT,
   the new ORC region and local decoded/compiled caches are discarded and the
