@@ -528,19 +528,40 @@ public:
         finish();
     }
 
+    // Pause accounts only for time actually spent owning the mutex. JIT work
+    // between pause()/resume() must not be charged to RAM lock hold duration.
+    void pause() {
+        if (!lock_.owns_lock()) return;
+        if (enabled_ && active_) {
+            held_duration_ += std::chrono::steady_clock::now() - acquired_;
+            active_ = false;
+        }
+        lock_.unlock();
+    }
+
+    void resume() {
+        if (!lock_.owns_lock()) lock_.lock();
+        if (enabled_ && !active_) {
+            acquired_ = std::chrono::steady_clock::now();
+            active_ = true;
+        }
+    }
+
     void finish() noexcept {
         if (finished_) return;
-        if (!enabled_) {
-            if (lock_.owns_lock()) lock_.unlock();
-            finished_ = true;
-            return;
+        if (lock_.owns_lock()) {
+            if (enabled_ && active_) {
+                held_duration_ += std::chrono::steady_clock::now() - acquired_;
+                active_ = false;
+            }
+            lock_.unlock();
         }
-        const auto hold_duration = std::chrono::steady_clock::now() - acquired_;
-        if (lock_.owns_lock()) lock_.unlock();
-        auto& stats = dbt_timing_stats();
-        dbt_timing_record_lock_duration(stats.ram_hold_ns, stats.ram_hold_max_ns,
-                stats.ram_hold_over_1s, stats.ram_hold_over_5s,
-                stats.ram_hold_over_10s, hold_duration);
+        if (enabled_) {
+            auto& stats = dbt_timing_stats();
+            dbt_timing_record_lock_duration(stats.ram_hold_ns, stats.ram_hold_max_ns,
+                    stats.ram_hold_over_1s, stats.ram_hold_over_5s,
+                    stats.ram_hold_over_10s, held_duration_);
+        }
         finished_ = true;
     }
 
@@ -550,7 +571,9 @@ public:
 private:
     bool enabled_;
     std::chrono::steady_clock::time_point acquired_;
+    std::chrono::steady_clock::duration held_duration_{};
     std::unique_lock<std::mutex>& lock_;
+    bool active_{true};
     bool finished_{false};
 };
 
@@ -952,7 +975,7 @@ struct Rv64Dbt::Impl {
     }
 
     bool rebuild_region(const CpuState& guest_state, std::uint64_t entry_pc, bool scheduler_block,
-            std::unique_lock<std::mutex>& ram_execution_lock) {
+            RamExecutionLockTiming& ram_lock_timing) {
         const auto code_epoch_before = ram_sync->code_epoch.load(std::memory_order_acquire);
         // Build a bounded reachable region. Large guest programs are split into
         // native regions instead of recompiling the entire cache.
@@ -1713,12 +1736,10 @@ struct Rv64Dbt::Impl {
         // and ORC materialization. The per-handle C API run mutex still protects
         // this Impl's cache/JIT state.
         struct RelockOnExit {
-            std::unique_lock<std::mutex>& lock;
-            ~RelockOnExit() {
-                if (!lock.owns_lock()) lock.lock();
-            }
-        } relock_on_exit{ram_execution_lock};
-        ram_execution_lock.unlock();
+            RamExecutionLockTiming& timing;
+            ~RelockOnExit() { timing.resume(); }
+        } relock_on_exit{ram_lock_timing};
+        ram_lock_timing.pause();
 
         llvm::LoopAnalysisManager loop_analyses;
         llvm::FunctionAnalysisManager function_analyses;
@@ -1809,7 +1830,7 @@ struct Rv64Dbt::Impl {
         // A concurrent guest code write increments code_epoch from its invalidation
         // path. If that happened while LLVM/ORC ran, discard the just-built code and
         // all local translations conservatively; the caller will decode and retry.
-        ram_execution_lock.lock();
+        ram_lock_timing.resume();
         if (ram_sync->code_epoch.load(std::memory_order_acquire) != code_epoch_before) {
             if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
             cache.clear();
@@ -1923,14 +1944,14 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             if (dbt_timing_enabled()) {
                 const auto timing_start = std::chrono::steady_clock::now();
                 const bool rebuilt = impl_->rebuild_region(
-                        state, state.pc, scheduler_block, ram_execution_lock);
+                        state, state.pc, scheduler_block, ram_lock_timing);
                 dbt_timing_add(dbt_timing_stats().rebuild_ns,
                         std::chrono::steady_clock::now() - timing_start);
                 dbt_timing_stats().rebuild_count.fetch_add(1, std::memory_order_relaxed);
                 if (!rebuilt) continue;
             } else {
                 if (!impl_->rebuild_region(
-                        state, state.pc, scheduler_block, ram_execution_lock)) continue;
+                        state, state.pc, scheduler_block, ram_lock_timing)) continue;
             }
             selected_region = impl_->find_region(state.pc, scheduler_block);
         }
