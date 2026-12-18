@@ -182,6 +182,12 @@ def main() -> int:
                 and "ram-lock-wait-max-ms" in native_core
                 and "ram_hold_over_10s" in native_core,
                 "Native shared-RAM mutex wait/hold and long-duration metrics are incomplete.")
+        require("ir-build-ms" in native_core
+                and "ir-basic-blocks" in native_core
+                and "ir-instructions" in native_core
+                and "orc-object-bytes" in native_core
+                and "orc_objects" in native_core,
+                "Cold JIT diagnostics must report IR size and emitted ORC object size.")
 
         require("code_epoch" in native_core
                 and "ram_lock_timing.pause()" in native_core

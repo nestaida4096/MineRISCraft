@@ -428,6 +428,11 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> ram_hold_over_10s{0};
     std::atomic<std::uint64_t> rebuild_ns{0};
     std::atomic<std::uint64_t> rebuild_count{0};
+    std::atomic<std::uint64_t> ir_build_ns{0};
+    std::atomic<std::uint64_t> ir_basic_blocks{0};
+    std::atomic<std::uint64_t> ir_instructions{0};
+    std::atomic<std::uint64_t> orc_object_bytes{0};
+    std::atomic<std::uint64_t> orc_objects{0};
     std::atomic<std::uint64_t> optimize_ns{0};
     std::atomic<std::uint64_t> orc_add_ns{0};
     std::atomic<std::uint64_t> orc_lookup_ns{0};
@@ -613,6 +618,11 @@ static void dbt_timing_report_if_due() {
     const auto ram_hold_10s = s.ram_hold_over_10s.exchange(0, std::memory_order_relaxed);
     const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
     const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
+    const auto ir_build = s.ir_build_ns.exchange(0, std::memory_order_relaxed);
+    const auto ir_blocks = s.ir_basic_blocks.exchange(0, std::memory_order_relaxed);
+    const auto ir_instructions = s.ir_instructions.exchange(0, std::memory_order_relaxed);
+    const auto object_bytes = s.orc_object_bytes.exchange(0, std::memory_order_relaxed);
+    const auto objects = s.orc_objects.exchange(0, std::memory_order_relaxed);
     const auto optimize = s.optimize_ns.exchange(0, std::memory_order_relaxed);
     const auto add = s.orc_add_ns.exchange(0, std::memory_order_relaxed);
     const auto lookup = s.orc_lookup_ns.exchange(0, std::memory_order_relaxed);
@@ -629,8 +639,10 @@ static void dbt_timing_report_if_due() {
             "ram-lock-wait-over-5s=%llu ram-lock-wait-over-10s=%llu "
             "ram-lock-hold-ms=%.3f ram-lock-hold-max-ms=%.3f "
             "ram-lock-hold-over-1s=%llu ram-lock-hold-over-5s=%llu "
-            "ram-lock-hold-over-10s=%llu region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
-            "orc-add-ms=%.3f orc-lookup-ms=%.3f "
+            "ram-lock-hold-over-10s=%llu region-build-ms=%.3f builds=%llu "
+            "ir-build-ms=%.3f ir-basic-blocks=%llu ir-instructions=%llu "
+            "optimize-ms=%.3f orc-add-ms=%.3f orc-lookup-ms=%.3f "
+            "orc-objects=%llu orc-object-bytes=%llu "
             "orc-codegen-ms=%.3f orc-link-ms=%.3f orc-finalize-ms=%.3f "
             "invalidate-ms=%.3f "
             "native-exec-ms=%.3f native-exec-calls=%llu "
@@ -646,7 +658,10 @@ static void dbt_timing_report_if_due() {
             static_cast<unsigned long long>(ram_hold_5s),
             static_cast<unsigned long long>(ram_hold_10s),
             rebuild / 1.0e6, static_cast<unsigned long long>(rebuilds),
-            optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
+            ir_build / 1.0e6, static_cast<unsigned long long>(ir_blocks),
+            static_cast<unsigned long long>(ir_instructions), optimize / 1.0e6,
+            add / 1.0e6, lookup / 1.0e6,
+            static_cast<unsigned long long>(objects), static_cast<unsigned long long>(object_bytes),
             codegen / 1.0e6, link / 1.0e6, finalize / 1.0e6,
             invalidation / 1.0e6, execute / 1.0e6,
             static_cast<unsigned long long>(executions),
@@ -765,6 +780,10 @@ struct Rv64Dbt::Impl {
                             std::unique_ptr<llvm::MemoryBuffer> object)
                             -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
                 if (measure_orc_phases) {
+                    dbt_timing_stats().orc_objects.fetch_add(1, std::memory_order_relaxed);
+                    dbt_timing_stats().orc_object_bytes.fetch_add(
+                            static_cast<std::uint64_t>(object->getBufferSize()),
+                            std::memory_order_relaxed);
                     const auto identifier = object->getBufferIdentifier().str();
                     constexpr char suffix[] = "-jitted-objectbuffer";
                     const std::string suffix_text(suffix, sizeof(suffix) - 1U);
@@ -1054,6 +1073,7 @@ struct Rv64Dbt::Impl {
         } relock_on_exit{ram_lock_timing};
         ram_lock_timing.pause();
 
+        const auto ir_build_started = std::chrono::steady_clock::now();
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
         auto module = std::make_unique<llvm::Module>("rv64_region", context);
@@ -1742,6 +1762,29 @@ struct Rv64Dbt::Impl {
                 builder.CreateSelect(ordinary_exit, budget_reason, default_reason));
         store_integer(builder, state, i8, i32, offsetof(CpuState, exit_reason), reason);
         builder.CreateRet(executed_total);
+
+        if (dbt_timing_enabled()) {
+            std::uint64_t basic_blocks = 0;
+            std::uint64_t instructions = 0;
+            for (const auto& ir_function : *module) {
+                for (const auto& ir_block : ir_function) {
+                    ++basic_blocks;
+                    instructions += static_cast<std::uint64_t>(ir_block.size());
+                }
+            }
+            dbt_timing_add(dbt_timing_stats().ir_build_ns,
+                    std::chrono::steady_clock::now() - ir_build_started);
+            dbt_timing_stats().ir_basic_blocks.fetch_add(basic_blocks, std::memory_order_relaxed);
+            dbt_timing_stats().ir_instructions.fetch_add(instructions, std::memory_order_relaxed);
+            if (trace_regions) {
+                std::fprintf(stderr,
+                        "[rv64-dbt] ir-region id=%llu guest-blocks=%zu ir-basic-blocks=%llu "
+                        "ir-instructions=%llu\n",
+                        static_cast<unsigned long long>(built_region_id), selected_blocks.size(),
+                        static_cast<unsigned long long>(basic_blocks),
+                        static_cast<unsigned long long>(instructions));
+            }
+        }
 
         llvm::LoopAnalysisManager loop_analyses;
         llvm::FunctionAnalysisManager function_analyses;
