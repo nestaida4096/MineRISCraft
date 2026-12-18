@@ -3,6 +3,8 @@
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ObjectTransformLayer.h>
+#include <llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/BasicBlock.h>
@@ -417,6 +419,10 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> optimize_ns{0};
     std::atomic<std::uint64_t> orc_add_ns{0};
     std::atomic<std::uint64_t> orc_lookup_ns{0};
+    std::atomic<std::uint64_t> orc_codegen_ns{0};
+    std::atomic<std::uint64_t> orc_link_ns{0};
+    std::atomic<std::uint64_t> orc_finalize_ns{0};
+    std::atomic<std::uint64_t> invalidation_ns{0};
     std::atomic<std::uint64_t> native_exec_ns{0};
     std::atomic<std::uint64_t> native_exec_count{0};
     std::atomic<std::uint64_t> external_invalidations{0};
@@ -506,6 +512,10 @@ static void dbt_timing_report_if_due() {
     const auto optimize = s.optimize_ns.exchange(0, std::memory_order_relaxed);
     const auto add = s.orc_add_ns.exchange(0, std::memory_order_relaxed);
     const auto lookup = s.orc_lookup_ns.exchange(0, std::memory_order_relaxed);
+    const auto codegen = s.orc_codegen_ns.exchange(0, std::memory_order_relaxed);
+    const auto link = s.orc_link_ns.exchange(0, std::memory_order_relaxed);
+    const auto finalize = s.orc_finalize_ns.exchange(0, std::memory_order_relaxed);
+    const auto invalidation = s.invalidation_ns.exchange(0, std::memory_order_relaxed);
     const auto execute = s.native_exec_ns.exchange(0, std::memory_order_relaxed);
     const auto executions = s.native_exec_count.exchange(0, std::memory_order_relaxed);
 
@@ -513,13 +523,16 @@ static void dbt_timing_report_if_due() {
             "[rv64-dbt-timing] calls=%llu ram-lock-wait-ms=%.3f "
             "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
             "orc-add-ms=%.3f orc-lookup-ms=%.3f "
+            "orc-codegen-ms=%.3f orc-link-ms=%.3f orc-finalize-ms=%.3f "
+            "invalidate-ms=%.3f "
             "native-exec-ms=%.3f native-exec-calls=%llu "
             "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
             "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
             static_cast<unsigned long long>(interval), ram / 1.0e6, rebuild / 1.0e6,
             static_cast<unsigned long long>(rebuilds),
             optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
-            execute / 1.0e6,
+            codegen / 1.0e6, link / 1.0e6, finalize / 1.0e6,
+            invalidation / 1.0e6, execute / 1.0e6,
             static_cast<unsigned long long>(executions),
             static_cast<unsigned long long>(invalidations),
             static_cast<unsigned long long>(invalidated_blocks),
@@ -570,6 +583,11 @@ struct Rv64Dbt::Impl {
     // cannot leave older regions with stale self-modifying-code guards.
     std::vector<std::uint64_t> translated_code_ranges;
     bool translated_code_ranges_dirty{true};
+    std::mutex orc_phase_mutex;
+    using OrcClock = std::chrono::steady_clock;
+    std::unordered_map<std::string, OrcClock::time_point> orc_codegen_started;
+    std::unordered_map<std::string, OrcClock::time_point> orc_object_ready;
+    std::unordered_map<std::string, OrcClock::time_point> orc_object_loaded;
     std::string triple;
     std::string dump_directory;
     std::shared_ptr<RamSync> ram_sync;
@@ -602,18 +620,107 @@ struct Rv64Dbt::Impl {
                 directory && *directory) {
             dump_directory = directory;
             std::filesystem::create_directories(dump_directory);
-            auto object_id = std::make_shared<std::uint64_t>(0);
-            const auto output_directory = dump_directory;
+        }
+
+        const bool measure_orc_phases = dbt_timing_enabled();
+        auto object_id = std::make_shared<std::uint64_t>(0);
+        const auto output_directory = dump_directory;
+        if (measure_orc_phases) {
+            jit->getIRTransformLayer().setTransform(
+                    [this](llvm::orc::ThreadSafeModule module,
+                            llvm::orc::MaterializationResponsibility& responsibility)
+                            -> llvm::Expected<llvm::orc::ThreadSafeModule> {
+                (void)responsibility;
+                const auto module_name = module.withModuleDo(
+                        [](llvm::Module& value) { return value.getModuleIdentifier(); });
+                if (module_name.rfind("rv64_region_", 0) == 0) {
+                    std::lock_guard<std::mutex> lock(orc_phase_mutex);
+                    orc_codegen_started[module_name] = OrcClock::now();
+                }
+                return std::move(module);
+            });
+        }
+
+        if (measure_orc_phases || !output_directory.empty()) {
             jit->getObjTransformLayer().setTransform(
-                    [object_id, output_directory](std::unique_ptr<llvm::MemoryBuffer> object) {
-                const auto path = output_directory + "/jit-" + std::to_string((*object_id)++) + ".o";
-                std::ofstream output(path, std::ios::binary);
-                if (output) {
-                    output.write(object->getBufferStart(),
-                            static_cast<std::streamsize>(object->getBufferSize()));
+                    [this, measure_orc_phases, object_id, output_directory](
+                            std::unique_ptr<llvm::MemoryBuffer> object)
+                            -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
+                if (measure_orc_phases) {
+                    const auto identifier = object->getBufferIdentifier().str();
+                    constexpr char suffix[] = "-jitted-objectbuffer";
+                    const std::string suffix_text(suffix, sizeof(suffix) - 1U);
+                    if (identifier.size() >= suffix_text.size()
+                            && identifier.compare(identifier.size() - suffix_text.size(),
+                                    suffix_text.size(), suffix_text) == 0) {
+                        const auto module_name = identifier.substr(
+                                0, identifier.size() - suffix_text.size());
+                        const auto now = OrcClock::now();
+                        std::lock_guard<std::mutex> lock(orc_phase_mutex);
+                        const auto started = orc_codegen_started.find(module_name);
+                        if (started != orc_codegen_started.end()) {
+                            dbt_timing_add(dbt_timing_stats().orc_codegen_ns,
+                                    now - started->second);
+                            orc_codegen_started.erase(started);
+                        }
+                        orc_object_ready[module_name] = now;
+                    }
+                }
+
+                if (!output_directory.empty()) {
+                    const auto path = output_directory + "/jit-"
+                            + std::to_string((*object_id)++) + ".o";
+                    std::ofstream output(path, std::ios::binary);
+                    if (output) {
+                        output.write(object->getBufferStart(),
+                                static_cast<std::streamsize>(object->getBufferSize()));
+                    }
                 }
                 return std::move(object);
             });
+        }
+
+        if (measure_orc_phases) {
+            if (auto* linking = llvm::dyn_cast<llvm::orc::RTDyldObjectLinkingLayer>(
+                        &jit->getObjLinkingLayer())) {
+                auto region_symbol = [](llvm::orc::MaterializationResponsibility& responsibility) {
+                    for (const auto& item : responsibility.getSymbols()) {
+                        const auto name = (*item.first).str();
+                        if (name.rfind("rv64_region_", 0) == 0) return name;
+                    }
+                    return std::string{};
+                };
+                linking->setNotifyLoaded(
+                        [this, region_symbol](llvm::orc::MaterializationResponsibility& responsibility,
+                                const llvm::object::ObjectFile&,
+                                const llvm::RuntimeDyld::LoadedObjectInfo&) {
+                    const auto name = region_symbol(responsibility);
+                    if (name.empty()) return;
+                    const auto now = OrcClock::now();
+                    std::lock_guard<std::mutex> lock(orc_phase_mutex);
+                    const auto started = orc_object_ready.find(name);
+                    if (started != orc_object_ready.end()) {
+                        dbt_timing_add(dbt_timing_stats().orc_link_ns,
+                                now - started->second);
+                        orc_object_ready.erase(started);
+                    }
+                    orc_object_loaded[name] = now;
+                });
+                linking->setNotifyEmitted(
+                        [this, region_symbol](llvm::orc::MaterializationResponsibility& responsibility,
+                                std::unique_ptr<llvm::MemoryBuffer>) {
+                    const auto name = region_symbol(responsibility);
+                    if (name.empty()) return;
+                    const auto now = OrcClock::now();
+                    std::lock_guard<std::mutex> lock(orc_phase_mutex);
+                    const auto loaded = orc_object_loaded.find(name);
+                    if (loaded != orc_object_loaded.end()) {
+                        dbt_timing_add(dbt_timing_stats().orc_finalize_ns,
+                                now - loaded->second);
+                        orc_object_loaded.erase(loaded);
+                    }
+                });
+            }
         }
     }
 
@@ -827,6 +934,7 @@ struct Rv64Dbt::Impl {
         auto* function_type = llvm::FunctionType::get(i64, {pointer, i64}, false);
         const auto built_region_id = region_id++;
         const auto function_name = "rv64_region_" + std::to_string(built_region_id);
+        module->setModuleIdentifier(function_name);
         auto* function = llvm::Function::Create(
                 function_type, llvm::Function::ExternalLinkage, function_name, module.get());
         auto argument = function->arg_begin();
@@ -1806,6 +1914,9 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
 void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
         bool invalidate_reservations) {
     if (!size) return;
+    const bool measure_invalidation = dbt_timing_enabled();
+    const auto invalidation_start = measure_invalidation
+            ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (invalidate_reservations && dbt_timing_enabled()) {
         dbt_timing_stats().external_invalidations.fetch_add(1, std::memory_order_relaxed);
     }
@@ -1861,18 +1972,20 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     // Retire only regions that contain a block affected by this write.
     const auto invalidated_block_count = invalidated_starts.size();
     std::size_t discarded_regions = 0;
-    for (auto iterator = impl_->regions.begin(); iterator != impl_->regions.end();) {
-        const auto& starts = (*iterator)->block_starts;
-        const bool affected = std::any_of(starts.begin(), starts.end(),
-                [&](std::uint64_t start) { return invalidated_starts.contains(start); });
-        if (affected) {
-            if (dbt_timing_enabled()) {
-                dbt_timing_stats().invalidated_regions.fetch_add(1, std::memory_order_relaxed);
+    if (!invalidated_starts.empty()) {
+        for (auto iterator = impl_->regions.begin(); iterator != impl_->regions.end();) {
+            const auto& starts = (*iterator)->block_starts;
+            const bool affected = std::any_of(starts.begin(), starts.end(),
+                    [&](std::uint64_t start) { return invalidated_starts.contains(start); });
+            if (affected) {
+                if (dbt_timing_enabled()) {
+                    dbt_timing_stats().invalidated_regions.fetch_add(1, std::memory_order_relaxed);
+                }
+                iterator = impl_->discard_region(iterator, "range-invalidation");
+                ++discarded_regions;
+            } else {
+                ++iterator;
             }
-            iterator = impl_->discard_region(iterator, "range-invalidation");
-            ++discarded_regions;
-        } else {
-            ++iterator;
         }
     }
     if (impl_->trace_regions) {
@@ -1884,6 +1997,10 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
                 static_cast<unsigned long long>(end),
                 static_cast<unsigned long long>(size), cached_blocks_before,
                 invalidated_block_count, cached_regions_before, discarded_regions);
+    }
+    if (measure_invalidation) {
+        dbt_timing_add(dbt_timing_stats().invalidation_ns,
+                std::chrono::steady_clock::now() - invalidation_start);
     }
 }
 
