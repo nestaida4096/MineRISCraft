@@ -628,7 +628,7 @@ struct Rv64Dbt::Impl {
                         ? block.fault_pc - begin : 0U;
                 const auto fault_length = fault_span > std::numeric_limits<std::uint64_t>::max() - 4U
                         ? std::numeric_limits<std::uint64_t>::max() : fault_span + 4U;
-                const auto length = block.fault
+                const auto length = (block.fault || block.interpreter_required)
                         ? (block.fault_pc >= begin ? fault_length : 0U)
                         : block.byte_size;
                 if (!length) continue;
@@ -1842,7 +1842,7 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
                 ? std::numeric_limits<std::uint64_t>::max() : fault_pc + 4U;
         // Fault blocks retain up to four bytes at the fault site for decode retry.
         // Match that complete protected range, not only its first byte.
-        const bool overlaps_fault_site = block.fault
+        const bool overlaps_fault_site = (block.fault || block.interpreter_required)
                 && address < fault_end && fault_pc < end;
         if (overlaps_translated_bytes || overlaps_fault_site) {
             invalidated_starts.insert(block_start);
