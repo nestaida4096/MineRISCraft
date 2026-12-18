@@ -701,7 +701,6 @@ struct Rv64Dbt::Impl {
         std::unordered_set<std::uint64_t> selected_blocks;
         std::deque<std::uint64_t> pending{entry_pc};
         std::size_t jalr_blocks_seen = 0;
-        std::size_t jalr_cached_candidates = 0;
         while (!pending.empty() && selected_blocks.size()
                 < (scheduler_block ? std::size_t{1} : max_region_blocks)) {
             const auto guest_pc = pending.front();
@@ -751,10 +750,10 @@ struct Rv64Dbt::Impl {
             std::sort(ordered.begin(), ordered.end());
             std::fprintf(stderr,
                     "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu "
-                    "jalr-blocks-seen=%zu jalr-cache-candidates=%zu selected-blocks=%zu\n",
+                    "jalr-blocks-seen=%zu selected-blocks=%zu\n",
                     static_cast<unsigned long long>(region_id),
                     static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size(),
-                    jalr_blocks_seen, jalr_cached_candidates, ordered.size());
+                    jalr_blocks_seen, ordered.size());
             for (const auto guest_pc : ordered) {
                 std::fprintf(stderr, "[rv64-dbt]   block=0x%016llx\n",
                         static_cast<unsigned long long>(guest_pc));
