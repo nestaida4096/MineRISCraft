@@ -1,6 +1,7 @@
 #include "mineriscraft/rv64_dbt.hpp"
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -28,6 +29,12 @@ std::uint32_t enc_i(unsigned imm, unsigned rs1, unsigned funct3, unsigned rd, un
 std::uint32_t enc_r(unsigned funct7, unsigned rs2, unsigned rs1, unsigned funct3, unsigned rd) {
     return (funct7 << 25U) | (rs2 << 20U) | (rs1 << 15U) | (funct3 << 12U) | (rd << 7U) | 0x33U;
 }
+std::uint32_t enc_s(int imm, unsigned rs1, unsigned rs2, unsigned funct3) {
+    const auto u = static_cast<std::uint32_t>(imm) & 0xfffU;
+    return (((u >> 5U) & 0x7fU) << 25U) | (rs2 << 20U) | (rs1 << 15U)
+            | (funct3 << 12U) | ((u & 0x1fU) << 7U) | 0x23U;
+}
+
 std::uint32_t enc_b(int imm, unsigned rs2, unsigned rs1, unsigned funct3) {
     const auto u = static_cast<std::uint32_t>(imm) & 0x1fffU;
     return (((u >> 12U) & 1U) << 31U) | (((u >> 5U) & 0x3fU) << 25U) |
@@ -83,6 +90,19 @@ void build_mixed(std::vector<std::uint8_t>& ram) {
         enc_b(-60, 0, 31, 1)                       // bne x31,x0,-60
     };
     for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i) put32(ram, i * 4, code[i]);
+}
+
+void build_memory(std::vector<std::uint8_t>& ram) {
+    const std::uint32_t code[] = {
+        enc_i(1, 1, 0, 1),             // ADDI x1,x1,1
+        enc_s(0, 10, 1, 3),            // SD x1,0(x10)
+        enc_i(0, 10, 3, 2, 0x03),      // LD x2,0(x10)
+        enc_i(1, 3, 0, 3),             // ADDI x3,x3,1
+        enc_i(0xfff, 31, 0, 31),       // ADDI x31,x31,-1
+        enc_b(-20, 0, 31, 1)           // BNE x31,x0,loop
+    };
+    for (std::size_t i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+        put32(ram, i * 4U, code[i]);
 }
 
 void build_region(std::vector<std::uint8_t>& ram) {
@@ -489,6 +509,7 @@ int main(int argc, char** argv) try {
     const bool compressed = mode == "--compressed";
     const bool trace = mode == "--trace";
     const bool region = mode == "--region";
+    const bool memory = mode == "--memory";
     const bool m_extension = mode == "--m";
     const bool m_multiply = mode == "--m-mul";
     const bool m_multiply_paired = mode == "--m-mul-paired";
@@ -498,11 +519,12 @@ int main(int argc, char** argv) try {
     const bool m_div = mode == "--m-div";
     const bool m_rem = mode == "--m-rem";
     const bool any_m = m_extension || m_multiply || m_multiply_paired || m_multiply_separate || m_divrem || m_divrem_paired || m_div || m_rem;
-    if (mode != "--integer" && !mixed && !compressed && !trace && !region && !any_m)
-        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --m, --m-mul, --m-mul-paired, --m-mul-separate, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
+    if (mode != "--integer" && !mixed && !compressed && !trace && !region && !memory && !any_m)
+        throw std::invalid_argument("mode must be --integer, --compressed, --mixed, --trace, --region, --memory, --m, --m-mul, --m-mul-paired, --m-mul-separate, --m-divrem, --m-divrem-paired, --m-div, or --m-rem");
     if (!warm || !measure || !requested_batch) throw std::invalid_argument("counts must be positive");
     std::uint64_t block_size = 4;
     if (region) block_size = 5;
+    if (memory) block_size = 6;
     if (trace) block_size = 256;
     if (mixed) block_size = 16;
     if (m_div || m_rem) block_size = 6;
@@ -538,6 +560,8 @@ int main(int argc, char** argv) try {
         build_mixed(ram);
     } else if (region) {
         build_region(ram);
+    } else if (memory) {
+        build_memory(ram);
     } else if (trace) {
         for (std::size_t i = 0; i < 255; ++i) put32(ram, i * 4, 0x00108093U);
         put32(ram, 255 * 4, 0xc05ff06fU); // JAL x0,-1020
@@ -556,6 +580,9 @@ int main(int argc, char** argv) try {
     if (any_m) {
         initialize_m_inputs(state);
         state.x[18] = (warm + measure) / block_size;
+    } else if (memory) {
+        state.x[10] = base + 256;
+        state.x[31] = (warm + measure) / block_size;
     } else if (mixed) state.x[31] = (warm + measure) / block_size;
     else if (region) state.x[31] = warm / block_size;
 
@@ -612,6 +639,15 @@ int main(int argc, char** argv) try {
     } else if (region) {
         expected.x[31] = warm / block_size;
         reference_region(expected, total / block_size);
+    } else if (memory) {
+        const auto loops = total / block_size;
+        expected.x[1] = loops;
+        expected.x[2] = loops;
+        expected.x[3] = loops;
+        expected.x[10] = base + 256;
+        expected.x[31] = 0;
+        // The final BNE is not taken after x31 reaches zero.
+        expected.pc = base + 24;
     } else {
         const auto loops = total / block_size;
         expected.x[1] = loops * (trace ? 255ULL : 1ULL);
@@ -621,17 +657,49 @@ int main(int argc, char** argv) try {
 
     bool state_ok = retired == measure && state.pc == expected.pc && state.x[0] == 0;
     for (unsigned i = 1; i < 32; ++i) state_ok = state_ok && state.x[i] == expected.x[i];
-    if (!state_ok) throw std::runtime_error("CPU state validation failed against independent reference");
+    if (memory) {
+        std::uint64_t stored = 0;
+        for (unsigned byte = 0; byte < 8; ++byte)
+            stored |= std::uint64_t(ram[256 + byte]) << (byte * 8U);
+        state_ok = state_ok && stored == (total / block_size);
+    }
+    if (!state_ok) {
+        std::cerr << "state-mismatch: pc=0x" << std::hex << state.pc
+                  << " expectedPc=0x" << expected.pc << std::dec << '\\n';
+        for (unsigned i = 1; i < 32; ++i) {
+            if (state.x[i] != expected.x[i]) {
+                std::cerr << "state-mismatch: x" << i << "=" << state.x[i]
+                          << " expected=" << expected.x[i] << '\\n';
+            }
+        }
+        if (memory) {
+            std::uint64_t stored = 0;
+            for (unsigned byte = 0; byte < 8; ++byte)
+                stored |= std::uint64_t(ram[256 + byte]) << (byte * 8U);
+            std::cerr << "state-mismatch: memory[0x100]=" << stored
+                      << " expected=" << (total / block_size) << '\\n';
+        }
+        throw std::runtime_error("CPU state validation failed against independent reference");
+    }
 
     std::cout << "MineRISCraft RV64 ORC DBT benchmark\n"
               << "hostTriple=" << dbt.host_triple()
-              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply_paired ? "rv64m-paired-multiply-high-low" : (m_multiply_separate ? "rv64m-separate-multiply-high-low" : (m_multiply ? "rv64m-multiply" : (m_divrem_paired ? "rv64m-paired-divide-remainder" : (m_divrem ? "rv64m-divide-remainder" : (m_div ? "rv64m-division" : (m_rem ? "rv64m-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (trace ? "linear-alu-trace" : "integer-loop"))))))))))))
+              << "\nworkload=" << (m_extension ? "rv64m-multiply-divide-remainder" : (m_multiply_paired ? "rv64m-paired-multiply-high-low" : (m_multiply_separate ? "rv64m-separate-multiply-high-low" : (m_multiply ? "rv64m-multiply" : (m_divrem_paired ? "rv64m-paired-divide-remainder" : (m_divrem ? "rv64m-divide-remainder" : (m_div ? "rv64m-division" : (m_rem ? "rv64m-remainder" : (compressed ? "rv64c-compressed-integer-loop" : (mixed ? "mixed-dependent-alu-branch" : (region ? "multi-block-ssa-diamond-loop" : (memory ? "load-store-memory-loop" : (trace ? "linear-alu-trace" : "integer-loop")))))))))))))
               << "\nwarmupInstructions=" << warm << "\nmeasuredInstructions=" << retired
               << "\nbatchInstructions=" << batch << "\nblockInstructions=" << block_size
               << "\nelapsedMs=" << std::fixed << std::setprecision(3) << seconds * 1000
               << "\nmips=" << mips << "\npc=0x" << std::hex << state.pc
               << " expectedPc=0x" << expected.pc << std::dec
-              << "\ncachedBlocks=" << dbt.cached_blocks() << "\nvalidation=PASS\n";
+              << "\ncachedBlocks=" << dbt.cached_blocks()
+              << "\ncachedRegions=" << dbt.cached_region_count()
+              << "\nregionBuilds=" << dbt.region_build_count()
+              << "\noptimizationLevel=" << (std::getenv("MINE_RV64_DBT_OPT_LEVEL")
+                      ? std::getenv("MINE_RV64_DBT_OPT_LEVEL") : "O1")
+              << "\nregionBlockLimit=" << (std::getenv("MINE_RV64_DBT_REGION_BLOCKS")
+                      ? std::getenv("MINE_RV64_DBT_REGION_BLOCKS") : "16")
+              << "\nmaxCachedRegions=" << (std::getenv("MINE_RV64_DBT_MAX_CACHED_REGIONS")
+                      ? std::getenv("MINE_RV64_DBT_MAX_CACHED_REGIONS") : "16")
+              << "\nvalidation=PASS\n";
     for (unsigned i = 1; i < 32; ++i) {
         if (state.x[i] != 0 || expected.x[i] != 0)
             std::cout << "x" << i << "=" << state.x[i] << " expectedX" << i << "=" << expected.x[i] << "\n";

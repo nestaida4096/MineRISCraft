@@ -22,6 +22,7 @@
 #include <llvm/Support/TargetSelect.h>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstdio>
 #include <atomic>
@@ -404,6 +405,127 @@ void store_integer(llvm::IRBuilder<>& builder, llvm::Value* state,
     builder.CreateStore(value, builder.CreateBitCast(
             address, llvm::PointerType::getUnqual(builder.getContext())));
 }
+
+// Opt-in timing diagnostics. Disabled unless MINE_RV64_DBT_TIMING=1.
+struct DbtTimingStats {
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<std::uint64_t> ram_wait_ns{0};
+    std::atomic<std::uint64_t> rebuild_ns{0};
+    std::atomic<std::uint64_t> rebuild_count{0};
+    std::atomic<std::uint64_t> optimize_ns{0};
+    std::atomic<std::uint64_t> orc_add_ns{0};
+    std::atomic<std::uint64_t> orc_lookup_ns{0};
+    std::atomic<std::uint64_t> native_exec_ns{0};
+    std::atomic<std::uint64_t> native_exec_count{0};
+    std::atomic<std::uint64_t> external_invalidations{0};
+    std::atomic<std::uint64_t> invalidated_blocks{0};
+    std::atomic<std::uint64_t> invalidated_regions{0};
+    std::atomic<std::uint64_t> region_hits{0};
+    std::atomic<std::uint64_t> region_misses{0};
+    std::atomic<std::uint64_t> region_evictions{0};
+};
+
+static std::size_t configured_size(const char* name, std::size_t fallback,
+        std::size_t minimum, std::size_t maximum) {
+    const char* value = std::getenv(name);
+    if (!value || !*value) return fallback;
+    char* end = nullptr;
+    const auto parsed = std::strtoull(value, &end, 10);
+    if (!end || *end != '\0' || parsed < minimum || parsed > maximum) {
+        throw std::invalid_argument(std::string("Invalid ") + name
+                + ": expected " + std::to_string(minimum) + ".." + std::to_string(maximum));
+    }
+    return static_cast<std::size_t>(parsed);
+}
+
+static std::string configured_optimization_level_name() {
+    const char* value = std::getenv("MINE_RV64_DBT_OPT_LEVEL");
+    const std::string level = value && *value ? value : "O1";
+    if (level != "O0" && level != "O1" && level != "O2" && level != "O3") {
+        throw std::invalid_argument("MINE_RV64_DBT_OPT_LEVEL must be O0, O1, O2, or O3");
+    }
+    return level;
+}
+
+static llvm::OptimizationLevel optimization_level_for(const std::string& level) {
+    if (level == "O0") return llvm::OptimizationLevel::O0;
+    if (level == "O1") return llvm::OptimizationLevel::O1;
+    if (level == "O2") return llvm::OptimizationLevel::O2;
+    return llvm::OptimizationLevel::O3;
+}
+
+static bool dbt_timing_enabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("MINE_RV64_DBT_TIMING");
+        return value && value[0] != '\0' && value[0] != '0';
+    }();
+    return enabled;
+}
+
+static DbtTimingStats& dbt_timing_stats() {
+    static DbtTimingStats stats;
+    return stats;
+}
+
+static void dbt_timing_add(std::atomic<std::uint64_t>& target,
+        std::chrono::steady_clock::duration duration) {
+    target.fetch_add(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()),
+            std::memory_order_relaxed);
+}
+
+static std::uint64_t dbt_timing_report_interval() {
+    static const std::uint64_t interval = [] {
+        const char* value = std::getenv("MINE_RV64_DBT_TIMING_INTERVAL");
+        if (!value || !*value) return std::uint64_t{1};
+        char* end = nullptr;
+        const auto parsed = std::strtoull(value, &end, 10);
+        return end && *end == '\0' && parsed >= 1 && parsed <= 4096
+                ? static_cast<std::uint64_t>(parsed) : std::uint64_t{1};
+    }();
+    return interval;
+}
+
+static void dbt_timing_report_if_due() {
+    auto& s = dbt_timing_stats();
+    const auto call = s.calls.fetch_add(1, std::memory_order_relaxed) + 1;
+    const auto interval = dbt_timing_report_interval();
+    if ((call % interval) != 0) return;
+
+    const auto invalidations = s.external_invalidations.exchange(0, std::memory_order_relaxed);
+    const auto invalidated_blocks = s.invalidated_blocks.exchange(0, std::memory_order_relaxed);
+    const auto invalidated_regions = s.invalidated_regions.exchange(0, std::memory_order_relaxed);
+    const auto region_hits = s.region_hits.exchange(0, std::memory_order_relaxed);
+    const auto region_misses = s.region_misses.exchange(0, std::memory_order_relaxed);
+    const auto region_evictions = s.region_evictions.exchange(0, std::memory_order_relaxed);
+    const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto rebuild = s.rebuild_ns.exchange(0, std::memory_order_relaxed);
+    const auto rebuilds = s.rebuild_count.exchange(0, std::memory_order_relaxed);
+    const auto optimize = s.optimize_ns.exchange(0, std::memory_order_relaxed);
+    const auto add = s.orc_add_ns.exchange(0, std::memory_order_relaxed);
+    const auto lookup = s.orc_lookup_ns.exchange(0, std::memory_order_relaxed);
+    const auto execute = s.native_exec_ns.exchange(0, std::memory_order_relaxed);
+    const auto executions = s.native_exec_count.exchange(0, std::memory_order_relaxed);
+
+    std::fprintf(stderr,
+            "[rv64-dbt-timing] calls=%llu ram-lock-wait-ms=%.3f "
+            "region-build-ms=%.3f builds=%llu optimize-ms=%.3f "
+            "orc-add-ms=%.3f orc-lookup-ms=%.3f "
+            "native-exec-ms=%.3f native-exec-calls=%llu "
+            "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
+            "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
+            static_cast<unsigned long long>(interval), ram / 1.0e6, rebuild / 1.0e6,
+            static_cast<unsigned long long>(rebuilds),
+            optimize / 1.0e6, add / 1.0e6, lookup / 1.0e6,
+            execute / 1.0e6,
+            static_cast<unsigned long long>(executions),
+            static_cast<unsigned long long>(invalidations),
+            static_cast<unsigned long long>(invalidated_blocks),
+            static_cast<unsigned long long>(invalidated_regions),
+            static_cast<unsigned long long>(region_hits),
+            static_cast<unsigned long long>(region_misses),
+            static_cast<unsigned long long>(region_evictions));
+}
 } // namespace
 
 struct Rv64Dbt::Impl {
@@ -430,10 +552,14 @@ struct Rv64Dbt::Impl {
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
-    static constexpr std::size_t max_region_blocks = 128;
-    // Retain distinct budget-resume entry points without allowing ORC code to grow
-    // without bound. Hot loops with a small number of instruction phases stay resident.
-    static constexpr std::size_t max_cached_regions = 16;
+    const std::size_t max_region_blocks{
+            configured_size("MINE_RV64_DBT_REGION_BLOCKS", 16, 1, 256)};
+    // Bound retained ORC code while allowing benchmark runs to compare LRU capacities.
+    const std::size_t max_cached_regions{
+            configured_size("MINE_RV64_DBT_MAX_CACHED_REGIONS", 16, 1, 1024)};
+    const std::string optimization_level_name{configured_optimization_level_name()};
+    const llvm::OptimizationLevel optimization_level{
+            optimization_level_for(optimization_level_name)};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
     std::string triple;
     std::string dump_directory;
@@ -457,6 +583,11 @@ struct Rv64Dbt::Impl {
         }
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
+        if (dbt_timing_enabled() || trace_regions) {
+            std::fprintf(stderr,
+                    "[rv64-dbt-config] opt=%s region-blocks=%zu max-cached-regions=%zu\n",
+                    optimization_level_name.c_str(), max_region_blocks, max_cached_regions);
+        }
 
         if (const auto* directory = std::getenv("MINE_RV64_DBT_DUMP_DIR");
                 directory && *directory) {
@@ -482,6 +613,9 @@ struct Rv64Dbt::Impl {
             if (candidate->scheduler_block == scheduler_block
                     && candidate->block_starts.contains(pc)) {
                 candidate->last_used = ++region_use_clock;
+                if (dbt_timing_enabled()) {
+                    dbt_timing_stats().region_hits.fetch_add(1, std::memory_order_relaxed);
+                }
                 if (trace_regions) {
                     std::fprintf(stderr,
                             "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\n",
@@ -495,8 +629,12 @@ struct Rv64Dbt::Impl {
         return nullptr;
     }
 
-    void discard_region(std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
+    std::vector<std::unique_ptr<CompiledRegion>>::iterator discard_region(
+            std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
             const char* reason) {
+        if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
+            dbt_timing_stats().region_evictions.fetch_add(1, std::memory_order_relaxed);
+        }
         if (trace_regions) {
             std::fprintf(stderr,
                     "[rv64-dbt] region-discard id=%llu reason=%s blocks=%zu cached-before=%zu\n",
@@ -508,12 +646,12 @@ struct Rv64Dbt::Impl {
                 llvm::consumeError(std::move(error));
             }
         }
-        regions.erase(item);
+        return regions.erase(item);
     }
 
-    Block decode(const CpuState& state) const {
+    Block decode_at(const CpuState& state, std::uint64_t start_pc) const {
         Block block;
-        auto pc = state.pc;
+        auto pc = start_pc;
         while (block.instructions.size() < Rv64Dbt::max_block_instructions) {
             if (pc & 1U) { block.fault=true; block.fault_pc=pc; block.fault_value=pc; block.exception_cause=0; break; }
             std::uint16_t half=0;
@@ -553,11 +691,11 @@ struct Rv64Dbt::Impl {
             if(op==0x2fU||op==0x63U||op==0x6fU||op==0x67U||op==0x73U
                     ||(op==0x0fU&&((((ins>>12)&7U)==0U)||(((ins>>12)&7U)==1U)))) break;
         }
-        block.byte_size=pc-state.pc;
+        block.byte_size=pc-start_pc;
         return block;
     }
 
-    void rebuild_region(std::uint64_t entry_pc, bool scheduler_block) {
+    void rebuild_region(const CpuState& guest_state, std::uint64_t entry_pc, bool scheduler_block) {
         // Build a bounded reachable region. Large guest programs are split into
         // native regions instead of recompiling the entire cache.
         std::unordered_set<std::uint64_t> selected_blocks;
@@ -566,9 +704,15 @@ struct Rv64Dbt::Impl {
                 < (scheduler_block ? std::size_t{1} : max_region_blocks)) {
             const auto guest_pc = pending.front();
             pending.pop_front();
-            const auto found = cache.find(guest_pc);
-            if (found == cache.end() || !selected_blocks.insert(guest_pc).second) {
+            if (!selected_blocks.insert(guest_pc).second) {
                 continue;
+            }
+            auto found = cache.find(guest_pc);
+            if (found == cache.end()) {
+                // Decode reachable successors during region construction so ordinary
+                // control flow does not require a separate LLVM compilation per block.
+                // Scheduler mode still selects only its current block (limit = 1).
+                found = cache.emplace(guest_pc, decode_at(guest_state, guest_pc)).first;
             }
             const auto& decoded = found->second;
             if (decoded.fault || decoded.instructions.empty()) {
@@ -829,35 +973,28 @@ struct Rv64Dbt::Impl {
                     builder.SetInsertPoint(access);
 
                     llvm::Value* value = nullptr;
+                    const unsigned bits = width * 8U;
+                    auto* memory_type = llvm::IntegerType::get(context, bits);
+                    auto* memory_address = builder.CreateInBoundsGEP(i8, ram_pointer, offset);
                     if (is_load) {
-                        llvm::Value* assembled = ci(0);
-                        for (unsigned byte = 0; byte < width; ++byte) {
-                            auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
-                                    builder.CreateAdd(offset, ci(byte)));
-                            auto* loaded = builder.CreateLoad(i8, byte_address);
-                            loaded->setAlignment(llvm::Align(1));
-                            llvm::Value* extended = builder.CreateZExt(loaded, i64);
-                            if (byte != 0) extended = builder.CreateShl(extended, ci(byte * 8U));
-                            assembled = builder.CreateOr(assembled, extended);
-                        }
-                        const unsigned bits = width * 8U;
+                        // Alignment has already been checked architecturally. A single
+                        // width-specific host load replaces the previous byte loop while
+                        // retaining alignment=1 for the guest RAM mapping.
+                        auto* loaded = builder.CreateLoad(memory_type, memory_address);
+                        loaded->setAlignment(llvm::Align(1));
                         if (sign_extend && bits < 64U) {
-                            auto* narrow = builder.CreateTrunc(assembled,
-                                    llvm::IntegerType::get(context, bits));
-                            value = builder.CreateSExt(narrow, i64);
+                            value = builder.CreateSExt(loaded, i64);
+                        } else if (bits < 64U) {
+                            value = builder.CreateZExt(loaded, i64);
                         } else {
-                            value = assembled;
+                            value = loaded;
                         }
                         store_register(builder, rd, value);
                     } else {
-                        for (unsigned byte = 0; byte < width; ++byte) {
-                            auto* shifted = byte == 0 ? rhs : builder.CreateLShr(rhs, ci(byte * 8U));
-                            auto* stored = builder.CreateTrunc(shifted, i8);
-                            auto* byte_address = builder.CreateInBoundsGEP(i8, ram_pointer,
-                                    builder.CreateAdd(offset, ci(byte)));
-                            auto* destination = builder.CreateStore(stored, byte_address);
-                            destination->setAlignment(llvm::Align(1));
-                        }
+                        llvm::Value* stored = rhs;
+                        if (bits < 64U) stored = builder.CreateTrunc(rhs, memory_type);
+                        auto* destination = builder.CreateStore(stored, memory_address);
+                        destination->setAlignment(llvm::Align(1));
                         // Every guest store invalidates LR/SC reservations through
                         // the shared epoch, but ordinary data stores stay inside JIT.
                         auto* epoch_pointer = load_integer(builder, state, i8, pointer,
@@ -1249,8 +1386,15 @@ struct Rv64Dbt::Impl {
                 output.flush();
             }
         }
-        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
-        pipeline.run(*module, module_analyses);
+        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(optimization_level);
+        if (dbt_timing_enabled()) {
+            const auto timing_start = std::chrono::steady_clock::now();
+            pipeline.run(*module, module_analyses);
+            dbt_timing_add(dbt_timing_stats().optimize_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+        } else {
+            pipeline.run(*module, module_analyses);
+        }
         if (!dump_directory.empty()) {
             std::error_code error;
             llvm::raw_fd_ostream output(dump_directory + "/" + function_name + ".opt.ll", error);
@@ -1262,11 +1406,32 @@ struct Rv64Dbt::Impl {
 
         llvm::orc::ThreadSafeContext thread_safe_context(std::move(context_owner));
         auto tracker = jit->getMainJITDylib().createResourceTracker();
-        if (auto error = jit->addIRModule(tracker,
+        bool add_failed = false;
+        if (dbt_timing_enabled()) {
+            const auto timing_start = std::chrono::steady_clock::now();
+            auto error = jit->addIRModule(tracker,
+                    llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)));
+            dbt_timing_add(dbt_timing_stats().orc_add_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+            if (error) {
+                add_failed = true;
+                throw std::runtime_error("ORC add region module failed: " + error_text(std::move(error)));
+            }
+        } else if (auto error = jit->addIRModule(tracker,
                 llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)))) {
             throw std::runtime_error("ORC add region module failed: " + error_text(std::move(error)));
         }
-        auto symbol = jit->lookup(function_name);
+        if (add_failed) {
+            throw std::runtime_error("ORC add region module failed");
+        }
+        auto symbol = [&] {
+            if (!dbt_timing_enabled()) return jit->lookup(function_name);
+            const auto timing_start = std::chrono::steady_clock::now();
+            auto result = jit->lookup(function_name);
+            dbt_timing_add(dbt_timing_stats().orc_lookup_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+            return result;
+        }();
         if (!symbol) {
             if (auto error = tracker->remove()) {
                 llvm::consumeError(std::move(error));
@@ -1319,7 +1484,16 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
     state.reservation_epoch_source = &impl_->ram_sync->reservation_epoch;
     // Coarse-grained serialization is stronger than aq/rl and prevents races
     // between ordinary RAM accesses and atomic instructions on this backing.
-    std::unique_lock<std::mutex> ram_execution_lock(impl_->ram_sync->execution);
+    std::unique_lock<std::mutex> ram_execution_lock(
+            impl_->ram_sync->execution, std::defer_lock);
+    if (dbt_timing_enabled()) {
+        const auto timing_start = std::chrono::steady_clock::now();
+        ram_execution_lock.lock();
+        dbt_timing_add(dbt_timing_stats().ram_wait_ns,
+                std::chrono::steady_clock::now() - timing_start);
+    } else {
+        ram_execution_lock.lock();
+    }
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
@@ -1336,9 +1510,12 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         }
         auto* selected_region = impl_->find_region(state.pc, scheduler_block);
         if (!selected_region) {
+            if (dbt_timing_enabled()) {
+                dbt_timing_stats().region_misses.fetch_add(1, std::memory_order_relaxed);
+            }
             auto found = impl_->cache.find(state.pc);
             if (found == impl_->cache.end()) {
-                auto decoded = impl_->decode(state);
+                auto decoded = impl_->decode_at(state, state.pc);
                 impl_->cache.emplace(state.pc, std::move(decoded));
             }
             if (impl_->trace_regions) {
@@ -1347,13 +1524,31 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                         static_cast<unsigned long long>(state.pc), impl_->regions.size(),
                         scheduler_block ? 1U : 0U);
             }
-            impl_->rebuild_region(state.pc, scheduler_block);
+            if (dbt_timing_enabled()) {
+                const auto timing_start = std::chrono::steady_clock::now();
+                impl_->rebuild_region(state, state.pc, scheduler_block);
+                dbt_timing_add(dbt_timing_stats().rebuild_ns,
+                        std::chrono::steady_clock::now() - timing_start);
+                dbt_timing_stats().rebuild_count.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                impl_->rebuild_region(state, state.pc, scheduler_block);
+            }
             selected_region = impl_->find_region(state.pc, scheduler_block);
         }
         if (!selected_region) throw std::runtime_error("native region is not available");
 
         const auto input_pc = state.pc;
-        const auto executed = selected_region->function(&state, instruction_count - total);
+        const auto executed = [&] {
+            if (!dbt_timing_enabled()) {
+                return selected_region->function(&state, instruction_count - total);
+            }
+            const auto timing_start = std::chrono::steady_clock::now();
+            const auto result = selected_region->function(&state, instruction_count - total);
+            dbt_timing_add(dbt_timing_stats().native_exec_ns,
+                    std::chrono::steady_clock::now() - timing_start);
+            dbt_timing_stats().native_exec_count.fetch_add(1, std::memory_order_relaxed);
+            return result;
+        }();
         if (impl_->trace_regions) {
             const auto reason = static_cast<ExitReason>(state.exit_reason);
             const char* reason_name = "unknown";
@@ -1392,7 +1587,8 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             if (!execute_atomic(state)) break;
             ++total;
             if (state.memory_write_size) {
-                invalidate_range(state.memory_write_address, state.memory_write_size);
+                invalidate_range_internal(state.memory_write_address,
+                        state.memory_write_size, false);
                 state.memory_write_size = 0;
             }
             if (scheduler_block) break;
@@ -1401,7 +1597,8 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::CodeWrite)) {
             // The generated function has returned, so clearing its ORC resources
             // is safe. Data-only stores leave the current region intact.
-            invalidate_range(state.memory_write_address, state.memory_write_size);
+            invalidate_range_internal(state.memory_write_address,
+                    state.memory_write_size, false);
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
             if (scheduler_block) break;
             continue;
@@ -1428,6 +1625,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("native region made no progress");
         }
     }
+    if (dbt_timing_enabled()) dbt_timing_report_if_due();
     return total;
 }
 
@@ -1440,13 +1638,21 @@ void Rv64Dbt::clear_stop(CpuState& state) noexcept {
 }
 
 void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
+    invalidate_range_internal(address, size, true);
+}
+
+void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
+        bool invalidate_reservations) {
     if (!size) return;
-    if (impl_->ram_sync) {
+    if (invalidate_reservations && dbt_timing_enabled()) {
+        dbt_timing_stats().external_invalidations.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (invalidate_reservations && impl_->ram_sync) {
         impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
     }
     const auto end = size > std::numeric_limits<std::uint64_t>::max() - address
             ? std::numeric_limits<std::uint64_t>::max() : address + size;
-    bool changed = false;
+    std::unordered_set<std::uint64_t> invalidated_starts;
     for (auto iterator = impl_->cache.begin(); iterator != impl_->cache.end();) {
         const auto block_start = iterator->first;
         const auto block_size = iterator->second.byte_size;
@@ -1456,14 +1662,30 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
         const bool overlaps_fault_site = iterator->second.fault
                 && iterator->second.fault_pc >= address && iterator->second.fault_pc < end;
         if (overlaps_translated_bytes || overlaps_fault_site) {
+            invalidated_starts.insert(block_start);
             iterator = impl_->cache.erase(iterator);
-            changed = true;
+            if (dbt_timing_enabled()) {
+                dbt_timing_stats().invalidated_blocks.fetch_add(1, std::memory_order_relaxed);
+            }
         } else {
             ++iterator;
         }
     }
-    if (changed) {
-        impl_->clear_region("range-invalidation");
+
+    // A compiled ORC region owns code for every block in block_starts.
+    // Retire only regions that contain a block affected by this write.
+    for (auto iterator = impl_->regions.begin(); iterator != impl_->regions.end();) {
+        const auto& starts = (*iterator)->block_starts;
+        const bool affected = std::any_of(starts.begin(), starts.end(),
+                [&](std::uint64_t start) { return invalidated_starts.contains(start); });
+        if (affected) {
+            if (dbt_timing_enabled()) {
+                dbt_timing_stats().invalidated_regions.fetch_add(1, std::memory_order_relaxed);
+            }
+            iterator = impl_->discard_region(iterator, "range-invalidation");
+        } else {
+            ++iterator;
+        }
     }
 }
 

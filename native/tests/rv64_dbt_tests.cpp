@@ -139,6 +139,8 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run_scheduler_block(s,256)==2&&s.retired==2,
             "scheduler mode retires operation and terminating branch as one block");
+    require(dbt.cached_blocks()==1,
+            "scheduler mode does not predecode successor blocks");
     require(s.pc==base+12&&s.x[1]==7&&s.x[2]==0,
             "scheduler mode yields at taken branch target");
     require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::SchedulerYield),
@@ -212,13 +214,19 @@ int main() try {
             }
             // The region is already compiled. The run has a billion-instruction
             // budget, so this delay places the request inside its execution window.
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
             dbt.request_stop(s);
         });
         run_call_started.store(true,std::memory_order_release);
         constexpr std::uint64_t large_budget=1'000'000'000ULL;
         const auto executed= dbt.run(s,large_budget);
         stopper.join();
+        if (!(executed>0&&executed<large_budget)) {
+            std::cerr << "concurrent-stop diagnostics: executed=" << executed
+                      << " budget=" << large_budget
+                      << " exit_reason=" << s.exit_reason
+                      << " stop_requested=" << static_cast<unsigned>(s.stop_requested) << '\n';
+        }
         require(executed>0&&executed<large_budget,
                 "concurrent stop interrupts an active native run");
         require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
@@ -244,12 +252,37 @@ int main() try {
                 "native execution resumes after concurrent stop");
     }
 
-    // Range invalidation removes a block when any byte of its instruction span is written.
+    // Range invalidation retires only the ORC region that contains changed code.
     dbt.invalidate_all();
-    s.pc=base; // Invalidate bytes inside the block that is about to be translated.
-    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1,"compile block for range invalidation");
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x0000006fU);       // JAL x0,0
+    emit(ram,128,0x0000006fU);     // JAL x0,0
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
+            "compile first independent region for range invalidation");
+    s.pc=base+128;
+    require(dbt.run(s,1)==1&&dbt.cached_blocks()==2&&dbt.cached_region_count()==2,
+            "compile second independent region for range invalidation");
+    const auto builds_before_unrelated_run=dbt.region_build_count();
     dbt.invalidate_range(base+2,1);
-    require(dbt.cached_blocks()==0,"overlapping code range invalidation");
+    require(dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
+            "overlapping code write removes only its decoded block and compiled region");
+    s.pc=base+128;
+    require(dbt.run(s,1)==1&&dbt.cached_region_count()==1
+            &&dbt.region_build_count()==builds_before_unrelated_run,
+            "unrelated compiled region remains executable without rebuilding");
+
+    // Removing several affected regions in one pass must advance with the
+    // iterator returned by vector::erase rather than reuse an invalid iterator.
+    emit(ram,256,0x0000006fU);
+    s.pc=base;
+    require(dbt.run(s,1)==1,"rebuild first region before multi-region invalidation");
+    s.pc=base+256;
+    require(dbt.run(s,1)==1&&dbt.cached_region_count()==3,
+            "compile third independent region before multi-region invalidation");
+    dbt.invalidate_range(base,260);
+    require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
+            "one range invalidation safely removes multiple affected regions");
 
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5
@@ -260,6 +293,30 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     require(dbt.run(s,3)==3&&s.retired==3,"conditional branch retired count");
     require(s.pc==base+16&&s.x[3]==0&&s.x[0]==0,"conditional branch target and skipped instruction");
+
+    // Region construction decodes both conditional successors and direct JAL targets.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,enc_b(8,2,1,0));       // BEQ x1,x2,+8 -> base+8
+    emit(ram,4,0x00c0006fU);          // JAL x0,+12 -> base+16
+    emit(ram,8,0x0080006fU);          // JAL x0,+8 -> base+16
+    emit(ram,16,0xff1ff06fU);         // JAL x0,-16 -> base
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    s.x[1]=1;s.x[2]=1;
+    require(dbt.run(s,1)==1&&s.pc==base+8,
+            "decode-ahead branch taken path executes");
+    require(dbt.cached_blocks()==4,
+            "decode-ahead caches branch, fallthrough, and direct jump target blocks");
+    const auto predecoded_region_builds=dbt.region_build_count();
+    s.pc=base;s.retired=0;s.x[1]=0;s.x[2]=1;
+    require(dbt.run(s,1)==1&&s.pc==base+4,
+            "decode-ahead branch not-taken path executes");
+    require(dbt.run(s,1)==1&&s.pc==base+16,
+            "decode-ahead fallthrough direct JAL executes");
+    require(dbt.run(s,1)==1&&s.pc==base,
+            "decode-ahead direct JAL target returns to entry");
+    require(dbt.region_build_count()==predecoded_region_builds,
+            "predecoded branch and direct JAL paths reuse the compiled region");
     // Replacing guest code requires invalidating translated blocks at the same PCs.
     dbt.invalidate_all();
     // Compile both sides of a branch, then exercise the cached native dispatcher.
@@ -523,6 +580,30 @@ int main() try {
             "DIVUW/REMUW by zero pair");
 
 
+    // Bounded LRU retention evicts the least recently used compiled region and
+    // preserves recently used entries without rebuilding them.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    for (unsigned index=0; index<20; ++index) {
+        const auto offset=static_cast<std::size_t>(index)*16U;
+        emit(ram,offset,0x00100093U + (index<<20U)); // ADDI x1,x0,index+1
+        emit(ram,offset+4U,0x0000006fU);             // JAL x0,0
+    }
+    for (unsigned index=0; index<20; ++index) {
+        s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();
+        s.pc=base+static_cast<std::uint64_t>(index)*16U;
+        require(dbt.run(s,1)==1,"compile independent LRU region");
+    }
+    require(dbt.cached_region_count()==16,
+            "compiled region cache respects the configured default LRU bound");
+    const auto lru_builds=dbt.region_build_count();
+    s.pc=base+19U*16U;
+    require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds,
+            "most recently used region remains cached");
+    s.pc=base;
+    require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds+1,
+            "least recently used region is rebuilt after eviction");
+
     // A guest store that overwrites translated instructions must stop at the
     // store boundary, invalidate the overlapping block, and execute new bytes.
     dbt.invalidate_all();
@@ -608,7 +689,7 @@ int main() try {
                 "each reachable scheduler/native budget phase compiles one reusable region");
         require(dbt.cached_region_count()==expected_phases,
                 "resident region count matches the distinct scheduler/native budget phases");
-        require(dbt.cached_blocks()==expected_phases,
+        require(dbt.cached_blocks()==expected_phases+1U,
                 "decoded block cache stops growing after all budget phases are discovered");
         for (unsigned interval=0;interval<reuse_intervals;++interval) {
             run_scheduler_interval();
@@ -1616,7 +1697,7 @@ int main() try {
     require(dbt.run(s,2)==2,"warm asynchronous stop loop");
     s.pc=base;s.retired=0;s.x[1]=0;s.stop_requested=0;
     std::thread stopper([&dbt,&s] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
         dbt.request_stop(s);
     });
     const auto interrupted = dbt.run(s, UINT64_MAX);

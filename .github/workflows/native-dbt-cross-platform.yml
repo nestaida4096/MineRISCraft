@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-dbt-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-native:
     name: Build, test and benchmark (${{ matrix.platform }})
@@ -40,11 +44,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-read-only: false
 
       - name: Set up Python for benchmark report comparison
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Validate build pipeline before expensive setup
+        shell: bash
+        run: python tools/verify-native-dbt-ci.py
 
       - name: Set up LLVM development package (Windows)
         if: runner.os == 'Windows'
@@ -88,6 +96,25 @@ jobs:
           "LLVM_PREFIX=$llvmPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "LLVM_DIR=$($llvmConfig.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "DIA_SDK_LIB_DIR=$($diaLibrary.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $vsVersion = (& $vswhere -latest -products "*" -property installationVersion).Trim()
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Include"
+          if (!(Test-Path $sdkRoot -PathType Container)) {
+            throw "Windows SDK Include directory was not found: $sdkRoot"
+          }
+          $sdkVersions = @(
+            Get-ChildItem $sdkRoot -Directory |
+              Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+              Sort-Object { [version]$_.Name } -Descending
+          )
+          if ($sdkVersions.Count -eq 0) {
+            $availableSdkDirectories = (Get-ChildItem $sdkRoot -Directory | Select-Object -ExpandProperty Name) -join ', '
+            throw "No versioned Windows SDK Include directory was found under $sdkRoot. Found: $availableSdkDirectories"
+          }
+          $sdkVersion = $sdkVersions[0].Name
+          $cmakeVersion = (cmake --version | Select-Object -First 1) -replace '^cmake version ', ''
+          $cacheTag = "vs$vsVersion-sdk$sdkVersion-cmake$cmakeVersion"
+          "NATIVE_TOOLCHAIN_CACHE_TAG=$cacheTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Native cache toolchain: $cacheTag"
           Write-Host "LLVM: $($llvmConfig.DirectoryName)"
           Write-Host "DIA SDK: $($diaLibrary.FullName)"
 
@@ -100,17 +127,30 @@ jobs:
           [[ -n "$llvm_config" ]] || { echo "LLVMConfig.cmake is missing from $CONDA_PREFIX" >&2; exit 1; }
           echo "LLVM_PREFIX=$CONDA_PREFIX" >> "$GITHUB_ENV"
           echo "LLVM_DIR=$(dirname "$llvm_config")" >> "$GITHUB_ENV"
+          cmake_version="$(cmake --version | head -n1 | sed 's/^cmake version //')"
+          compiler_version="$(${CXX:-c++} --version | head -n1 | tr ' /' '__')"
+          cache_tag="gcc-${compiler_version}-cmake-${cmake_version}"
+          echo "NATIVE_TOOLCHAIN_CACHE_TAG=$cache_tag" >> "$GITHUB_ENV"
+          echo "Native cache toolchain: $cache_tag"
           echo "Using LLVM config: $llvm_config"
 
+      - name: Restore native CMake build cache
+        id: native-build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: native/build
+          # Bump v2 when the cache-key schema or toolchain identity changes.
+          key: native-dbt-cmake-v2-${{ runner.os }}-llvm22.1.8-${{ env.NATIVE_TOOLCHAIN_CACHE_TAG }}-${{ hashFiles('native/CMakeLists.txt', 'native/include/**', 'native/src/**', 'native/tests/**', 'native/tools/**') }}
+
       - name: Configure Native DBT (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure Native DBT (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -118,18 +158,24 @@ jobs:
             "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX"
 
       - name: Build Native DBT (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           cmake --build native/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Native DBT and run CTest (Linux)
-        if: runner.os == 'Linux'
+      - name: Build Native DBT (Linux)
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           set -euo pipefail
           cmake --build native/build --config Release --parallel
+
+      - name: Run CTest (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
           ctest --test-dir native/build -C Release --output-on-failure
 
       - name: Run CTest (Windows)
@@ -138,6 +184,86 @@ jobs:
         run: |
           ctest --test-dir native/build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save verified native CMake build cache
+        if: steps.native-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/build
+          key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
+
+      - name: Compare JIT optimization, region size and LRU settings (Windows)
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
+          if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
+          $log = "native-tuning-benchmarks.log"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $env:MINE_RV64_DBT_TIMING = "1"
+          $env:MINE_RV64_DBT_TIMING_INTERVAL = "1"
+          foreach ($opt in @("O1", "O2")) {
+            foreach ($blocks in @(1, 4, 16)) {
+              foreach ($capacity in @(1, 16)) {
+                $env:MINE_RV64_DBT_OPT_LEVEL = $opt
+                $env:MINE_RV64_DBT_REGION_BLOCKS = "$blocks"
+                $env:MINE_RV64_DBT_MAX_CACHED_REGIONS = "$capacity"
+                Write-Host "JIT sweep: opt=$opt blocks=$blocks cachedRegions=$capacity workload=region"
+                & $benchmark 1000 10000 2500 --region 2>&1 | Tee-Object -FilePath $log -Append
+                if ($LASTEXITCODE -ne 0) { throw "JIT region benchmark failed (exit=$LASTEXITCODE)." }
+              }
+            }
+            $env:MINE_RV64_DBT_OPT_LEVEL = $opt
+            $env:MINE_RV64_DBT_REGION_BLOCKS = "16"
+            $env:MINE_RV64_DBT_MAX_CACHED_REGIONS = "16"
+            Write-Host "JIT sweep: opt=$opt workload=memory"
+            & $benchmark 1000002 10000002 250002 --memory 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -ne 0) { throw "JIT memory benchmark failed (exit=$LASTEXITCODE)." }
+          }
+          Remove-Item Env:MINE_RV64_DBT_TIMING -ErrorAction SilentlyContinue
+          Remove-Item Env:MINE_RV64_DBT_TIMING_INTERVAL -ErrorAction SilentlyContinue
+          Remove-Item Env:MINE_RV64_DBT_OPT_LEVEL -ErrorAction SilentlyContinue
+          Remove-Item Env:MINE_RV64_DBT_REGION_BLOCKS -ErrorAction SilentlyContinue
+          Remove-Item Env:MINE_RV64_DBT_MAX_CACHED_REGIONS -ErrorAction SilentlyContinue
+
+      - name: Compare JIT optimization, region size and LRU settings (Linux)
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          benchmark=native/build/rv64-dbt-benchmark
+          test -x "$benchmark"
+          : > native-tuning-benchmarks.log
+          export MINE_RV64_DBT_TIMING=1
+          export MINE_RV64_DBT_TIMING_INTERVAL=1
+          for opt in O1 O2; do
+            for blocks in 1 4 16; do
+              for capacity in 1 16; do
+                export MINE_RV64_DBT_OPT_LEVEL="$opt"
+                export MINE_RV64_DBT_REGION_BLOCKS="$blocks"
+                export MINE_RV64_DBT_MAX_CACHED_REGIONS="$capacity"
+                echo "JIT sweep: opt=$opt blocks=$blocks cachedRegions=$capacity workload=region"
+                "$benchmark" 1000 10000 2500 --region 2>&1 | tee -a native-tuning-benchmarks.log
+              done
+            done
+            export MINE_RV64_DBT_OPT_LEVEL="$opt"
+            export MINE_RV64_DBT_REGION_BLOCKS=16
+            export MINE_RV64_DBT_MAX_CACHED_REGIONS=16
+            echo "JIT sweep: opt=$opt workload=memory"
+            "$benchmark" 1000002 10000002 250002 --memory 2>&1 | tee -a native-tuning-benchmarks.log
+          done
+
+      - name: Record skipped JIT tuning sweep (Windows cache hit)
+        if: runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
+
+      - name: Record skipped JIT tuning sweep (Linux cache hit)
+        if: runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
 
       - name: Stage Windows runtime dependency closure
         if: runner.os == 'Windows'
@@ -161,7 +287,7 @@ jobs:
         run: |
           Push-Location sedna
           try {
-            .\\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            .\gradlew.bat jar --no-daemon --stacktrace --console=plain
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
 
@@ -176,7 +302,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\\gradlew.bat :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Sedna fallback without a bundled runtime (Linux)
@@ -184,14 +310,14 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ./gradlew :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna --no-daemon --stacktrace --console=plain
 
       - name: Run JNI smoke and Sedna differential tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          .\gradlew.bat :common:test :common:testNativeDbtJni :common:testNativeSednaCpu -PnativeRuntimeDir=$runtime -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -199,18 +325,18 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ./gradlew :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
-            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna \
+          gradle :common:test :common:testNativeDbtJni :common:testNativeSednaCpu \
+            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
 
       - name: Benchmark Interpreter and Native with identical workload (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
-          .\gradlew.bat :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
+          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          gradle :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\gradlew.bat :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
+          gradle :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
@@ -221,10 +347,10 @@ jobs:
           set -euo pipefail
           common=(-PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer
             -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000
-            -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PsednaDir=sedna
+            -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna
             --no-daemon --console=plain)
-          ./gradlew :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
-          ./gradlew :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
+          gradle :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
+          gradle :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 2>&1 | tee benchmark-native.log
           python3 tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
 
@@ -246,6 +372,7 @@ jobs:
             benchmark-interpreter.log
             benchmark-native.log
             benchmark-comparison.txt
+            native-tuning-benchmarks.log
             native/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
           retention-days: 14
@@ -276,58 +403,50 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-read-only: false
 
       - name: Download Windows runtime
         uses: actions/download-artifact@v4
         with:
           name: native-dbt-windows-x86_64
-          path: native-dbt-runtimes/windows-x86_64
+          path: build/native-dbt-runtimes/windows-x86_64
 
       - name: Download Linux runtime
         uses: actions/download-artifact@v4
         with:
           name: native-dbt-linux-x86_64
-          path: native-dbt-runtimes/linux-x86_64
+          path: build/native-dbt-runtimes/linux-x86_64
 
-      - name: Verify both staged runtime manifests
+      - name: Verify both staged runtime manifests and library hashes
         shell: bash
         run: |
           set -euo pipefail
-          test -s native-dbt-runtimes/windows-x86_64/native-runtime.properties
-          test -s native-dbt-runtimes/linux-x86_64/native-runtime.properties
-          grep -qx 'platform=windows-x86_64' native-dbt-runtimes/windows-x86_64/native-runtime.properties
-          grep -qx 'platform=linux-x86_64' native-dbt-runtimes/linux-x86_64/native-runtime.properties
+          python3 tools/verify-native-runtime-manifests.py --runtime-root build/native-dbt-runtimes
+
+      - name: Build the local Sedna composite dependency for packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
+          test -s sedna/build/libs/sedna-0.0.0.jar
 
       - name: Build Fabric and NeoForge JARs with both runtimes
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew :fabric:remapJar :neoforge:remapJar \
-            -PnativeRuntimeDir=native-dbt-runtimes -PsednaDir=sedna \
+          gradle :fabric:remapJar :neoforge:remapJar \
+            -PnativeRuntimeDir=build/native-dbt-runtimes \
+            -PnativeRuntimePlatforms=windows-x86_64,linux-x86_64 -PsednaDir=sedna \
             --no-daemon --stacktrace --console=plain
           mkdir -p release
           cp fabric/build/libs/*-fabric.jar release/
           cp neoforge/build/libs/*-neoforge.jar release/
 
-      - name: Verify both platform payloads in each final JAR
+      - name: Verify both platform payloads and SHA-256 hashes in each final JAR
         shell: bash
         run: |
           set -euo pipefail
-          for jar_file in release/*.jar; do
-            entries="$(jar tf "$jar_file")"
-            for platform in windows-x86_64 linux-x86_64; do
-              prefix="META-INF/native/$platform/"
-              grep -Fqx "${prefix}native-runtime.properties" <<< "$entries"
-              manifest="native-dbt-runtimes/$platform/native-runtime.properties"
-              libraries="$(sed -n 's/^libraries=//p' "$manifest")"
-              [[ -n "$libraries" ]]
-              IFS=';' read -r -a names <<< "$libraries"
-              for library in "${names[@]}"; do
-                grep -Fqx "${prefix}${library}" <<< "$entries"
-              done
-            done
-            echo "PASS: $jar_file contains Windows x86-64 and Linux x86-64 runtimes."
-          done
+          python3 tools/verify-native-runtime-jars.py --runtime-root build/native-dbt-runtimes --jar-dir release
 
       - name: Upload multi-platform release JARs
         uses: actions/upload-artifact@v4
@@ -371,6 +490,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-read-only: false
 
       - name: Download multi-platform JARs
         uses: actions/download-artifact@v4
@@ -378,19 +498,38 @@ jobs:
           name: mineriscraft-multi-platform-jars
           path: release
 
+      - name: Build Sedna dependency for smoke harness (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location sedna
+          try {
+            .\gradlew.bat jar --no-daemon --stacktrace --console=plain
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          if (!(Test-Path "sedna/build/libs/sedna-0.0.0.jar" -PathType Leaf)) { throw "Sedna JAR was not created." }
+
       - name: Build smoke harness and support classpath (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\\gradlew.bat :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Sedna dependency for smoke harness (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd sedna && ./gradlew jar --no-daemon --stacktrace --console=plain)
+          test -s sedna/build/libs/sedna-0.0.0.jar
 
       - name: Build smoke harness and support classpath (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
+          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna --no-daemon --stacktrace --console=plain
 
       - name: Run final packaged-JAR smoke (Windows)
         if: runner.os == 'Windows'

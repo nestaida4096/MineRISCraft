@@ -41,12 +41,17 @@ ctest --test-dir native/build -C Release --output-on-failure
 .\gradlew.bat :common:benchmarkVmParityNative "-PllvmDir=$llvmDir" -PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000 -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeBatch=16384
 ~~~
 
-On Windows/MSVC, CMake explicitly selects the dynamic MSVC runtime
-(`/MD`, with the Debug variant for Debug builds) before project generation.
-This matches the conda-forge LLVM 22.1.8 libraries used by the Windows CI
-build; do not switch only MineRISCraft targets to `/MT`, because that would
-mix CRT models with the prebuilt LLVM libraries. The configure log prints the
-selected runtime.
+On Windows/MSVC, CMake defaults to the dynamic MSVC runtime
+(`/MD`, with the Debug variant for Debug builds), matching the prebuilt
+conda-forge LLVM 22.1.8 package used by the normal Windows build. The configure
+log prints the selected runtime.
+
+An opt-in static-CRT experiment is available with
+`-DMINERISCRAFT_USE_STATIC_CRT=ON`. This changes all Native DBT targets to
+`/MT`; it must only be used with LLVM libraries rebuilt using the same
+`/MT` runtime. Do not combine it with the prebuilt conda-forge LLVM package.
+See [WINDOWS_STATIC_CRT_EXPERIMENT.md](WINDOWS_STATIC_CRT_EXPERIMENT.md) for
+the pinned LLVM source build and validation procedure.
 
 The DBT's process-wide RAM synchronization registry is initialized lazily on
 first use rather than during DLL loading. This avoids running C++ STL/CRT
@@ -136,9 +141,10 @@ native-dbt-runtimes/
 The resulting Fabric and NeoForge JARs contain both
 `META-INF/native/windows-x86_64/` and `META-INF/native/linux-x86_64/`.
 At runtime, the shared Java loader selects only the host's matching directory.
-The manual workflow `.github/workflows/native-dbt-cross-platform.yml` builds,
-benchmarks, packages, and smoke-tests both host platforms. It is
-`workflow_dispatch` only; normal commits do not dispatch native builds.
+The workflow `.github/workflows/native-dbt-cross-platform.yml` builds,
+tests, benchmarks, packages, and smoke-tests both host platforms. It can be
+started manually with `workflow_dispatch` and also runs on pushes to
+`experiment/windows-native-dbt-static-crt`.
 
 ## Benchmarks
 
@@ -148,6 +154,7 @@ native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --compressed
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --mixed
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --trace
 native/build/rv64-dbt-benchmark 100000000 1000000000 250000 --region
+native/build/rv64-dbt-benchmark 1000000 10000000 250000 --memory
 native/build/rv64-dbt-benchmark 1000005 10000005 249990 --m
 ~~~
 
@@ -166,6 +173,10 @@ It is specifically intended to verify direct edges between cached blocks and
 register-value merging at the loop header. It compares the final architectural
 state against an independent scalar reference.
 
+The --memory workload repeatedly executes ADDI, SD, and LD against a data word,
+then validates both the architectural registers and the final little-endian RAM
+value. It exercises width-specific memory lowering and the store reservation path.
+
 Translation and warm-up are excluded from the measured interval. Native region
 execution and retirement accounting are included. The linear --trace workload
 is an optimizer stress case: LLVM can combine repeated additions, so its MIPS
@@ -178,8 +189,17 @@ MIPS results do not establish Linux or Minecraft workload performance.
 - All cached blocks are emitted into one LLVM function as a control-flow graph.
 - Known branch targets and fallthroughs are direct LLVM basic-block edges.
 - Guest integer registers and the local PC/retired counters are represented by
-  allocas that LLVM's O2 pipeline promotes to SSA values and PHI nodes across
-  block boundaries and loops.
+  allocas that the selected LLVM optimization pipeline can promote to SSA values
+  and PHI nodes across block boundaries and loops.
+- Benchmark tuning is opt-in through `MINE_RV64_DBT_OPT_LEVEL=O1|O2`,
+  `MINE_RV64_DBT_REGION_BLOCKS=1..256`, and
+  `MINE_RV64_DBT_MAX_CACHED_REGIONS=1..1024`. Defaults remain O1, 16 blocks,
+  and 16 cached regions. The benchmark prints active settings, region builds,
+  and cache size; keep warmup, measurement, and batch arguments identical when comparing.
+- Set `MINE_RV64_DBT_TIMING=1` to report native execution, region construction,
+  LLVM optimization, ORC add/lookup, RAM-lock wait, invalidation, cache-hit/miss,
+  and LRU-eviction metrics. `MINE_RV64_DBT_TIMING_INTERVAL` controls the report
+  interval in native run calls (default 1).
 - CpuState is committed only at region exits: instruction budget, host stop
   request, or a transfer to an untranslated guest PC.
 - A guard runs before every guest instruction. A budget may end inside a

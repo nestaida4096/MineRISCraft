@@ -124,16 +124,26 @@ int main() try {
     state.reservation_valid = 0;
     mcrv64_dbt_invalidate_all(dbt);
     std::thread stopper([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        // Allow the calling thread to publish active_state before delivering
+        // the asynchronous request. This avoids a scheduler-dependent 2 ms race
+        // on slower Windows CI runners while keeping the request inside the run.
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
         mcrv64_dbt_request_stop(dbt);
     });
-    status = mcrv64_dbt_run(dbt, &state, 100000000, &executed, error, sizeof(error));
+    status = mcrv64_dbt_run(dbt, &state, 1000000000, &executed, error, sizeof(error));
     stopper.join();
     // Depending on whether the request is observed inside generated code
     // or at the next region boundary, the engine may leave the byte set or
     // consume it before returning. The architectural stop reason is stable;
     // the following call verifies that no request leaks into a later run.
-    require(status == 0 && executed < 100000000
+    if (!(status == 0 && executed < 1000000000 && state.exit_reason == 2)) {
+        std::cerr << "C ABI active-stop diagnostics: status=" << status
+                  << " executed=" << executed
+                  << " exit_reason=" << state.exit_reason
+                  << " stop_requested=" << static_cast<unsigned>(state.stop_requested)
+                  << " error=" << error << '\n';
+    }
+    require(status == 0 && executed < 1000000000
             && state.exit_reason == 2,
             "C ABI stop request interrupts an active run");
     status = mcrv64_dbt_run(dbt, &state, 1, &executed, error, sizeof(error));

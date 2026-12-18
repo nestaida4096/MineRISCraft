@@ -12,7 +12,9 @@ import li.cil.sedna.riscv.R5CPUBase;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.UUID;
@@ -31,53 +33,84 @@ public final class NativeSednaCpuDifferential {
 
     public static void main(String[] args) throws Exception {
         Sedna.initialize();
-        final Snapshot reference = execute(false);
-        final Snapshot accelerated = execute(true);
+        final List<String> failures = new ArrayList<>();
 
-        requireRegistersEqual(reference.registers(), accelerated.registers(),
-                reference, accelerated);
-        // The native batch may retire additional instructions after observing the patch;
-        // this scenario checks code visibility, not equal scheduler stopping boundaries.
-        require(reference.beforePatch().pc() == accelerated.beforePatch().pc(),
-                "pre-patch PC mismatch: reference=0x"
-                        + Long.toHexString(reference.beforePatch().pc()) + " native=0x"
-                        + Long.toHexString(accelerated.beforePatch().pc()));
-        require(reference.beforePatch().registers()[4] == accelerated.beforePatch().registers()[4],
-                "pre-patch x4 mismatch");
-        require(reference.dataWord() == accelerated.dataWord(),
-                "RAM mismatch: reference=0x" + Long.toHexString(reference.dataWord())
-                        + " native=0x" + Long.toHexString(accelerated.dataWord()));
-        require(accelerated.registers()[4] == 7, "external code rewrite is observed");
-        require(accelerated.dataWord() == 0x55, "native store/load round-trip");
-        require(reference.retired() - reference.beforePatch().retired() == 1,
-                "reference debugger single-step retires one patched instruction");
-        require(accelerated.retired() > accelerated.beforePatch().retired(),
-                "native executes the patched instruction within its batch");
+        runCheck("primary interpreter/native differential", () -> {
+            final Snapshot reference = execute(false);
+            final Snapshot accelerated = execute(true);
+            requireRegistersEqual(reference.registers(), accelerated.registers(),
+                    reference, accelerated);
+            // Native may retire additional instructions after observing the patch;
+            // compare architectural state rather than scheduler stopping boundaries.
+            require(reference.beforePatch().pc() == accelerated.beforePatch().pc(),
+                    "pre-patch PC mismatch: reference=0x"
+                            + Long.toHexString(reference.beforePatch().pc()) + " native=0x"
+                            + Long.toHexString(accelerated.beforePatch().pc()));
+            require(reference.beforePatch().registers()[4] == accelerated.beforePatch().registers()[4],
+                    "pre-patch x4 mismatch");
+            require(reference.dataWord() == accelerated.dataWord(),
+                    "RAM mismatch: reference=0x" + Long.toHexString(reference.dataWord())
+                            + " native=0x" + Long.toHexString(accelerated.dataWord()));
+            require(accelerated.registers()[4] == 7, "external code rewrite is observed");
+            require(accelerated.dataWord() == 0x55, "native store/load round-trip");
+            require(reference.retired() - reference.beforePatch().retired() == 1,
+                    "reference debugger single-step retires one patched instruction");
+            require(accelerated.retired() > accelerated.beforePatch().retired(),
+                    "native executes the patched instruction within its batch");
+        }, failures);
 
-        verifyStopRequestDoesNotPoisonNextNativeRun();
-        verifyCpuResetClearsSchedulerDebt();
-        verifyPendingInterruptDeliveryMatchesInterpreter();
-        verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter();
-        verifyBreakpointFallsBackToInterpreter();
-        verifyGuestExceptionFallsBackToInterpreter();
-        verifyIllegalInstructionAndFetchBoundaryFallback();
-        verifyLegalUnsupportedInstructionFallsBack();
-        verifyGeneratedSchedulerBudgetsMatchInterpreter();
-        verifyDmaCodeWriteInvalidatesNativeTranslations();
-        verifyDmaWriteInvalidatesReservation();
-        verifyNativeStoreInvalidatesReservation();
-        verifyInterpreterStoreFallbackInvalidatesNativeReservation();
-        verifyDebuggerMemoryWriteInvalidatesNativeTranslations();
-        verifyMisalignedRamAccessFallsBackToInterpreter();
-        verifyOutOfRangeRamLoadFallsBackToInterpreter();
-        verifyNonContiguousMemoryFallback();
-        verifySednaVmOptInDiagnostics();
-        verifyMineRiscraftRuntimeWorkloadParity();
-        verifyNativeRuntimeLifecycle();
-        verifyPrivilegeAndSv39InterpreterHandoff();
-        verifyNativePrivilegeGate();
+        runCheck("stop request recovery", NativeSednaCpuDifferential::verifyStopRequestDoesNotPoisonNextNativeRun, failures);
+        runCheck("CPU reset scheduler debt", NativeSednaCpuDifferential::verifyCpuResetClearsSchedulerDebt, failures);
+        runCheck("pending interrupt delivery", NativeSednaCpuDifferential::verifyPendingInterruptDeliveryMatchesInterpreter, failures);
+        runCheck("interrupt arrival during native execution", NativeSednaCpuDifferential::verifyInterruptArrivalDuringNativeExecutionMatchesInterpreter, failures);
+        runCheck("breakpoint interpreter fallback", NativeSednaCpuDifferential::verifyBreakpointFallsBackToInterpreter, failures);
+        runCheck("guest exception interpreter fallback", NativeSednaCpuDifferential::verifyGuestExceptionFallsBackToInterpreter, failures);
+        runCheck("illegal instruction and fetch boundary", NativeSednaCpuDifferential::verifyIllegalInstructionAndFetchBoundaryFallback, failures);
+        runCheck("legal unsupported instruction fallback", NativeSednaCpuDifferential::verifyLegalUnsupportedInstructionFallsBack, failures);
+        runCheck("scheduler budget parity", NativeSednaCpuDifferential::verifyGeneratedSchedulerBudgetsMatchInterpreter, failures);
+        runCheck("DMA code-write invalidation", NativeSednaCpuDifferential::verifyDmaCodeWriteInvalidatesNativeTranslations, failures);
+        runCheck("DMA reservation invalidation", NativeSednaCpuDifferential::verifyDmaWriteInvalidatesReservation, failures);
+        runCheck("native store reservation invalidation", NativeSednaCpuDifferential::verifyNativeStoreInvalidatesReservation, failures);
+        runCheck("interpreter store reservation invalidation", NativeSednaCpuDifferential::verifyInterpreterStoreFallbackInvalidatesNativeReservation, failures);
+        runCheck("debugger memory-write invalidation", NativeSednaCpuDifferential::verifyDebuggerMemoryWriteInvalidatesNativeTranslations, failures);
+        runCheck("misaligned RAM fallback", NativeSednaCpuDifferential::verifyMisalignedRamAccessFallsBackToInterpreter, failures);
+        runCheck("out-of-range RAM load fallback", NativeSednaCpuDifferential::verifyOutOfRangeRamLoadFallsBackToInterpreter, failures);
+        runCheck("non-contiguous memory fallback", NativeSednaCpuDifferential::verifyNonContiguousMemoryFallback, failures);
+        runCheck("Sedna VM opt-in diagnostics", NativeSednaCpuDifferential::verifySednaVmOptInDiagnostics, failures);
+        runCheck("MineRISCraft runtime workload parity", NativeSednaCpuDifferential::verifyMineRiscraftRuntimeWorkloadParity, failures);
+        runCheck("native runtime lifecycle", NativeSednaCpuDifferential::verifyNativeRuntimeLifecycle, failures);
+        runCheck("privilege and Sv39 interpreter handoff", NativeSednaCpuDifferential::verifyPrivilegeAndSv39InterpreterHandoff, failures);
+        runCheck("native privilege gate", NativeSednaCpuDifferential::verifyNativePrivilegeGate, failures);
 
-        System.out.println("Native Sedna CPU differential test: PASS");
+        if (!failures.isEmpty()) {
+            throw new AssertionError("Native Sedna differential suite failed "
+                    + failures.size() + " scenario(s):\n - " + String.join("\n - ", failures));
+        }
+        System.out.println("Native Sedna CPU differential test: PASS (all scenarios)");
+    }
+
+    @FunctionalInterface
+    private interface CheckedScenario {
+        void run() throws Exception;
+    }
+
+    /**
+     * Run independent scenarios even after an earlier assertion fails, so one CI run
+     * reports the complete failure set instead of forcing serial fix/re-run cycles.
+     */
+    private static void runCheck(final String name, final CheckedScenario scenario,
+                                 final List<String> failures) {
+        try {
+            scenario.run();
+            System.out.println("[PASS] " + name);
+        } catch (final Exception | AssertionError error) {
+            final String detail = error.getMessage() == null
+                    ? error.getClass().getSimpleName()
+                    : error.getClass().getSimpleName() + ": " + error.getMessage();
+            failures.add(name + " -> " + detail);
+            System.err.println("[FAIL] " + name + " -> " + detail);
+            error.printStackTrace(System.err);
+        }
     }
 
     /**
@@ -124,10 +157,23 @@ public final class NativeSednaCpuDifferential {
             final ByteBuffer dmaCode = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
             dmaCode.putInt(0x00200513); // addi a0, zero, 2
             dmaCode.flip();
+            final NativeR5Cpu.NativeExecutionMetrics beforeDma = cpu.executionMetrics();
+            final long cachedBeforeDma = beforeDma.cachedBlockCount();
+            require(cachedBeforeDma > 0,
+                    "Native translations exist before the coherent DMA code write");
+
             // VirtIO DescriptorChain.put(ByteBuffer) uses this exact bulk-copy path.
             MemoryMaps.store(board.getMemoryMap(), RAM_BASE, dmaCode);
-            require(cpu.executionMetrics().cachedBlockCount() == 0,
-                    "coherent DMA write explicitly invalidates the Native translation cache");
+
+            final NativeR5Cpu.NativeExecutionMetrics afterDma = cpu.executionMetrics();
+            require(afterDma.externalRamWriteCount() == beforeDma.externalRamWriteCount() + 1,
+                    "coherent DMA write is reported through the external RAM write contract");
+            require(afterDma.externalRamWriteBytes() == beforeDma.externalRamWriteBytes() + Integer.BYTES,
+                    "coherent DMA write reports the exact modified byte range");
+            require(afterDma.cachedBlockCount() < cachedBeforeDma,
+                    "coherent DMA write removes overlapping Native translations while preserving "
+                            + "unrelated cached blocks (before=" + cachedBeforeDma
+                            + ", after=" + afterDma.cachedBlockCount() + ")");
             board.step(1);
 
             require(board.getCpu().getDebugInterface().getGeneralRegisters()[10] == 2,
@@ -2245,26 +2291,34 @@ public final class NativeSednaCpuDifferential {
             // compare the architectural state at this common instruction address instead.
             final Snapshot beforePatch = snapshot(board, ram);
 
-            // Simulate a host-side code patch between scheduler slices. The native adapter
-            // invalidates its code cache at the next cycle window before executing the patch.
+            // Simulate a host-side code patch between scheduler slices. Range invalidation
+            // must remove the translated block covering +8 while retaining unrelated blocks.
             final ByteBuffer replacement = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
             replacement.putInt(0x00700213); // addi x4, x0, 7
             replacement.flip();
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
-                cpu.withExternalRamWrite(() -> {
+                final NativeRv64Dbt engine = readNativeEngine(cpu);
+                final long cachedBeforeWrite = engine.cachedBlockCount();
+                require(cachedBeforeWrite > 0,
+                        "Native translation exists before serialized external RAM write");
+                final int replacementSize = replacement.remaining();
+                cpu.withExternalRamWrite(RAM_BASE + 8, replacementSize, () -> {
                     try {
-                        ram.store(16, replacement);
+                        ram.store(8, replacement);
                     } catch (final Exception error) {
                         throw new IllegalStateException("external guest RAM write failed", error);
                     }
                 });
-                require(readNativeEngine(cpu).cachedBlockCount() == 0,
-                        "serialized external RAM write invalidates Native translations");
+                final long cachedAfterWrite = engine.cachedBlockCount();
+                require(cachedAfterWrite < cachedBeforeWrite,
+                        "serialized external RAM write removes overlapping translations while "
+                                + "preserving unrelated cached blocks (before=" + cachedBeforeWrite
+                                + ", after=" + cachedAfterWrite + ")");
             } else {
-                ram.store(16, replacement);
+                ram.store(8, replacement);
             }
-            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 16);
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE + 8);
             if (nativeCpu) {
                 // Pay the scheduler debt carried by the previous native batch, then
                 // allow the patched instruction to execute in the next cycle window.
