@@ -1104,13 +1104,11 @@ struct Rv64Dbt::Impl {
                 block.fetch_failure = classify_fetch_failure(state, pc, 2);
                 block.fetch_width = 2;
                 block.fault_pc = pc;
-                if (trace_regions) {
-                    std::fprintf(stderr,
-                            "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
-                            "detail=%s pc=0x%016llx width=2 stage=fetch16\n",
-                            fetch_failure_name(block.fetch_failure),
-                            static_cast<unsigned long long>(pc));
-                }
+                std::fprintf(stderr,
+                        "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
+                        "detail=%s pc=0x%016llx width=2 stage=fetch16\n",
+                        fetch_failure_name(block.fetch_failure),
+                        static_cast<unsigned long long>(pc));
                 break;
             }
             std::uint32_t ins=0, raw=half; std::uint8_t len=2;
@@ -1128,13 +1126,11 @@ struct Rv64Dbt::Impl {
                     block.fetch_width = 4;
                     block.fault_pc = pc;
                     block.fault_instruction = half;
-                    if (trace_regions) {
-                        std::fprintf(stderr,
-                                "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
-                                "detail=%s pc=0x%016llx width=4 stage=fetch32\n",
-                                fetch_failure_name(block.fetch_failure),
-                                static_cast<unsigned long long>(pc));
-                    }
+                    std::fprintf(stderr,
+                            "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
+                            "detail=%s pc=0x%016llx width=4 stage=fetch32\n",
+                            fetch_failure_name(block.fetch_failure),
+                            static_cast<unsigned long long>(pc));
                     break;
                 }
             }
