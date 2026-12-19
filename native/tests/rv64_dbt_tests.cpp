@@ -76,6 +76,22 @@ int main() try {
                     mineriscraft::dbt::ExitReason::InterpreterRequired),
             "an entry-point CSR instruction yields without retiring");
 
+    // A fetch outside the DBT RAM window is an interpreter handoff, not a
+    // guest illegal-instruction exception. Re-entering with a RAM-backed PC
+    // on the same DBT handle must then execute normally.
+    dbt.invalidate_all();
+    std::fill(ram.begin(),ram.end(),0);
+    emit(ram,0,0x00500093U); // ADDI x1,x0,5
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base-4;
+    require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base-4
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::UnsupportedFetch)
+            &&s.exception_cause==0,
+            "RAM-external instruction fetch yields distinctly without a guest exception");
+    s.pc=base;
+    require(dbt.run(s,1)==1&&s.retired==1&&s.x[1]==5&&s.pc==base+4,
+            "native execution resumes when PC enters the supported RAM window");
+
     // EBREAK is different: it is a real architectural breakpoint exception.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
