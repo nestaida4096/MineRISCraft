@@ -1541,16 +1541,20 @@ struct Rv64Dbt::Impl {
             auto* current = b.CreateLoad(i64, executed_slot);
             b.CreateStore(b.CreateAdd(current, llvm::ConstantInt::get(i64, 1)), executed_slot);
         };
-        auto emit_memory_fault = [&](llvm::IRBuilder<>& b, llvm::Value* address,
-                std::uint64_t guest_pc, std::uint32_t instruction, std::uint32_t cause) {
+        auto emit_memory_fallback = [&](llvm::IRBuilder<>& b, llvm::Value* address,
+                std::uint64_t guest_pc, std::uint32_t instruction) {
+            // This backend only has a contiguous guest-RAM view. A non-RAM address
+            // may be mapped MMIO or genuinely unmapped, and misaligned accesses may
+            // be supported by the platform. Defer both decisions to Sedna instead
+            // of manufacturing a guest access-fault exception here.
             store_integer(b, state, i8, i64, offsetof(CpuState, fault_pc), constant(b, guest_pc));
             store_integer(b, state, i8, i64, offsetof(CpuState, fault_value), address);
             store_integer(b, state, i8, i32, offsetof(CpuState, exception_cause),
-                    llvm::ConstantInt::get(i32, cause));
+                    llvm::ConstantInt::get(i32, 0U));
             store_integer(b, state, i8, i32, offsetof(CpuState, fault_instruction),
                     llvm::ConstantInt::get(i32, instruction));
             b.CreateStore(llvm::ConstantInt::get(i32,
-                    static_cast<std::uint32_t>(ExitReason::GuestException)), exit_reason_slot);
+                    static_cast<std::uint32_t>(ExitReason::InterpreterRequired)), exit_reason_slot);
             b.CreateBr(exit);
         };
 
@@ -1648,8 +1652,7 @@ struct Rv64Dbt::Impl {
                             "memory.misaligned." + std::to_string(guest_pc), function);
                     builder.CreateCondBr(aligned, aligned_access, alignment_fault);
                     builder.SetInsertPoint(alignment_fault);
-                    emit_memory_fault(builder, address, guest_pc, raw_instruction,
-                            is_load ? 4U : 6U);
+                    emit_memory_fallback(builder, address, guest_pc, raw_instruction);
                     builder.SetInsertPoint(aligned_access);
                     auto* ram_base = load_integer(builder, state, i8, i64, offsetof(CpuState, ram_base));
                     auto* ram_size = load_integer(builder, state, i8, i64, offsetof(CpuState, ram_size));
@@ -1670,7 +1673,7 @@ struct Rv64Dbt::Impl {
                             "memory.fault." + std::to_string(guest_pc), function);
                     builder.CreateCondBr(valid_address, access, fault);
                     builder.SetInsertPoint(fault);
-                    emit_memory_fault(builder, address, guest_pc, raw_instruction, is_load ? 5U : 7U);
+                    emit_memory_fallback(builder, address, guest_pc, raw_instruction);
                     builder.SetInsertPoint(access);
 
                     llvm::Value* value = nullptr;
