@@ -921,11 +921,13 @@ struct Rv64Dbt::Impl {
     }()};
     const std::uint64_t hot_region_threshold{
             configured_size("MINE_RV64_DBT_HOT_REGION_THRESHOLD", 1000, 1, 1000000000)};
-    // Avoid synchronously materializing one-shot firmware code. Cold entry PCs
-    // execute through Sedna until they are observed repeatedly; only then do we
-    // pay the LLVM/ORC compilation cost for a reusable native region.
+    // Preserve the run() contract: a caller that supplies an instruction budget
+    // must not receive a zero-progress ColdRegion exit for ordinary guest code.
+    // A per-entry-PC threshold starves linear firmware paths because every next
+    // basic block is cold exactly once, and breaks C/JNI callers that expect the
+    // requested budget to be consumed. Keep the experimental threshold opt-in.
     const std::uint64_t jit_compile_threshold{
-            configured_size("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", 4, 1, 1000000)};
+            configured_size("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", 1, 1, 1000000)};
     std::unordered_map<std::uint64_t, std::uint64_t> block_entry_counts;
 
     Impl() {
