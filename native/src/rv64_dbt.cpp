@@ -783,6 +783,7 @@ struct Rv64Dbt::Impl {
     std::deque<CompileJob> compile_queue;
     std::deque<CompletedCompile> completed_queue;
     std::unordered_set<CompileKey, CompileKeyHash> pending_compile_keys;
+    std::unordered_set<CompileKey, CompileKeyHash> failed_compile_keys;
     std::thread compile_worker;
     bool compile_stopping{};
     const std::size_t compile_queue_capacity{
@@ -1174,7 +1175,8 @@ struct Rv64Dbt::Impl {
             std::fprintf(stderr,
                     "[rv64-dbt] region-build id=%llu entry=0x%016llx cache=%zu blocks=%zu "
                     "jalr-blocks-seen=%zu selected-blocks=%zu\n",
-                    static_cast<unsigned long long>(region_id),
+                    static_cast<unsigned long long>(
+                            region_id.load(std::memory_order_relaxed)),
                     static_cast<unsigned long long>(entry_pc), cache.size(), ordered.size(),
                     jalr_blocks_seen, ordered.size());
             for (const auto guest_pc : ordered) {
@@ -2010,6 +2012,7 @@ struct Rv64Dbt::Impl {
                     std::chrono::steady_clock::now() - orc_add_start);
         }
         if (add_error) {
+            remove_tracker(tracker);
             throw std::runtime_error("ORC add region module failed: "
                     + error_text(std::move(add_error)));
         }
@@ -2106,6 +2109,12 @@ struct Rv64Dbt::Impl {
         pending_compile_keys.erase(key);
     }
 
+    void mark_compile_failed(const CompileKey& key) {
+        std::lock_guard<std::mutex> lock(compile_mutex);
+        pending_compile_keys.erase(key);
+        failed_compile_keys.insert(key);
+    }
+
     bool schedule_tier2(CompiledRegion& source) {
         if (!tiered_jit_enabled || source.optimization_tier >= 2
                 || source.tier2_requested || !ram_sync) return false;
@@ -2129,8 +2138,13 @@ struct Rv64Dbt::Impl {
                 snapshot.generation, snapshot.scheduler_block};
         {
             std::lock_guard<std::mutex> lock(compile_mutex);
+            std::erase_if(failed_compile_keys, [&](const CompileKey& failed) {
+                return failed.code_epoch != epoch || failed.generation != generation;
+            });
             if (compile_stopping || compile_queue.size() >= compile_queue_capacity
-                    || pending_compile_keys.contains(key)) return false;
+                    || pending_compile_keys.contains(key) || failed_compile_keys.contains(key)) {
+                return false;
+            }
             pending_compile_keys.insert(key);
             compile_queue.push_back(CompileJob{std::move(snapshot), key, ram_sync});
             source.tier2_requested = true;
@@ -2189,13 +2203,13 @@ struct Rv64Dbt::Impl {
                 std::fprintf(stderr,
                         "[rv64-dbt-tiered] compile-failed entry=0x%016llx error=%s\n",
                         static_cast<unsigned long long>(job.key.entry_pc), error.what());
-                finish_compile_key(job.key);
+                mark_compile_failed(job.key);
                 continue;
             } catch (...) {
                 std::fprintf(stderr,
                         "[rv64-dbt-tiered] compile-failed entry=0x%016llx error=unknown\n",
                         static_cast<unsigned long long>(job.key.entry_pc));
-                finish_compile_key(job.key);
+                mark_compile_failed(job.key);
                 continue;
             }
 
@@ -2217,6 +2231,7 @@ struct Rv64Dbt::Impl {
                     queued = true;
                 } else {
                     pending_compile_keys.erase(job.key);
+                    failed_compile_keys.insert(job.key);
                 }
             }
             if (!queued && compiled) remove_tracker(compiled->tracker);
@@ -2238,6 +2253,7 @@ struct Rv64Dbt::Impl {
             std::lock_guard<std::mutex> lock(compile_mutex);
             abandoned.swap(completed_queue);
             pending_compile_keys.clear();
+            failed_compile_keys.clear();
         }
         for (auto& item : abandoned) {
             if (item.region) remove_tracker(item.region->tracker);
@@ -2618,6 +2634,21 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
             }
         }
     }
+
+    // Unaffected regions remain valid; rebase them to this generation so
+    // pending old-generation jobs are rejected without permanently disabling
+    // future Tier-2 scheduling for these regions.
+    const auto surviving_epoch = impl_->ram_sync
+            ? impl_->ram_sync->code_epoch.load(std::memory_order_acquire)
+            : impl_->observed_code_epoch;
+    const auto surviving_generation =
+            impl_->cache_generation.load(std::memory_order_acquire);
+    for (auto& region : impl_->regions) {
+        region->code_epoch = surviving_epoch;
+        region->generation = surviving_generation;
+        region->tier2_requested = false;
+    }
+
     if (impl_->trace_regions) {
         std::fprintf(stderr,
                 "[rv64-dbt] invalidate-range source=%s begin=0x%016llx end=0x%016llx size=%llu "
