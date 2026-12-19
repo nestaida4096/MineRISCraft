@@ -2817,6 +2817,7 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
         if (overlaps_translated_bytes || overlaps_fault_site) {
             invalidated_starts.insert(block_start);
             impl_->cache.erase(cached);
+            impl_->block_entry_counts.erase(block_start);
             start = impl_->cache_starts.erase(start);
             impl_->translated_code_ranges_dirty = true;
             if (dbt_timing_enabled()) {
