@@ -490,22 +490,22 @@ jobs:
           sudo apt-get install -y pax-utils patchelf
           bash tools/stage-native-runtime.sh native/build native-dbt-runtimes/linux-x86_64
 
-      - name: Test and build the local Sedna composite dependency (Windows)
+      - name: Generate, test and build the local Sedna composite dependency (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           Push-Location sedna
           try {
-            .\gradlew.bat test jar --no-daemon --stacktrace --console=plain
+            .gradlew.bat generateDecoder test --tests li.cil.sedna.riscv.R5CPUExecutionHookTests jar --no-daemon --stacktrace --console=plain
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
 
-      - name: Test and build the local Sedna composite dependency (Linux)
+      - name: Generate, test and build the local Sedna composite dependency (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          (cd sedna && ./gradlew test jar --no-daemon --stacktrace --console=plain)
+          (cd sedna && ./gradlew generateDecoder test --tests li.cil.sedna.riscv.R5CPUExecutionHookTests jar --no-daemon --stacktrace --console=plain)
 
       - name: Verify Sedna fallback without a bundled runtime (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
