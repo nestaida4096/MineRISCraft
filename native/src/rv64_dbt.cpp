@@ -1128,7 +1128,7 @@ struct Rv64Dbt::Impl {
         snapshot.entry_pc = entry_pc;
         snapshot.code_epoch = code_epoch_before;
         snapshot.scheduler_block = scheduler_block;
-        snapshot.block_starts = std::move(selected_blocks);
+        snapshot.block_starts = selected_blocks;
         snapshot.blocks.reserve(snapshot.block_starts.size());
         for (const auto guest_pc : snapshot.block_starts) {
             const auto found = cache.find(guest_pc);
@@ -1137,7 +1137,6 @@ struct Rv64Dbt::Impl {
             }
             snapshot.blocks.emplace(guest_pc, found->second);
         }
-        const auto& selected_blocks = snapshot.block_starts;
 
         // Once reachable guest blocks are decoded and snapshotted, the remaining
         // work reads only this build's immutable block snapshot and builds LLVM IR.
