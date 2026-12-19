@@ -1,6 +1,9 @@
 name: Cross-platform Native DBT
 
 on:
+  push:
+    branches:
+      - perf/native-dbt-hqemu-tiered-jit
   workflow_dispatch:
     inputs:
       clean_build:
