@@ -81,6 +81,15 @@ tasks.named("remapSourcesJar") {
     archiveClassifier.set("common-sources")
 }
 
+tasks.register("benchmarkVmExecutionWorker", JavaExec) {
+    group = "verification"
+    description = "Runs the production MineRISCraft VM worker headlessly with a 512 MiB guest."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.VmExecutionWorkerBenchmark"
+    args providers.gradleProperty("workerBenchmarkDurationMillis").getOrElse("30000")
+}
+
 tasks.register("benchmarkVmTraces", JavaExec) {
     group = "verification"
     description = "Runs a long straight-line Sedna trace benchmark to isolate branch dispatch overhead."
