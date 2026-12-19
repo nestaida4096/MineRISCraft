@@ -1037,8 +1037,10 @@ int main() try {
     emit(ram,0,0x0080006fU); // JAL x0,+8
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=4;s.pc=base;
     require(dbt.run(s,4)==1&&s.retired==1,"instruction access fault retired count");
-    require(s.pc==base+8&&s.fault_pc==base+8&&s.exception_cause==1,
-            "instruction access fault precise state");
+    require(s.pc==base+8&&s.fault_pc==base+8&&s.exception_cause==0
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::UnsupportedFetch),
+            "instruction fetch outside RAM yields a precise interpreter handoff");
 
     // RV64I immediate arithmetic boundaries and sign extension.
     for (const int immediate : {0, 1, 2047, -2048, -1}) {
@@ -1783,8 +1785,10 @@ int main() try {
     emit16(ram,0,0x0001U);
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=2;s.pc=base;
     require(dbt.run(s,4)==1&&s.retired==1&&s.pc==base+2
-            &&s.exception_cause==1&&s.fault_pc==base+2,
-            "instruction access fault after compressed instruction");
+            &&s.exception_cause==0&&s.fault_pc==base+2
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::UnsupportedFetch),
+            "instruction fetch outside RAM after compressed instruction yields to interpreter");
 
     // A 32-bit instruction beginning at PC+2 faults if its upper halfword is absent.
     dbt.invalidate_all();
@@ -1793,8 +1797,10 @@ int main() try {
     ram[2]=0x93U;ram[3]=0x00U; // low halfword identifies a 32-bit instruction
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=4;s.pc=base;
     require(dbt.run(s,4)==1&&s.retired==1&&s.pc==base+2
-            &&s.exception_cause==1&&s.fault_pc==base+2,
-            "cross-boundary 32-bit instruction fetch fault");
+            &&s.exception_cause==0&&s.fault_pc==base+2
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::UnsupportedFetch),
+            "cross-boundary 32-bit instruction fetch yields to interpreter");
 
     // IALIGN=16 permits a JAL target at PC+2; an odd PC remains misaligned.
     dbt.invalidate_all();
