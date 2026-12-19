@@ -2183,8 +2183,18 @@ struct Rv64Dbt::Impl {
             std::erase_if(failed_compile_keys, [&](const CompileKey& failed) {
                 return failed.code_epoch != epoch || failed.generation != generation;
             });
-            if (compile_stopping || compile_queue.size() >= compile_queue_capacity
-                    || pending_compile_keys.contains(key) || failed_compile_keys.contains(key)) {
+            if (compile_stopping) return false;
+            if (compile_queue.size() >= compile_queue_capacity) {
+                std::fprintf(stderr,
+                        "[rv64-dbt-tiered] queue-full stage=pending entry=0x%016llx "
+                        "queued=%zu capacity=%zu epoch=%llu generation=%llu\\n",
+                        static_cast<unsigned long long>(key.entry_pc),
+                        compile_queue.size(), compile_queue_capacity,
+                        static_cast<unsigned long long>(key.code_epoch),
+                        static_cast<unsigned long long>(key.generation));
+                return false;
+            }
+            if (pending_compile_keys.contains(key) || failed_compile_keys.contains(key)) {
                 return false;
             }
             pending_compile_keys.insert(key);
@@ -2282,6 +2292,12 @@ struct Rv64Dbt::Impl {
                 } else {
                     pending_compile_keys.erase(job.key);
                     failed_compile_keys.insert(job.key);
+                    std::fprintf(stderr,
+                            "[rv64-dbt-tiered] queue-full stage=completed entry=0x%016llx "
+                            "queued=%zu capacity=%zu stopping=%u\\n",
+                            static_cast<unsigned long long>(job.key.entry_pc),
+                            completed_queue.size(), compile_queue_capacity,
+                            compile_stopping ? 1U : 0U);
                 }
             }
             if (queued) {
