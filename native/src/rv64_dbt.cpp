@@ -918,6 +918,11 @@ struct Rv64Dbt::Impl {
     }()};
     const std::uint64_t hot_region_threshold{
             configured_size("MINE_RV64_DBT_HOT_REGION_THRESHOLD", 1000, 1, 1000000000)};
+    // Avoid synchronously materializing one-shot firmware code. Cold entry PCs
+    // execute through Sedna until they are observed repeatedly; only then do we
+    // pay the LLVM/ORC compilation cost for a reusable native region.
+    const std::uint64_t jit_compile_threshold{
+            configured_size("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", 4, 1, 1000000)};
     std::unordered_map<std::uint64_t, std::uint64_t> block_entry_counts;
 
     Impl() {
@@ -950,7 +955,8 @@ struct Rv64Dbt::Impl {
                 optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
                 tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
                 max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
-                static_cast<unsigned long long>(hot_region_threshold));
+                static_cast<unsigned long long>(hot_region_threshold),
+                static_cast<unsigned long long>(jit_compile_threshold));
 
         if (const auto* directory = std::getenv("MINE_RV64_DBT_DUMP_DIR");
                 directory && *directory) {
@@ -2558,6 +2564,14 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                 impl_->cache_starts.insert(state.pc);
                 impl_->translated_code_ranges_dirty = true;
             }
+            auto& entry_count = impl_->block_entry_counts[state.pc];
+            if (entry_count != std::numeric_limits<std::uint64_t>::max()) ++entry_count;
+            if (entry_count < impl_->jit_compile_threshold) {
+                // No LLVM work on cold, mostly one-shot firmware paths. Preserve
+                // the decoded block and retry after Sedna advances the guest PC.
+                state.exit_reason = static_cast<std::uint32_t>(ExitReason::ColdRegion);
+                break;
+            }
             if (impl_->trace_regions) {
                 std::fprintf(stderr,
                         "[rv64-dbt] region-miss pc=0x%016llx cached=%zu scheduler=%u\n",
@@ -2742,24 +2756,21 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
 void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
         bool invalidate_reservations) {
     if (!size) return;
-    impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
-    // This epoch is shared by every DBT handle attached to the same RAM backing.
-    // A JIT build that temporarily releases execution can detect concurrent code
-    // invalidation before publishing its compiled region.
+    // A different DBT handle may already have invalidated shared guest code.
+    // Such an epoch change cannot be range-attributed locally, so conservatively
+    // retire this handle's translations before considering the new write.
     if (impl_->ram_sync) {
-        const auto previous_epoch =
-                impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
-        if (impl_->observed_code_epoch != previous_epoch) {
-            // Do not let a local range invalidation accidentally acknowledge an
-            // earlier write notification from another handle while retaining
-            // unrelated stale translations from that handle's old epoch.
+        const auto current_epoch =
+                impl_->ram_sync->code_epoch.load(std::memory_order_acquire);
+        if (impl_->observed_code_epoch != current_epoch) {
+            impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
             impl_->cache.clear();
             impl_->cache_starts.clear();
             impl_->block_entry_counts.clear();
             impl_->translated_code_ranges_dirty = true;
             impl_->clear_region("shared-code-epoch-changed-before-invalidation");
+            impl_->observed_code_epoch = current_epoch;
         }
-        impl_->observed_code_epoch = previous_epoch + 1;
     }
     const bool measure_invalidation = dbt_timing_enabled();
     const auto invalidation_start = measure_invalidation
@@ -2813,6 +2824,23 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
         } else {
             ++start;
         }
+    }
+
+    // Data-only writes are overwhelmingly common during firmware execution.
+    // They still invalidate LR/SC reservations, but must not churn the JIT cache,
+    // advance the shared code epoch, or rebase every compiled region.
+    if (invalidated_starts.empty()) {
+        if (measure_invalidation) {
+            dbt_timing_add(dbt_timing_stats().invalidation_ns,
+                    std::chrono::steady_clock::now() - invalidation_start);
+        }
+        return;
+    }
+    impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
+    if (impl_->ram_sync) {
+        const auto previous_epoch =
+                impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
+        impl_->observed_code_epoch = previous_epoch + 1;
     }
 
     // A compiled ORC region owns code for every block in block_starts.
