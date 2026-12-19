@@ -1109,10 +1109,24 @@ struct Rv64Dbt::Impl {
                         static_cast<unsigned long long>(guest_pc));
             }
         }
-        // Once reachable guest blocks are decoded, the remaining work reads
-        // only this handle's cache (protected by its C API run mutex) and builds
-        // LLVM IR. It no longer touches guest RAM, so release the shared-RAM
-        // execution mutex before IR construction, optimization, and ORC JIT.
+        // Freeze the selected decoded blocks before releasing the shared-RAM
+        // execution lock. LLVM construction below must consume only this immutable
+        // per-build snapshot, never the mutable decode cache. This is the ownership
+        // boundary required before compilation can safely move to a worker thread.
+        std::unordered_map<std::uint64_t, Block> block_snapshot;
+        block_snapshot.reserve(selected_blocks.size());
+        for (const auto guest_pc : selected_blocks) {
+            const auto found = cache.find(guest_pc);
+            if (found == cache.end()) {
+                throw std::logic_error("selected DBT block disappeared before snapshot");
+            }
+            block_snapshot.emplace(guest_pc, found->second);
+        }
+
+        // Once reachable guest blocks are decoded and snapshotted, the remaining
+        // work reads only this build's immutable block snapshot and builds LLVM IR.
+        // It no longer touches guest RAM or the mutable decode cache, so release the
+        // shared-RAM execution mutex before IR construction, optimization, and ORC JIT.
         struct RelockOnExit {
             RamExecutionLockTiming& timing;
             ~RelockOnExit() { timing.resume(); }
@@ -1283,7 +1297,7 @@ struct Rv64Dbt::Impl {
         };
 
         for (const auto guest_start : selected_blocks) {
-            const auto& block = cache.at(guest_start);
+            const auto& block = block_snapshot.at(guest_start);
             builder.SetInsertPoint(guest_blocks.at(guest_start));
             std::uint64_t guest_pc = guest_start;
             bool terminated = false;
