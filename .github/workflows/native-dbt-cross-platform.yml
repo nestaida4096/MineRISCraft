@@ -639,6 +639,8 @@ jobs:
             benchmark-comparison-*.txt
             worker-interpreter.log
             worker-native.log
+            firmware-interpreter.log
+            firmware-native.log
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
