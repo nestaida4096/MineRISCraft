@@ -579,17 +579,18 @@ public final class NativeSednaCpuDifferential {
                 board.step(16);
 
                 final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
-                require(registers[3] == 0x5a,
-                        "non-contiguous mapped-memory load is handled by Sedna (nativeCpu="
+                require(registers[3] == 0xb4,
+                        "MMIO load observes the result of the preceding AMOADD.D (nativeCpu="
                                 + nativeCpu + ", x3=0x" + Long.toHexString(registers[3]) + ")");
+                require(registers[4] == 0x5a,
+                        "AMOADD.D returns the original MMIO value (nativeCpu="
+                                + nativeCpu + ", x4=0x" + Long.toHexString(registers[4]) + ")");
                 require(device.value() == 0xb4,
                         "ordinary MMIO store and AMOADD.D are both handled by Sedna");
                 if (nativeCpu) {
                     final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                     require(cpu.isNativeEngineAvailable(),
                             "Native engine remains available after memory fallback");
-                    require(registers[4] == 0x5a,
-                            "MMIO AMOADD.D returns the original device value");
                     require(cpu.executionMetrics().lastFallbackReason().equals("NATIVE_INTERPRETER_REQUIRED"),
                             "MMIO AMO must yield to Sedna without being misreported as a guest exception: "
                                     + cpu.executionMetrics().lastFallbackReason());
