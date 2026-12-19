@@ -32,6 +32,7 @@ import javax.imageio.ImageIO;
  */
 public final class VmExecutionWorker implements AutoCloseable {
     private static final long ACCOUNTING_INTERVAL_NANOS = 50_000_000L;
+    private static final long MAX_INSTRUCTIONS_PER_SLICE = 1_000_000L;
     private static final long IDLE_POLL_DELAY_NANOS = 1_000_000L;
     private static final long DIAGNOSTIC_INTERVAL_NANOS = 5_000_000_000L;
     private static final long AUDIO_INTERVAL_NANOS = 10_000_000L;
@@ -75,7 +76,8 @@ public final class VmExecutionWorker implements AutoCloseable {
     public VmExecutionWorker(VmRuntimeManager manager, VmResourceLimits limits) {
         this.manager = Objects.requireNonNull(manager, "manager");
         Objects.requireNonNull(limits, "limits");
-        maximumInstructionsPerSlice = Math.max(1L, limits.maxInstructionsPerTick() / 20L);
+        // Bound one worker turn for responsive I/O and diagnostics, not guest throughput.
+        maximumInstructionsPerSlice = MAX_INSTRUCTIONS_PER_SLICE;
         ThreadFactory factory = task -> {
             Thread thread = new Thread(task, "MineRISCraft-VM-CPU");
             thread.setDaemon(true);
@@ -165,6 +167,11 @@ public final class VmExecutionWorker implements AutoCloseable {
         }
     }
 
+    static double calculateMips(long instructions, long elapsedNanos) {
+        if (instructions <= 0L || elapsedNanos <= 0L) return 0.0;
+        return instructions * 1_000.0 / elapsedNanos;
+    }
+
     private void logGuestProgress(long now) {
         long slices = windowSliceCount.getAndSet(0L);
         long sliceNanos = windowSliceNanos.getAndSet(0L);
@@ -204,8 +211,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long previousSampleNanos = lastDiagnosticSampleNanos.getOrDefault(handle.id(), now);
                 long sampleElapsedNanos = Math.max(0L, now - previousSampleNanos);
                 lastDiagnosticSampleNanos.put(handle.id(), now);
-                double measuredMips = sampleElapsedNanos == 0L ? 0.0
-                        : delta * 1_000.0 / sampleElapsedNanos;
+                double measuredMips = calculateMips(delta, sampleElapsedNanos);
 
                 SednaVm.ExecutionSnapshot snapshot = manager.getExecutionSnapshot(handle.id()).orElse(null);
                 long[] registers = snapshot == null ? new long[32] : snapshot.generalRegisters();
@@ -226,6 +232,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                 lastBoardStepBatches.put(handle.id(), info.executionMetrics().batches());
                 long boardStepAvgUs = batchDelta == 0 ? 0
                         : boardStepDeltaNanos / batchDelta / 1_000L;
+                double executionMips = calculateMips(delta, boardStepDeltaNanos);
                 long batchOverheadAvgUs = batchDelta == 0 ? 0
                         : Math.max(0L, executionDeltaNanos - boardStepDeltaNanos)
                                 / batchDelta / 1_000L;
@@ -243,7 +250,7 @@ public final class VmExecutionWorker implements AutoCloseable {
 
                 MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta={}, " +
-                                "mips={}, sampleMs={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
+                                "mips={}, execMips={}, sampleMs={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
                                 "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, disasm={}, " +
                                 "priv={}, satp=0x{}, pa={}, translation={}, leaf={}, mapped={}@[0x{},0x{}], " +
                                 "ra=0x{}, sp=0x{}, a0=0x{}, a1=0x{}, a2=0x{}, " +
@@ -259,7 +266,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "instructionBudgetMax={}, instructionBudgetRemaining={}, " +
                                 "gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
-                        info.instructionsRetired(), delta, measuredMips,
+                        info.instructionsRetired(), delta, measuredMips, executionMips,
                         sampleElapsedNanos / 1_000_000.0,
                         info.executionMetrics().batches(),
                         info.executionMetrics().totalNanos() / 1_000_000.0,
