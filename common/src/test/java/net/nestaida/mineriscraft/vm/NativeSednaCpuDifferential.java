@@ -563,11 +563,12 @@ public final class NativeSednaCpuDifferential {
             try {
                 require(board.addDevice(RAM_BASE, ram), "map contiguous guest RAM");
                 require(board.addDevice(deviceBase, device), "map MMIO outside contiguous guest RAM");
-                final ByteBuffer code = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
+                final ByteBuffer code = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
                 code.putInt(0x100000b7); // lui x1, 0x10000
                 code.putInt(0x05a00113); // addi x2, x0, 0x5a
-                code.putInt(0x0020b023); // sd x2, 0(x1): must fall back to mapped device memory
-                code.putInt(0x0000b183); // ld x3, 0(x1): must fall back to mapped device memory
+                code.putInt(0x0020b023); // sd x2, 0(x1): mapped MMIO store
+                code.putInt(encodeAtomic(0x00, 2, 1, 3, 4)); // amoadd.d x4,x2,(x1): MMIO atomic fallback
+                code.putInt(0x0000b183); // ld x3, 0(x1): mapped MMIO load
                 code.putInt(0x0000006f); // jal x0, 0
                 code.flip();
                 ram.store(0, code);
@@ -581,11 +582,17 @@ public final class NativeSednaCpuDifferential {
                 require(registers[3] == 0x5a,
                         "non-contiguous mapped-memory load is handled by Sedna (nativeCpu="
                                 + nativeCpu + ", x3=0x" + Long.toHexString(registers[3]) + ")");
-                require(device.value() == 0x5a,
-                        "MMIO store is handled by Sedna");
+                require(device.value() == 0xb4,
+                        "ordinary MMIO store and AMOADD.D are both handled by Sedna");
                 if (nativeCpu) {
-                    require(((NativeR5Cpu) board.getCpu()).isNativeEngineAvailable(),
+                    final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                    require(cpu.isNativeEngineAvailable(),
                             "Native engine remains available after memory fallback");
+                    require(registers[4] == 0x5a,
+                            "MMIO AMOADD.D returns the original device value");
+                    require(cpu.executionMetrics().lastFallbackReason().equals("NATIVE_INTERPRETER_REQUIRED"),
+                            "MMIO AMO must yield to Sedna without being misreported as a guest exception: "
+                                    + cpu.executionMetrics().lastFallbackReason());
                 }
             } finally {
                 if (board.getCpu() instanceof NativeR5Cpu cpu) {
