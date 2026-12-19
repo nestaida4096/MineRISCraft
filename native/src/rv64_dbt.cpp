@@ -275,6 +275,7 @@ bool execute_atomic(CpuState& state) {
         // Likewise, let Sedna report misalignment instead of manufacturing a DBT fault.
         state.fault_pc = state.pc;
         state.fault_value = address;
+        state.exception_cause = 0;
         state.fault_instruction = instruction;
         state.exit_reason = static_cast<std::uint32_t>(ExitReason::InterpreterRequired);
         return false;
