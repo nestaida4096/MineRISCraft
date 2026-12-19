@@ -472,6 +472,11 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> region_hits{0};
     std::atomic<std::uint64_t> region_misses{0};
     std::atomic<std::uint64_t> region_evictions{0};
+    std::atomic<std::uint64_t> region_lookup_ns{0};
+    std::atomic<std::uint64_t> region_lookup_max_ns{0};
+    std::atomic<std::uint64_t> region_candidates_scanned{0};
+    std::atomic<std::uint64_t> run_mutex_wait_ns{0};
+    std::atomic<std::uint64_t> run_mutex_wait_max_ns{0};
 };
 
 static std::size_t configured_size(const char* name, std::size_t fallback,
@@ -656,6 +661,11 @@ static void dbt_timing_report_if_due() {
     const auto region_hits = s.region_hits.exchange(0, std::memory_order_relaxed);
     const auto region_misses = s.region_misses.exchange(0, std::memory_order_relaxed);
     const auto region_evictions = s.region_evictions.exchange(0, std::memory_order_relaxed);
+    const auto region_lookup = s.region_lookup_ns.exchange(0, std::memory_order_relaxed);
+    const auto region_lookup_max = s.region_lookup_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto region_scanned = s.region_candidates_scanned.exchange(0, std::memory_order_relaxed);
+    const auto run_mutex_wait = s.run_mutex_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto run_mutex_wait_max = s.run_mutex_wait_max_ns.exchange(0, std::memory_order_relaxed);
     const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto ram_wait_max = s.ram_wait_max_ns.exchange(0, std::memory_order_relaxed);
     const auto ram_wait_1s = s.ram_wait_over_1s.exchange(0, std::memory_order_relaxed);
@@ -684,7 +694,9 @@ static void dbt_timing_report_if_due() {
     const auto executions = s.native_exec_count.exchange(0, std::memory_order_relaxed);
 
     std::fprintf(stderr,
-            "[rv64-dbt-timing] calls=%llu ram-lock-wait-ms=%.3f "
+            "[rv64-dbt-timing] calls=%llu run-mutex-wait-ms=%.3f run-mutex-wait-max-ms=%.3f "
+            "region-lookup-ms=%.3f region-lookup-max-ms=%.3f region-candidates-scanned=%llu "
+            "ram-lock-wait-ms=%.3f "
             "ram-lock-wait-max-ms=%.3f ram-lock-wait-over-1s=%llu "
             "ram-lock-wait-over-5s=%llu ram-lock-wait-over-10s=%llu "
             "ram-lock-hold-ms=%.3f ram-lock-hold-max-ms=%.3f "
@@ -698,8 +710,11 @@ static void dbt_timing_report_if_due() {
             "native-exec-ms=%.3f native-exec-calls=%llu "
             "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
             "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
-            static_cast<unsigned long long>(interval), ram / 1.0e6,
-            ram_wait_max / 1.0e6,
+            static_cast<unsigned long long>(interval),
+            run_mutex_wait / 1.0e6, run_mutex_wait_max / 1.0e6,
+            region_lookup / 1.0e6, region_lookup_max / 1.0e6,
+            static_cast<unsigned long long>(region_scanned),
+            ram / 1.0e6, ram_wait_max / 1.0e6,
             static_cast<unsigned long long>(ram_wait_1s),
             static_cast<unsigned long long>(ram_wait_5s),
             static_cast<unsigned long long>(ram_wait_10s),
@@ -1055,9 +1070,26 @@ struct Rv64Dbt::Impl {
     }
 
     CompiledRegion* find_region(std::uint64_t pc, bool scheduler_block) {
+        const bool measure_lookup = dbt_timing_enabled();
+        const auto lookup_started = measure_lookup
+                ? std::chrono::steady_clock::now()
+                : std::chrono::steady_clock::time_point{};
+        std::uint64_t scanned = 0;
+        const auto record_lookup = [&] {
+            if (!measure_lookup) return;
+            const auto elapsed = std::chrono::steady_clock::now() - lookup_started;
+            auto& stats = dbt_timing_stats();
+            dbt_timing_add(stats.region_lookup_ns, elapsed);
+            dbt_timing_update_maximum(stats.region_lookup_max_ns,
+                    static_cast<std::uint64_t>(
+                            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+            stats.region_candidates_scanned.fetch_add(scanned, std::memory_order_relaxed);
+        };
         for (auto& candidate : regions) {
+            ++scanned;
             if (candidate->scheduler_block == scheduler_block
                     && candidate->block_starts.contains(pc)) {
+                record_lookup();
                 candidate->last_used = ++region_use_clock;
                 if (dbt_timing_enabled()) {
                     dbt_timing_stats().region_hits.fetch_add(1, std::memory_order_relaxed);
@@ -1072,6 +1104,7 @@ struct Rv64Dbt::Impl {
                 return candidate.get();
             }
         }
+        record_lookup();
         return nullptr;
     }
 
@@ -2362,7 +2395,20 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         bool scheduler_block) {
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
-    std::unique_lock<std::mutex> instance_lock(impl_->run_mutex);
+    const bool measure_run_mutex = dbt_timing_enabled();
+    const auto run_mutex_wait_started = measure_run_mutex
+            ? std::chrono::steady_clock::now()
+            : std::chrono::steady_clock::time_point{};
+    std::unique_lock<std::mutex> instance_lock(impl_->run_mutex, std::defer_lock);
+    instance_lock.lock();
+    if (measure_run_mutex) {
+        const auto elapsed = std::chrono::steady_clock::now() - run_mutex_wait_started;
+        auto& stats = dbt_timing_stats();
+        dbt_timing_add(stats.run_mutex_wait_ns, elapsed);
+        dbt_timing_update_maximum(stats.run_mutex_wait_max_ns,
+                static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+    }
     auto selected_ram_sync = ram_sync_for(state.ram);
     if (impl_->ram_sync != selected_ram_sync) {
         impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
