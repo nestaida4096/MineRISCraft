@@ -34,6 +34,13 @@ std::uint16_t encode_cb(bool nonzero, std::int32_t offset) {
             | (((v>>5)&1U)<<2));
 }
 void require(bool v,const char* what){if(!v)throw std::runtime_error(what);}
+void set_environment(const char* name, const char* value) {
+#ifdef _WIN32
+    if (_putenv_s(name, value) != 0) throw std::runtime_error("could not set test environment");
+#else
+    if (setenv(name, value, 1) != 0) throw std::runtime_error("could not set test environment");
+#endif
+}
 std::uint32_t enc_b(std::int32_t offset,unsigned rs2,unsigned rs1,unsigned funct3) {
     const auto value=static_cast<std::uint32_t>(offset)&0x1fffU;
     return (((value>>12U)&1U)<<31U) | (((value>>5U)&0x3fU)<<25U)
@@ -42,6 +49,9 @@ std::uint32_t enc_b(std::int32_t offset,unsigned rs2,unsigned rs1,unsigned funct
 }
 }
 int main() try {
+    // Existing architectural tests exercise eager compilation; production defaults
+    // to hot-region compilation after repeated entry.
+    set_environment("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", "1");
     std::vector<std::uint8_t> ram(4096);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5
     emit(ram,4,0x00700113U);  // ADDI x2,x0,7
@@ -55,6 +65,12 @@ int main() try {
     require(s.x[0]==0&&s.pc==base,"x0 and JAL target");
     require(dbt.cached_blocks()==1,"translation cache");
     require(dbt.cached_region_count()==1,"compiled translation region cache");
+    const auto data_write_cached_blocks = dbt.cached_blocks();
+    const auto data_write_cached_regions = dbt.cached_region_count();
+    dbt.invalidate_range(base + 128, 4);
+    require(dbt.cached_blocks() == data_write_cached_blocks
+            && dbt.cached_region_count() == data_write_cached_regions,
+            "data-only external write preserves decoded blocks and compiled regions");
     dbt.invalidate_all();
     require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
             "full invalidation clears decoded blocks and every compiled region");
@@ -1853,6 +1869,35 @@ int main() try {
     require(s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::StopRequested),
             "asynchronous stop exit reason");
     require(s.pc==base||s.pc==base+4,"asynchronous stop instruction boundary");
+
+    // Cold firmware entry points should not pay LLVM/ORC materialization cost
+    // until the same entry PC is revisited. Simulate Sedna interpreting one
+    // instruction after each cold-region handoff, then let the hot loop promote.
+    set_environment("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", "3");
+    Rv64Dbt cold_dbt;
+    std::fill(ram.begin(), ram.end(), 0);
+    emit(ram, 0, 0x00108093U); // ADDI x1,x1,1
+    emit(ram, 4, 0xffdff06fU); // JAL x0,-4
+    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
+    const auto cold_exit = static_cast<std::uint32_t>(
+            mineriscraft::dbt::ExitReason::ColdRegion);
+    require(cold_dbt.run(s, 10) == 0 && s.exit_reason == cold_exit
+            && cold_dbt.cached_region_count() == 0,
+            "first cold entry yields to interpreter without compiling");
+    s.x[1]++; s.pc=base+4; ++s.retired; // interpreter ADDI
+    require(cold_dbt.run(s, 10) == 0 && s.exit_reason == cold_exit
+            && cold_dbt.cached_region_count() == 0,
+            "first cold branch entry yields without compiling");
+    s.pc=base; ++s.retired; // interpreter JAL
+    require(cold_dbt.run(s, 10) == 0 && s.exit_reason == cold_exit
+            && cold_dbt.cached_region_count() == 0,
+            "second visit remains below hot compilation threshold");
+    s.x[1]++; s.pc=base+4; ++s.retired;
+    require(cold_dbt.run(s, 10) == 0 && s.exit_reason == cold_exit,
+            "second branch visit remains interpreted");
+    s.pc=base; ++s.retired;
+    require(cold_dbt.run(s, 10) == 10 && cold_dbt.cached_region_count() == 1,
+            "hot loop is compiled after reaching configured entry threshold");
 
     std::cout<<"rv64-dbt-tests: PASS\n";return 0;
 } catch(const std::exception& e) {
