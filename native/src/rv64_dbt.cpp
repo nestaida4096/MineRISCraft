@@ -716,6 +716,8 @@ struct Rv64Dbt::Impl {
         std::unordered_set<std::uint64_t> block_starts;
         llvm::orc::ResourceTrackerSP tracker;
         std::uint64_t last_used{};
+        std::uint64_t invocation_count{};
+        std::uint64_t guest_instruction_count{};
     };
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
@@ -753,6 +755,13 @@ struct Rv64Dbt::Impl {
     std::uint64_t region_id{};
     std::uint64_t region_use_clock{};
     bool trace_regions{};
+    const bool hotness_profiling{[] {
+        const auto* value = std::getenv("MINE_RV64_DBT_PROFILE_HOT_REGIONS");
+        return value && *value && std::string(value) != "0";
+    }()};
+    const std::uint64_t hot_region_threshold{
+            configured_size("MINE_RV64_DBT_HOT_REGION_THRESHOLD", 1000, 1, 1000000000)};
+    std::unordered_map<std::uint64_t, std::uint64_t> block_entry_counts;
 
     Impl() {
         if (const auto* trace = std::getenv("MINE_RV64_DBT_TRACE_REGIONS");
@@ -777,12 +786,13 @@ struct Rv64Dbt::Impl {
         }
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
-        if (dbt_timing_enabled() || trace_regions) {
+        if (dbt_timing_enabled() || trace_regions || hotness_profiling) {
             std::fprintf(stderr,
                     "[rv64-dbt-config] opt=%s codegen-opt=%s region-blocks=%zu "
-                    "max-cached-regions=%zu\n",
+                    "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu\n",
                     optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
-                    max_region_blocks, max_cached_regions);
+                    max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
+                    static_cast<unsigned long long>(hot_region_threshold));
         }
 
         if (const auto* directory = std::getenv("MINE_RV64_DBT_DUMP_DIR");
@@ -1916,6 +1926,7 @@ struct Rv64Dbt::Impl {
             if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
             cache.clear();
             cache_starts.clear();
+            block_entry_counts.clear();
             translated_code_ranges_dirty = true;
             clear_region("jit-code-epoch-changed");
             observed_code_epoch = ram_sync->code_epoch.load(std::memory_order_acquire);
@@ -1999,6 +2010,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         // them before executing or reusing any translation.
         impl_->cache.clear();
         impl_->cache_starts.clear();
+        impl_->block_entry_counts.clear();
         impl_->translated_code_ranges_dirty = true;
         impl_->clear_region("shared-code-epoch-changed");
         impl_->observed_code_epoch = current_code_epoch;
@@ -2052,6 +2064,22 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         impl_->refresh_translated_code_ranges(state);
 
         const auto input_pc = state.pc;
+        if (impl_->hotness_profiling) {
+            auto& entry_count = impl_->block_entry_counts[input_pc];
+            if (entry_count != std::numeric_limits<std::uint64_t>::max()) ++entry_count;
+            if (selected_region->invocation_count != std::numeric_limits<std::uint64_t>::max()) {
+                ++selected_region->invocation_count;
+            }
+            if (entry_count == impl_->hot_region_threshold) {
+                std::fprintf(stderr,
+                        "[rv64-dbt-hotness] event=hot-region entry=0x%016llx "
+                        "entries=%llu region=%llu region-blocks=%zu\n",
+                        static_cast<unsigned long long>(input_pc),
+                        static_cast<unsigned long long>(entry_count),
+                        static_cast<unsigned long long>(selected_region->id),
+                        selected_region->block_starts.size());
+            }
+        }
         const auto executed = [&] {
             if (!dbt_timing_enabled()) {
                 return selected_region->function(&state, instruction_count - total);
@@ -2081,12 +2109,16 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
-                    "executed=%llu blocks=%zu reason=%s target-cached=%u target-region=%llu\n",
+                    "executed=%llu blocks=%zu hot-invocations=%llu hot-instructions=%llu "
+                    "reason=%s target-cached=%u target-region=%llu\n",
                     static_cast<unsigned long long>(selected_region->id),
                     static_cast<unsigned long long>(input_pc),
                     static_cast<unsigned long long>(state.pc),
                     static_cast<unsigned long long>(executed),
-                    selected_region->block_starts.size(), reason_name,
+                    selected_region->block_starts.size(),
+                    static_cast<unsigned long long>(selected_region->invocation_count),
+                    static_cast<unsigned long long>(selected_region->guest_instruction_count),
+                    reason_name,
                     impl_->cache.find(state.pc) != impl_->cache.end() ? 1U : 0U,
                     [&] {
                         for (const auto& region : impl_->regions) {
@@ -2101,6 +2133,11 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("translation region exceeded instruction budget");
         }
         total += executed;
+        if (impl_->hotness_profiling) {
+            const auto remaining = std::numeric_limits<std::uint64_t>::max()
+                    - selected_region->guest_instruction_count;
+            selected_region->guest_instruction_count += std::min(executed, remaining);
+        }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)
                 || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)) {
             break;
@@ -2181,6 +2218,7 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
             // unrelated stale translations from that handle's old epoch.
             impl_->cache.clear();
             impl_->cache_starts.clear();
+            impl_->block_entry_counts.clear();
             impl_->translated_code_ranges_dirty = true;
             impl_->clear_region("shared-code-epoch-changed-before-invalidation");
         }
@@ -2281,6 +2319,7 @@ void Rv64Dbt::invalidate_code_translations() {
     // spuriously invalidate a reservation established by LR.D/LR.W.
     impl_->cache.clear();
     impl_->cache_starts.clear();
+    impl_->block_entry_counts.clear();
     impl_->translated_code_ranges_dirty = true;
     impl_->clear_region("translation-invalidation");
 }
