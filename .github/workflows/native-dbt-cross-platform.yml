@@ -11,6 +11,16 @@ on:
         options:
           - build-and-test
           - test-only
+      tiered_jit:
+        description: "Enable experimental background O2 compilation and Tier-2 promotion in native benchmarks."
+        required: true
+        type: boolean
+        default: false
+      tiered_hot_threshold:
+        description: "Region-entry threshold for Tier-2 promotion tests (use 1 to request promotion early)."
+        required: true
+        type: number
+        default: 1
       codegen_opt_level:
         description: "LLVM host machine-code generation optimization level for A/B testing."
         required: true
@@ -250,6 +260,43 @@ jobs:
           ctest --test-dir native/build -C Release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify Tiered JIT O2 promotion (Windows)
+        if: inputs.run_mode != 'test-only' && inputs.tiered_jit && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MINE_RV64_DBT_TIERED_JIT: "1"
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
+          MINE_RV64_DBT_OPT_LEVEL: "O1"
+        run: |
+          $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
+          if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
+          $log = "native-tiered-jit-smoke.log"
+          & $benchmark 1000002 10000002 250002 --memory 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Tiered JIT benchmark failed (exit=$LASTEXITCODE)." }
+          if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] worker-start')) { throw "Tiered JIT worker did not start." }
+          if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] publish tier=2')) { throw "Tier-2 O2 code was not published; inspect native-tiered-jit-smoke.log." }
+
+      - name: Verify Tiered JIT O2 promotion (Linux)
+        if: inputs.run_mode != 'test-only' && inputs.tiered_jit && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_TIERED_JIT: "1"
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
+          MINE_RV64_DBT_OPT_LEVEL: "O1"
+        run: |
+          set -euo pipefail
+          benchmark=native/build/rv64-dbt-benchmark
+          test -x "$benchmark"
+          log=native-tiered-jit-smoke.log
+          "$benchmark" 1000002 10000002 250002 --memory 2>&1 | tee "$log"
+          grep -q '\[rv64-dbt-tiered\] worker-start' "$log"
+          grep -q '\[rv64-dbt-tiered\] publish tier=2' "$log" || {
+            echo "::error::Tier-2 O2 code was not published; inspect $log."
+            exit 2
+          }
+
       - name: Save verified native CMake build cache
         if: inputs.run_mode != 'test-only' && steps.native-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -260,6 +307,10 @@ jobs:
       - name: Compare JIT optimization, region size and LRU settings (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
+        env:
+          MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
           if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
@@ -294,6 +345,10 @@ jobs:
       - name: Compare JIT optimization, region size and LRU settings (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           set -euo pipefail
           benchmark=native/build/rv64-dbt-benchmark
@@ -397,6 +452,10 @@ jobs:
       - name: Benchmark Interpreter and Native with identical workload (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
+        env:
+          MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
@@ -408,6 +467,10 @@ jobs:
       - name: Benchmark Interpreter and Native with identical workload (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           set -euo pipefail
           common=(-PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer
@@ -439,6 +502,7 @@ jobs:
             benchmark-comparison.txt
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
+            native-tiered-jit-smoke.log
             ctest-inventory.log
             native/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
