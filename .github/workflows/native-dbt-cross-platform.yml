@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - perf/native-dbt-hqemu-tiered-jit
+      - diagnostics/gameplay-mips-headless
   workflow_dispatch:
     inputs:
       clean_build:
@@ -60,6 +61,9 @@ jobs:
     timeout-minutes: 90
     env:
       MINE_RV64_DBT_CODEGEN_OPT_LEVEL: ${{ inputs.codegen_opt_level }}
+      MINE_RV64_DBT_TIMING: "1"
+      MINE_RV64_DBT_TIMING_INTERVAL: "64"
+      JAVA_TOOL_OPTIONS: "-Dmineriscraft.nativeDbt.lockDiagnostics=true"
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4
@@ -482,12 +486,20 @@ jobs:
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
-          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=100000000", "-PbenchmarkInstructions=100000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
-          gradle :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gradle :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
+          $base = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWarmup=100000000", "-PbenchmarkInstructions=100000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          foreach ($workload in @("--integer", "--memory", "--mixed", "--region")) {
+            $tag = $workload.TrimStart('-')
+            $interpreterLog = "benchmark-interpreter-$tag.log"
+            $nativeLog = "benchmark-native-$tag.log"
+            $comparison = "benchmark-comparison-$tag.txt"
+            Write-Host "Headless runtime workload: $workload"
+            gradle :common:benchmarkVmParity @base "-PbenchmarkWorkload=$workload" 2>&1 | Tee-Object $interpreterLog
+            if ($LASTEXITCODE -ne 0) { throw "Interpreter workload $workload failed (exit=$LASTEXITCODE)." }
+            gradle :common:benchmarkVmParityNative @base "-PbenchmarkWorkload=$workload" "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object $nativeLog
+            if ($LASTEXITCODE -ne 0) { throw "Native workload $workload failed (exit=$LASTEXITCODE)." }
+            python tools/compare-native-benchmarks.py $interpreterLog $nativeLog $comparison
+            if ($LASTEXITCODE -ne 0) { throw "Benchmark comparison $workload failed (exit=$LASTEXITCODE)." }
+          }
 
       - name: Benchmark Interpreter and Native with identical workload (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
@@ -498,14 +510,20 @@ jobs:
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           set -euo pipefail
-          common=(-PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer
-            -PbenchmarkWarmup=100000000 -PbenchmarkInstructions=100000000
+          base=(-PbenchmarkPath=--mod-runtime -PbenchmarkWarmup=100000000 -PbenchmarkInstructions=100000000
             -PbenchmarkBatch=250000 -PbenchmarkSamples=9 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna
             --no-daemon --console=plain)
-          gradle :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
-          gradle :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
-            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 2>&1 | tee benchmark-native.log
-          python3 tools/compare-native-benchmarks.py benchmark-interpreter.log benchmark-native.log benchmark-comparison.txt
+          for workload in --integer --memory --mixed --region; do
+            tag="${workload#--}"
+            interpreter_log="benchmark-interpreter-$tag.log"
+            native_log="benchmark-native-$tag.log"
+            comparison="benchmark-comparison-$tag.txt"
+            echo "Headless runtime workload: $workload"
+            gradle :common:benchmarkVmParity "${base[@]}" "-PbenchmarkWorkload=$workload" 2>&1 | tee "$interpreter_log"
+            gradle :common:benchmarkVmParityNative "${base[@]}" "-PbenchmarkWorkload=$workload" -PnativeBatch=16384 \
+              -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 2>&1 | tee "$native_log"
+            python3 tools/compare-native-benchmarks.py "$interpreter_log" "$native_log" "$comparison"
+          done
 
       - name: Upload staged platform runtime
         if: always() && inputs.run_mode != 'test-only'
@@ -522,9 +540,9 @@ jobs:
         with:
           name: native-dbt-diagnostics-${{ matrix.platform }}
           path: |
-            benchmark-interpreter.log
-            benchmark-native.log
-            benchmark-comparison.txt
+            benchmark-interpreter-*.log
+            benchmark-native-*.log
+            benchmark-comparison-*.txt
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
