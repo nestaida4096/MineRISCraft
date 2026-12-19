@@ -82,6 +82,14 @@ int main() try {
             &&state.exception_cause==2&&state.fault_pc==base
             &&state.fault_instruction==0xffffffffU,
             "C ABI precise guest exception metadata");
+    // A RAM-external fetch is reported separately from an architectural trap.
+    state.pc=base-4;state.retired=0;state.exception_cause=0;
+    mcrv64_dbt_invalidate_all(dbt);
+    status=mcrv64_dbt_run(dbt,&state,1,&executed,error,sizeof(error));
+    require(status==0&&executed==0&&state.retired==0&&state.pc==base-4
+            &&state.exit_reason==11&&state.exception_cause==0,
+            "C ABI exposes unsupported RAM fetch as a non-guest-exception exit");
+
     // A legal CSR encoding is not an architectural trap merely because the
     // native engine does not model privileged state. The C ABI must expose the
     // dedicated interpreter-required exit and leave PC/retired unchanged.
