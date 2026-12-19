@@ -61,4 +61,11 @@ class VmServerConfigTest {
         Files.writeString(config, "requireOperator=maybe\n");
         assertThrows(IOException.class, () -> VmServerConfig.loadOrCreate(config));
     }
+    @Test
+    void calculatesMipsUsingNanosecondInput() {
+        assertEquals(100.0, VmExecutionWorker.calculateMips(50_000_000L, 500_000_000L), 0.0001);
+        assertEquals(1.0, VmExecutionWorker.calculateMips(1_000_000L, 1_000_000_000L), 0.0001);
+        assertEquals(0.0, VmExecutionWorker.calculateMips(0L, 1_000_000L));
+        assertEquals(0.0, VmExecutionWorker.calculateMips(10L, 0L));
+    }
 }
