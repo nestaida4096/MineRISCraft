@@ -486,7 +486,7 @@ jobs:
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
-          $base = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWarmup=99999996", "-PbenchmarkInstructions=99999996", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          $base = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWarmup=99999840", "-PbenchmarkInstructions=99999840", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
           foreach ($workload in @("--integer", "--memory", "--mixed", "--region")) {
             $tag = $workload.TrimStart('-')
             $interpreterLog = "benchmark-interpreter-$tag.log"
@@ -510,7 +510,7 @@ jobs:
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           set -euo pipefail
-          base=(-PbenchmarkPath=--mod-runtime -PbenchmarkWarmup=99999996 -PbenchmarkInstructions=99999996
+          base=(-PbenchmarkPath=--mod-runtime -PbenchmarkWarmup=99999840 -PbenchmarkInstructions=99999840
             -PbenchmarkBatch=250000 -PbenchmarkSamples=9 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna
             --no-daemon --console=plain)
           for workload in --integer --memory --mixed --region; do
