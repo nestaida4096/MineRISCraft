@@ -2527,9 +2527,16 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("translation region exceeded instruction budget");
         }
         total += executed;
+        if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::UnsupportedFetch)) {
+            // Keep the fetch handoff PC in the same diagnostic field used by
+            // architectural faults. The generated dispatcher has already
+            // restored state.pc to the exact unsupported fetch address.
+            state.fault_pc = state.pc;
+            state.exception_cause = 0;
+            break;
+        }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)
-                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)
-                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::UnsupportedFetch)) {
+                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)) {
             break;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::Atomic)) {
