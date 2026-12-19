@@ -92,6 +92,21 @@ int main() try {
     require(dbt.run(s,1)==1&&s.retired==1&&s.x[1]==5&&s.pc==base+4,
             "native execution resumes when PC enters the supported RAM window");
 
+    s.pc=base+ram.size()+2;
+    require(dbt.run(s,1)==0&&s.pc==base+ram.size()+2
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::UnsupportedFetch),
+            "instruction fetch beyond RAM end yields as unsupported fetch");
+
+    // The first halfword is in RAM and identifies a 32-bit instruction, but
+    // the remaining two bytes cross the end of the DBT RAM window.
+    ram[ram.size()-2]=0x93;ram[ram.size()-1]=0x00;
+    s.pc=base+ram.size()-2;
+    require(dbt.run(s,1)==0&&s.pc==base+ram.size()-2
+            &&s.exit_reason==static_cast<std::uint32_t>(
+                    mineriscraft::dbt::ExitReason::UnsupportedFetch),
+            "32-bit instruction crossing RAM end yields as unsupported fetch");
+
     // EBREAK is different: it is a real architectural breakpoint exception.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
