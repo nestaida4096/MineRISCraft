@@ -876,9 +876,13 @@ struct Rv64Dbt::Impl {
     std::set<std::uint64_t> cache_starts;
     const std::size_t max_region_blocks{
             configured_size("MINE_RV64_DBT_REGION_BLOCKS", 16, 1, 256)};
-    // Bound retained ORC code while allowing benchmark runs to compare LRU capacities.
+    // Firmware workloads commonly visit thousands of distinct basic-block regions.
+    // A 16-region default causes continuous ORC teardown/recompilation (the EDK2
+    // headless trace built 3,185 regions and evicted 3,119 in one run). Retain a
+    // bounded working set large enough for that firmware path; callers can still
+    // lower this explicitly when host memory is constrained.
     const std::size_t max_cached_regions{
-            configured_size("MINE_RV64_DBT_MAX_CACHED_REGIONS", 16, 1, 1024)};
+            configured_size("MINE_RV64_DBT_MAX_CACHED_REGIONS", 4096, 1, 4096)};
     const std::string optimization_level_name{configured_optimization_level_name()};
     const llvm::OptimizationLevel optimization_level{
             optimization_level_for(optimization_level_name)};
