@@ -274,7 +274,9 @@ jobs:
           $log = "native-tiered-jit-smoke.log"
           & $benchmark 1000002 1000000002 250002 --memory 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw "Tiered JIT benchmark failed (exit=$LASTEXITCODE)." }
+          if (!(Select-String -Path $log -Pattern '\[rv64-dbt-config\].*tiered-jit=1')) { throw "Tiered JIT effective configuration was not reported as enabled." }
           if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] worker-start')) { throw "Tiered JIT worker did not start." }
+          if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] compile-complete.*tier=2 current=1')) { throw "Tier-2 O2 compilation did not complete for a current snapshot." }
           if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] publish tier=2')) { throw "Tier-2 O2 code was not published; inspect native-tiered-jit-smoke.log." }
 
       - name: Verify Tiered JIT O2 promotion (Linux)
@@ -291,7 +293,9 @@ jobs:
           test -x "$benchmark"
           log=native-tiered-jit-smoke.log
           "$benchmark" 1000002 1000000002 250002 --memory 2>&1 | tee "$log"
+          grep -q '\[rv64-dbt-config\].*tiered-jit=1' "$log"
           grep -q '\[rv64-dbt-tiered\] worker-start' "$log"
+          grep -q '\[rv64-dbt-tiered\] compile-complete.*tier=2 current=1' "$log"
           grep -q '\[rv64-dbt-tiered\] publish tier=2' "$log" || {
             echo "::error::Tier-2 O2 code was not published; inspect $log."
             exit 2
