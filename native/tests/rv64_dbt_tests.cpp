@@ -80,12 +80,11 @@ int main() try {
         call_state.ram_base = base;
         call_state.ram_size = call_ram.size();
         call_state.pc = base;
-        const auto builds_before = call_dbt.region_build_count();
         require(call_dbt.run(call_state, 4) == 4,
                 "direct JAL call and return retire the complete four-instruction path");
         require(call_state.pc == base + 8 && call_state.x[2] == 1 && call_state.x[3] == 1,
                 "direct JAL call returns to and executes the caller continuation");
-        require(call_dbt.region_build_count() == builds_before + 1,
+        require(call_dbt.cached_region_count() == 1,
                 "direct JAL call and JALR return reuse one compiled region");
     }
 
@@ -106,12 +105,11 @@ int main() try {
         call_state.ram_size = call_ram.size();
         call_state.pc = base;
         call_state.x[5] = base + 16;
-        const auto builds_before = call_dbt.region_build_count();
         require(call_dbt.run(call_state, 4) == 4,
                 "indirect JALR call and return retire the complete four-instruction path");
         require(call_state.pc == base + 8 && call_state.x[2] == 1 && call_state.x[3] == 1,
                 "indirect JALR call returns to and executes the caller continuation");
-        require(call_dbt.region_build_count() == builds_before + 2,
+        require(call_dbt.cached_region_count() == 2,
                 "indirect JALR call compiles caller and callee regions without a third return region");
     }
 
@@ -131,11 +129,11 @@ int main() try {
             require(hot_dbt.run(hot_state, 1) == 0
                     && hot_state.exit_reason == static_cast<std::uint32_t>(
                             mineriscraft::dbt::ExitReason::ColdRegion)
-                    && hot_dbt.region_build_count() == 0,
+                    && hot_dbt.cached_region_count() == 0,
                     "cold loop entries yield without compiling before hot threshold");
         }
         require(hot_dbt.run(hot_state, 1) == 1
-                && hot_dbt.region_build_count() == 1
+                && hot_dbt.cached_region_count() == 1
                 && hot_state.exit_reason == static_cast<std::uint32_t>(
                         mineriscraft::dbt::ExitReason::BudgetExhausted),
                 "repeated loop entry promotes the region to Native execution");
