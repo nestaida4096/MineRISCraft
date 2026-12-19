@@ -18,7 +18,8 @@ enum class ExitReason : std::uint32_t {
     Atomic = 8,
     SchedulerYield = 9,
     InterpreterRequired = 10,
-    UnsupportedFetch = 11
+    UnsupportedFetch = 11,
+    ColdRegion = 12
 };
 
 struct CpuState {
