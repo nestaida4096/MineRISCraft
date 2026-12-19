@@ -542,36 +542,41 @@ int main() try {
             &&ram[156]==0&&ram[157]==0&&ram[158]==0&&ram[159]==0,
             "SB/SH/SW/SD little-endian memory effects");
 
-    // An out-of-range data access must fault precisely without retiring the
-    // faulting instruction or changing its destination register.
+    // Non-RAM accesses may be MMIO or unmapped. Delegate to Sedna without
+    // retiring the faulting instruction or changing its destination register.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x0000b103U); // LD x2,0(x1)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4096;s.x[2]=0x55;
-    require(dbt.run(s,4)==0&&s.retired==0,"load access fault retired count");
+    require(dbt.run(s,4)==0&&s.retired==0,"load interpreter handoff retired count");
     require(s.pc==base&&s.x[2]==0x55&&s.fault_pc==base
-            &&s.fault_value==base+4096&&s.exception_cause==5
+            &&s.fault_value==base+4096&&s.exception_cause==0
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::InterpreterRequired)
             &&s.fault_instruction==0x0000b103U,
-            "load access fault precise metadata");
+            "load outside contiguous RAM is delegated to Sedna");
 
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00100113U); // ADDI x2,x0,1
     emit(ram,4,0x0020b023U); // SD x2,0(x1)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4096;
-    require(dbt.run(s,5)==1&&s.retired==1,"store access fault retired count");
+    require(dbt.run(s,5)==1&&s.retired==1,"store interpreter handoff retired count");
     require(s.pc==base+4&&s.fault_pc==base+4&&s.fault_value==base+4096
-            &&s.exception_cause==7&&s.fault_instruction==0x0020b023U,
-            "store access fault precise metadata");
+            &&s.exception_cause==0
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::InterpreterRequired)
+            &&s.fault_instruction==0x0020b023U,
+            "store outside contiguous RAM is delegated to Sedna");
 
-    // Ordinary misaligned loads/stores are yielded to the platform interpreter.
+    // Misaligned loads/stores are also delegated because the EEI decides whether
+    // such accesses are supported and Sedna owns their architectural semantics.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x0000b103U); // LD x2,0(x1)
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+129;
     require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base
-            &&s.exception_cause==4&&s.fault_pc==base&&s.fault_value==base+129,
-            "misaligned load yields precise fallback metadata");
+            &&s.exception_cause==0&&s.fault_pc==base&&s.fault_value==base+129
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::InterpreterRequired),
+            "misaligned load is delegated to the platform interpreter");
 
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
@@ -579,8 +584,9 @@ int main() try {
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
     s.x[1]=base+129;s.x[2]=0x1122334455667788ULL;
     require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base
-            &&s.exception_cause==6&&s.fault_pc==base&&s.fault_value==base+129,
-            "misaligned store yields precise fallback metadata");
+            &&s.exception_cause==0&&s.fault_pc==base&&s.fault_value==base+129
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::InterpreterRequired),
+            "misaligned store is delegated to the platform interpreter");
 
     // RV64I comparison/word instructions and the complete RV64M arithmetic family.
     dbt.invalidate_all();
