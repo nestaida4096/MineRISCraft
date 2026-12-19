@@ -871,7 +871,7 @@ struct Rv64Dbt::Impl {
         }
 
         const bool measure_orc_phases = dbt_timing_enabled();
-        auto object_id = std::make_shared<std::uint64_t>(0);
+        auto object_id = std::make_shared<std::atomic<std::uint64_t>>(0);
         const auto output_directory = dump_directory;
         if (measure_orc_phases) {
             jit->getIRTransformLayer().setTransform(
@@ -921,7 +921,7 @@ struct Rv64Dbt::Impl {
 
                 if (!output_directory.empty()) {
                     const auto path = output_directory + "/jit-"
-                            + std::to_string((*object_id)++) + ".o";
+                            + std::to_string(object_id->fetch_add(1, std::memory_order_relaxed)) + ".o";
                     std::ofstream output(path, std::ios::binary);
                     if (output) {
                         output.write(object->getBufferStart(),
@@ -2089,12 +2089,14 @@ struct Rv64Dbt::Impl {
             discard_region(oldest, "lru-eviction");
         }
         compiled->last_used = ++region_use_clock;
-        std::fprintf(stderr,
-                "[rv64-dbt-tiered] publish tier=%u id=%llu entry=0x%016llx blocks=%zu\n",
-                static_cast<unsigned>(compiled->optimization_tier),
-                static_cast<unsigned long long>(compiled->id),
-                static_cast<unsigned long long>(compiled->entry_pc),
-                compiled->block_starts.size());
+        if (trace_regions || compiled->optimization_tier > 1) {
+            std::fprintf(stderr,
+                    "[rv64-dbt-tiered] publish tier=%u id=%llu entry=0x%016llx blocks=%zu\n",
+                    static_cast<unsigned>(compiled->optimization_tier),
+                    static_cast<unsigned long long>(compiled->id),
+                    static_cast<unsigned long long>(compiled->entry_pc),
+                    compiled->block_starts.size());
+        }
         regions.push_back(std::move(compiled));
         return true;
     }
@@ -2333,6 +2335,9 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::StopRequested);
             break;
         }
+        // Collect completed tier-2 code at instruction-safe boundaries. The
+        // generated function from the previous iteration has already returned.
+        impl_->drain_completed_compiles();
         auto* selected_region = impl_->find_region(state.pc, scheduler_block);
         if (!selected_region) {
             if (dbt_timing_enabled()) {
