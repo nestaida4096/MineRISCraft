@@ -632,7 +632,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             return nativeCpu.executionMetrics();
         }
         return new NativeR5Cpu.NativeExecutionMetrics(false, false,
-                0, 0, 0, 0, 0, 0, 0, 0, "DISABLED", "NATIVE_OPT_IN_DISABLED", -1L, -1L, -1L);
+                0, 0, 0, 0, 0, 0, 0, 0, "DISABLED", "NATIVE_OPT_IN_DISABLED", -1L, -1L, -1L, -1);
     }
 
     public record ExecutionMetrics(long batches, long totalNanos, long boardStepNanos,
