@@ -525,6 +525,25 @@ jobs:
             python3 tools/compare-native-benchmarks.py "$interpreter_log" "$native_log" "$comparison"
           done
 
+      - name: Benchmark production ExecutionWorker headlessly (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          gradle :common:benchmarkVmExecutionWorker @base "-PworkerBenchmarkNative=false" 2>&1 | Tee-Object worker-interpreter.log
+          if ($LASTEXITCODE -ne 0) { throw "Interpreter ExecutionWorker benchmark failed (exit=$LASTEXITCODE)." }
+          gradle :common:benchmarkVmExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object worker-native.log
+          if ($LASTEXITCODE -ne 0) { throw "Native ExecutionWorker benchmark failed (exit=$LASTEXITCODE)." }
+
+      - name: Benchmark production ExecutionWorker headlessly (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          base=(-PworkerBenchmarkDurationMillis=30000 -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna --no-daemon --console=plain)
+          gradle :common:benchmarkVmExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee worker-interpreter.log
+          gradle :common:benchmarkVmExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee worker-native.log
+
       - name: Upload staged platform runtime
         if: always() && inputs.run_mode != 'test-only'
         uses: actions/upload-artifact@v4
@@ -543,6 +562,8 @@ jobs:
             benchmark-interpreter-*.log
             benchmark-native-*.log
             benchmark-comparison-*.txt
+            worker-interpreter.log
+            worker-native.log
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
