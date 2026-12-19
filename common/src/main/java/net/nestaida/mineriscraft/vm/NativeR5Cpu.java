@@ -162,8 +162,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             lastFallbackReason = "NATIVE_GUEST_EXCEPTION";
             interpreterFallbackCount++;
             // Do not synthesize traps here. Re-execute the faulting instruction through Sedna,
-            // which owns MMIO dispatch, page faults and architectural trap delivery.
-            invalidateBeforeNextRun = true;
+            // which owns architectural trap delivery. A precise guest exception does not mutate
+            // guest code, so retain unrelated compiled translations; interpreter-side code writes
+            // already invalidate only their physical overlap through onInterpreterMemoryWrite().
             return false;
         }
 
