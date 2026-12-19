@@ -964,6 +964,23 @@ int main() try {
     require(dbt.run(lr,1)==1&&lr.x[7]==1&&ram[128]==7,
             "SC.W fails after another hart store");
 
+    // A handle that has no local translation must still notify another handle
+    // when it reports a write to code cached by that other handle.
+    dbt.invalidate_all();
+    other_hart.invalidate_all();
+    std::fill(ram.begin(), ram.end(), 0);
+    emit(ram, 256, 0x00100093U); // ADDI x1,x0,1
+    CpuState shared_reader{};
+    shared_reader.ram=ram.data();shared_reader.ram_base=base;
+    shared_reader.ram_size=ram.size();shared_reader.pc=base+256;
+    require(other_hart.run(shared_reader,1)==1 && shared_reader.x[1]==1,
+            "second DBT handle caches shared guest code");
+    emit(ram, 256, 0x00200093U); // ADDI x1,x0,2
+    dbt.invalidate_range(base+256,4); // this handle has no local block at this address
+    shared_reader.pc=base+256;
+    require(other_hart.run(shared_reader,1)==1 && shared_reader.x[1]==2,
+            "shared code epoch invalidates translations owned by another DBT handle");
+
     // AMO arithmetic and sign extension for word operations.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
