@@ -2091,6 +2091,13 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             dbt_timing_stats().native_exec_count.fetch_add(1, std::memory_order_relaxed);
             return result;
         }();
+        // Account guest work before emitting the exit trace so the diagnostic
+        // reports the completed invocation rather than the previous one.
+        if (impl_->hotness_profiling) {
+            const auto remaining = std::numeric_limits<std::uint64_t>::max()
+                    - selected_region->guest_instruction_count;
+            selected_region->guest_instruction_count += std::min(executed, remaining);
+        }
         if (impl_->trace_regions) {
             const auto reason = static_cast<ExitReason>(state.exit_reason);
             const char* reason_name = "unknown";
@@ -2133,11 +2140,6 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             throw std::runtime_error("translation region exceeded instruction budget");
         }
         total += executed;
-        if (impl_->hotness_profiling) {
-            const auto remaining = std::numeric_limits<std::uint64_t>::max()
-                    - selected_region->guest_instruction_count;
-            selected_region->guest_instruction_count += std::min(executed, remaining);
-        }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)
                 || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)) {
             break;
