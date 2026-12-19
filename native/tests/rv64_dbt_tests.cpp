@@ -227,6 +227,16 @@ int main() try {
     s.x[1]=base+128;s.x[2]=0x123456789abcdef0ULL;
     require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+4&&s.reservation_valid,
             "LR.D establishes reservation at scheduler boundary");
+    const auto reservation_only_regions = dbt.cached_region_count();
+    dbt.invalidate_range(0, 0);
+    require(dbt.cached_region_count() == reservation_only_regions,
+            "zero-byte invalidation preserves every translated code region");
+    require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+8&&s.x[4]==1,
+            "zero-byte invalidation clears LR/SC reservation without flushing code");
+
+    s.pc = base;
+    require(dbt.run_scheduler_block(s,256)==1&&s.pc==base+4&&s.reservation_valid,
+            "a new LR.D establishes reservation after reservation-only invalidation");
     dbt.invalidate_code_translations();
     require(dbt.cached_region_count()==0,
             "translation-only invalidation clears every scheduler-mode region");

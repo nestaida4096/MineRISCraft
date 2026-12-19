@@ -245,11 +245,19 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     @Override
-    protected synchronized void onInterpreterMemoryWrite() {
-        // Interpreter stores can occur while Native is bypassed (e.g. breakpoint,
-        // unsupported instruction or privilege fallback). They still modify the
-        // same backing RAM and must invalidate Native code and LR/SC state.
-        invalidateReservation();
+    protected synchronized void onInterpreterMemoryWrite(final long physicalAddress, final int size) {
+        // Sedna calls this after every successful interpreter store, not only code writes.
+        // Keep LR/SC coherent, but invalidate translated code only when the precise physical
+        // store range overlaps a translated instruction. MMIO stores have no RAM code range.
+        super.invalidateReservation();
+        final NativeRv64Dbt engine = dbt;
+        if (engine != null) {
+            if (physicalAddress == Long.MIN_VALUE || size <= 0) {
+                engine.invalidateCodeRange(0, 0);
+            } else {
+                engine.invalidateCodeRange(physicalAddress, size);
+            }
+        }
     }
 
     @Override

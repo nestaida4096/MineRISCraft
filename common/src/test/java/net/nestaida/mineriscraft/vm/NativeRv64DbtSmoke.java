@@ -45,6 +45,10 @@ public final class NativeRv64DbtSmoke {
             require(dbt.run(1) == 1, "rewritten instruction retired count");
             require(dbt.register(3) == 7, "external code write was observed");
             require(dbt.cachedBlockCount() > 0, "translated blocks are cached");
+            final long cachedBeforeReservationOnly = dbt.cachedBlockCount();
+            dbt.invalidateCodeRange(0, 0);
+            require(dbt.cachedBlockCount() == cachedBeforeReservationOnly,
+                    "reservation-only invalidation must preserve translated code");
         }
 
         runSednaPhysicalMemorySmoke();

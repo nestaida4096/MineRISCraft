@@ -2776,7 +2776,15 @@ void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
 
 void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
         bool invalidate_reservations) {
-    if (!size) return;
+    if (!size) {
+        // A zero-byte range is a reservation-only notification (for example an
+        // interpreter-side MMIO store). Advance the shared LR/SC epoch without
+        // discarding any translated RAM code.
+        if (invalidate_reservations && impl_->ram_sync) {
+            impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
+        }
+        return;
+    }
     // A different DBT handle may already have invalidated shared guest code.
     // Such an epoch change cannot be range-attributed locally, so conservatively
     // retire this handle's translations before considering the new write.
