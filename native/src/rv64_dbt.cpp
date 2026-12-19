@@ -737,7 +737,6 @@ struct Rv64Dbt::Impl {
         bool interpreter_required{};
         bool unsupported_fetch{};
         FetchFailureReason fetch_failure{FetchFailureReason::None};
-        std::uint8_t fetch_width{};
     };
 
     struct CompiledRegion {
@@ -1102,7 +1101,6 @@ struct Rv64Dbt::Impl {
                 block.interpreter_required = true;
                 block.unsupported_fetch = true;
                 block.fetch_failure = classify_fetch_failure(state, pc, 2);
-                block.fetch_width = 2;
                 block.fault_pc = pc;
                 std::fprintf(stderr,
                         "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
@@ -1123,7 +1121,6 @@ struct Rv64Dbt::Impl {
                     block.interpreter_required = true;
                     block.unsupported_fetch = true;
                     block.fetch_failure = classify_fetch_failure(state, pc, 4);
-                    block.fetch_width = 4;
                     block.fault_pc = pc;
                     block.fault_instruction = half;
                     std::fprintf(stderr,
