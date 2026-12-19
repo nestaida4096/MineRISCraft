@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <array>
 #include <cstdio>
 #include <atomic>
@@ -36,6 +37,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <set>
@@ -46,6 +48,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <thread>
 #include <vector>
 
 namespace mineriscraft::dbt {
@@ -464,6 +467,11 @@ static std::size_t configured_size(const char* name, std::size_t fallback,
     return static_cast<std::size_t>(parsed);
 }
 
+static bool configured_flag(const char* name) {
+    const char* value = std::getenv(name);
+    return value && *value && std::string(value) != "0";
+}
+
 static std::string configured_optimization_level_name() {
     const char* value = std::getenv("MINE_RV64_DBT_OPT_LEVEL");
     const std::string level = value && *value ? value : "O1";
@@ -711,7 +719,12 @@ struct Rv64Dbt::Impl {
 
     struct CompiledRegion {
         std::uint64_t id{};
+        std::uint64_t entry_pc{};
+        std::uint64_t code_epoch{};
+        std::uint64_t generation{};
         bool scheduler_block{};
+        std::uint8_t optimization_tier{1};
+        bool tier2_requested{};
         RegionFn function{};
         std::unordered_set<std::uint64_t> block_starts;
         llvm::orc::ResourceTrackerSP tracker;
@@ -726,12 +739,54 @@ struct Rv64Dbt::Impl {
     struct CompileSnapshot {
         std::uint64_t entry_pc{};
         std::uint64_t code_epoch{};
+        std::uint64_t generation{};
         bool scheduler_block{};
         std::unordered_set<std::uint64_t> block_starts;
         std::unordered_map<std::uint64_t, Block> blocks;
     };
 
+    struct CompileKey {
+        std::uint64_t entry_pc{};
+        std::uint64_t code_epoch{};
+        std::uint64_t generation{};
+        bool scheduler_block{};
+        bool operator==(const CompileKey&) const = default;
+    };
+    struct CompileKeyHash {
+        std::size_t operator()(const CompileKey& key) const noexcept {
+            auto value = std::hash<std::uint64_t>{}(key.entry_pc);
+            value ^= std::hash<std::uint64_t>{}(key.code_epoch) + 0x9e3779b9U
+                    + (value << 6U) + (value >> 2U);
+            value ^= std::hash<std::uint64_t>{}(key.generation) + 0x9e3779b9U
+                    + (value << 6U) + (value >> 2U);
+            value ^= std::hash<bool>{}(key.scheduler_block) + 0x9e3779b9U
+                    + (value << 6U) + (value >> 2U);
+            return value;
+        }
+    };
+    struct CompileJob {
+        CompileSnapshot snapshot;
+        CompileKey key;
+        std::shared_ptr<RamSync> ram_sync;
+    };
+    struct CompletedCompile {
+        CompileKey key;
+        std::shared_ptr<RamSync> ram_sync;
+        std::unique_ptr<CompiledRegion> region;
+    };
+
     std::unique_ptr<llvm::orc::LLJIT> jit;
+    std::mutex orc_api_mutex;
+    std::mutex run_mutex;
+    std::mutex compile_mutex;
+    std::condition_variable compile_cv;
+    std::deque<CompileJob> compile_queue;
+    std::deque<CompletedCompile> completed_queue;
+    std::unordered_set<CompileKey, CompileKeyHash> pending_compile_keys;
+    std::thread compile_worker;
+    bool compile_stopping{};
+    const std::size_t compile_queue_capacity{
+            configured_size("MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY", 32, 1, 256)};
     std::unordered_map<std::uint64_t, Block> cache;
     // Ordered address index for bounded overlap queries during range invalidation.
     std::set<std::uint64_t> cache_starts;
@@ -747,6 +802,8 @@ struct Rv64Dbt::Impl {
             configured_codegen_optimization_level_name()};
     const llvm::CodeGenOptLevel codegen_optimization_level{
             codegen_optimization_level_for(codegen_optimization_level_name)};
+    const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
+            && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
     // Sorted, merged [begin, end) pairs for every decoded block currently in cache.
     // Generated code reads this live table through CpuState, so later cache growth
@@ -761,9 +818,10 @@ struct Rv64Dbt::Impl {
     std::string triple;
     std::string dump_directory;
     std::shared_ptr<RamSync> ram_sync;
+    std::atomic<std::uint64_t> cache_generation{0};
     // Last shared code epoch observed while holding the RAM execution mutex.
     std::uint64_t observed_code_epoch{};
-    std::uint64_t region_id{};
+    std::atomic<std::uint64_t> region_id{0};
     std::uint64_t region_use_clock{};
     bool trace_regions{};
     const bool hotness_profiling{[] {
@@ -919,6 +977,14 @@ struct Rv64Dbt::Impl {
                 });
             }
         }
+        if (tiered_jit_enabled) {
+            compile_worker = std::thread([this] { compile_worker_loop(); });
+            std::fprintf(stderr,
+                    "[rv64-dbt-tiered] worker-start ir-opt=O2 queue-capacity=%zu "
+                    "hot-threshold=%llu\n",
+                    compile_queue_capacity,
+                    static_cast<unsigned long long>(hot_region_threshold));
+        }
     }
 
     void refresh_translated_code_ranges(CpuState& state) {
@@ -998,11 +1064,7 @@ struct Rv64Dbt::Impl {
                     static_cast<unsigned long long>((*item)->id), reason,
                     (*item)->block_starts.size(), regions.size());
         }
-        if ((*item)->tracker) {
-            if (auto error = (*item)->tracker->remove()) {
-                llvm::consumeError(std::move(error));
-            }
-        }
+        remove_tracker((*item)->tracker);
         return regions.erase(item);
     }
 
@@ -1127,6 +1189,7 @@ struct Rv64Dbt::Impl {
         CompileSnapshot snapshot;
         snapshot.entry_pc = entry_pc;
         snapshot.code_epoch = code_epoch_before;
+        snapshot.generation = cache_generation.load(std::memory_order_acquire);
         snapshot.scheduler_block = scheduler_block;
         snapshot.block_starts = selected_blocks;
         snapshot.blocks.reserve(snapshot.block_starts.size());
@@ -1138,16 +1201,47 @@ struct Rv64Dbt::Impl {
             snapshot.blocks.emplace(guest_pc, found->second);
         }
 
-        // Once reachable guest blocks are decoded and snapshotted, the remaining
-        // work reads only this build's immutable block snapshot and builds LLVM IR.
-        // It no longer touches guest RAM or the mutable decode cache, so release the
-        // shared-RAM execution mutex before IR construction, optimization, and ORC JIT.
         struct RelockOnExit {
             RamExecutionLockTiming& timing;
             ~RelockOnExit() { timing.resume(); }
         } relock_on_exit{ram_lock_timing};
         ram_lock_timing.pause();
+        auto compiled = compile_snapshot(snapshot, optimization_level, 1);
+        ram_lock_timing.resume();
 
+        const auto current_epoch = ram_sync->code_epoch.load(std::memory_order_acquire);
+        const auto current_generation = cache_generation.load(std::memory_order_acquire);
+        if (!compiled || current_epoch != snapshot.code_epoch
+                || current_generation != snapshot.generation) {
+            if (compiled) remove_tracker(compiled->tracker);
+            if (current_epoch != snapshot.code_epoch) {
+                cache.clear();
+                cache_starts.clear();
+                block_entry_counts.clear();
+                translated_code_ranges_dirty = true;
+                clear_region("jit-code-epoch-changed");
+                observed_code_epoch = current_epoch;
+                cache_generation.fetch_add(1, std::memory_order_acq_rel);
+            }
+            if (trace_regions) {
+                std::fprintf(stderr,
+                        "[rv64-dbt] jit-retry reason=stale-snapshot entry=0x%016llx "
+                        "epoch=%llu/%llu generation=%llu/%llu\n",
+                        static_cast<unsigned long long>(entry_pc),
+                        static_cast<unsigned long long>(current_epoch),
+                        static_cast<unsigned long long>(snapshot.code_epoch),
+                        static_cast<unsigned long long>(current_generation),
+                        static_cast<unsigned long long>(snapshot.generation));
+            }
+            return false;
+        }
+        return publish_compiled_region(std::move(compiled));
+    }
+
+    std::unique_ptr<CompiledRegion> compile_snapshot(
+            const CompileSnapshot& snapshot,
+            llvm::OptimizationLevel compile_optimization_level,
+            std::uint8_t tier) {
         const auto ir_build_started = std::chrono::steady_clock::now();
         auto context_owner = std::make_unique<llvm::LLVMContext>();
         auto& context = *context_owner;
@@ -1160,7 +1254,7 @@ struct Rv64Dbt::Impl {
         auto* i64 = llvm::Type::getInt64Ty(context);
         auto* pointer = llvm::PointerType::getUnqual(context);
         auto* function_type = llvm::FunctionType::get(i64, {pointer, i64}, false);
-        const auto built_region_id = region_id++;
+        const auto built_region_id = region_id.fetch_add(1, std::memory_order_relaxed);
         const auto function_name = "rv64_region_" + std::to_string(built_region_id);
         module->setModuleIdentifier(function_name);
         auto* function = llvm::Function::Create(
@@ -1194,7 +1288,7 @@ struct Rv64Dbt::Impl {
                 static_cast<std::uint32_t>(ExitReason::UntranslatedTarget)), exit_reason_slot);
 
         std::unordered_map<std::uint64_t, llvm::BasicBlock*> guest_blocks;
-        for (const auto guest_pc : selected_blocks) {
+        for (const auto guest_pc : snapshot.block_starts) {
             guest_blocks.emplace(guest_pc, llvm::BasicBlock::Create(
                     context, "guest." + std::to_string(guest_pc), function));
         }
@@ -1311,7 +1405,7 @@ struct Rv64Dbt::Impl {
             b.CreateBr(exit);
         };
 
-        for (const auto guest_start : selected_blocks) {
+        for (const auto guest_start : snapshot.block_starts) {
             const auto& block = snapshot.blocks.at(guest_start);
             builder.SetInsertPoint(guest_blocks.at(guest_start));
             std::uint64_t guest_pc = guest_start;
@@ -1689,11 +1783,11 @@ struct Rv64Dbt::Impl {
                     const auto target = guest_pc + imm_j(instruction);
                     builder.CreateStore(ci(target), pc_slot);
                     const auto found = guest_blocks.find(target);
-                    if (scheduler_block) {
+                    if (snapshot.scheduler_block) {
                         builder.CreateStore(llvm::ConstantInt::get(i32,
                                 static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
                     }
-                    builder.CreateBr(scheduler_block || found == guest_blocks.end()
+                    builder.CreateBr(snapshot.scheduler_block || found == guest_blocks.end()
                             ? exit : found->second);
                     terminated = true;
                 } else if (opcode == 0x67U) {
@@ -1704,7 +1798,7 @@ struct Rv64Dbt::Impl {
                             builder.CreateAdd(lhs, ci(static_cast<std::uint64_t>(imm_i(instruction)))),
                             ci(~std::uint64_t{1}));
                     builder.CreateStore(target, pc_slot);
-                    if (!scheduler_block) {
+                    if (!snapshot.scheduler_block) {
                         auto* dispatch = builder.CreateSwitch(target, exit,
                                 static_cast<unsigned>(guest_blocks.size()));
                         for (const auto& known : guest_blocks) {
@@ -1734,7 +1828,7 @@ struct Rv64Dbt::Impl {
                     builder.CreateStore(selected_pc, pc_slot);
                     const auto taken = guest_blocks.find(target);
                     const auto not_taken = guest_blocks.find(fallthrough);
-                    if (scheduler_block) {
+                    if (snapshot.scheduler_block) {
                         builder.CreateStore(llvm::ConstantInt::get(i32,
                                 static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
                         builder.CreateBr(exit);
@@ -1790,11 +1884,11 @@ struct Rv64Dbt::Impl {
                 const auto successor = guest_start + block.byte_size;
                 builder.CreateStore(constant(builder, successor), pc_slot);
                 const auto found = guest_blocks.find(successor);
-                if (scheduler_block) {
+                if (snapshot.scheduler_block) {
                     builder.CreateStore(llvm::ConstantInt::get(i32,
                             static_cast<std::uint32_t>(ExitReason::SchedulerYield)), exit_reason_slot);
                 }
-                builder.CreateBr(scheduler_block || found == guest_blocks.end()
+                builder.CreateBr(snapshot.scheduler_block || found == guest_blocks.end()
                         ? exit : found->second);
             }
         }
@@ -1855,7 +1949,7 @@ struct Rv64Dbt::Impl {
                 std::fprintf(stderr,
                         "[rv64-dbt] ir-region id=%llu guest-blocks=%zu ir-basic-blocks=%llu "
                         "ir-instructions=%llu\n",
-                        static_cast<unsigned long long>(built_region_id), selected_blocks.size(),
+                        static_cast<unsigned long long>(built_region_id), snapshot.block_starts.size(),
                         static_cast<unsigned long long>(basic_blocks),
                         static_cast<unsigned long long>(instructions));
             }
@@ -1881,7 +1975,7 @@ struct Rv64Dbt::Impl {
                 output.flush();
             }
         }
-        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(optimization_level);
+        auto pipeline = pass_builder.buildPerModuleDefaultPipeline(compile_optimization_level);
         if (dbt_timing_enabled()) {
             const auto timing_start = std::chrono::steady_clock::now();
             pipeline.run(*module, module_analyses);
@@ -1900,37 +1994,35 @@ struct Rv64Dbt::Impl {
         }
 
         llvm::orc::ThreadSafeContext thread_safe_context(std::move(context_owner));
-        auto tracker = jit->getMainJITDylib().createResourceTracker();
+        auto tracker = [&] {
+            std::lock_guard<std::mutex> lock(orc_api_mutex);
+            return jit->getMainJITDylib().createResourceTracker();
+        }();
         const auto orc_add_start = std::chrono::steady_clock::now();
-        bool add_failed = false;
-        if (dbt_timing_enabled()) {
-            const auto timing_start = std::chrono::steady_clock::now();
-            auto error = jit->addIRModule(tracker,
+        llvm::Error add_error = llvm::Error::success();
+        {
+            std::lock_guard<std::mutex> lock(orc_api_mutex);
+            add_error = jit->addIRModule(tracker,
                     llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)));
-            dbt_timing_add(dbt_timing_stats().orc_add_ns,
-                    std::chrono::steady_clock::now() - timing_start);
-            if (error) {
-                add_failed = true;
-                throw std::runtime_error("ORC add region module failed: " + error_text(std::move(error)));
-            }
-        } else if (auto error = jit->addIRModule(tracker,
-                llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)))) {
-            throw std::runtime_error("ORC add region module failed: " + error_text(std::move(error)));
         }
-        if (add_failed) {
-            throw std::runtime_error("ORC add region module failed");
+        if (dbt_timing_enabled()) {
+            dbt_timing_add(dbt_timing_stats().orc_add_ns,
+                    std::chrono::steady_clock::now() - orc_add_start);
+        }
+        if (add_error) {
+            throw std::runtime_error("ORC add region module failed: "
+                    + error_text(std::move(add_error)));
         }
         const auto orc_add_elapsed = std::chrono::steady_clock::now() - orc_add_start;
         const auto orc_lookup_start = std::chrono::steady_clock::now();
         auto symbol = [&] {
-            if (!dbt_timing_enabled()) return jit->lookup(function_name);
-            const auto timing_start = std::chrono::steady_clock::now();
-            auto result = jit->lookup(function_name);
-            dbt_timing_add(dbt_timing_stats().orc_lookup_ns,
-                    std::chrono::steady_clock::now() - timing_start);
-            return result;
+            std::lock_guard<std::mutex> lock(orc_api_mutex);
+            return jit->lookup(function_name);
         }();
         const auto orc_lookup_elapsed = std::chrono::steady_clock::now() - orc_lookup_start;
+        if (dbt_timing_enabled()) {
+            dbt_timing_add(dbt_timing_stats().orc_lookup_ns, orc_lookup_elapsed);
+        }
         if (trace_regions) {
             std::fprintf(stderr,
                     "[rv64-dbt] orc-region id=%llu symbol=%s add-ms=%.3f lookup-ms=%.3f "
@@ -1938,43 +2030,57 @@ struct Rv64Dbt::Impl {
                     static_cast<unsigned long long>(built_region_id), function_name.c_str(),
                     std::chrono::duration<double, std::milli>(orc_add_elapsed).count(),
                     std::chrono::duration<double, std::milli>(orc_lookup_elapsed).count(),
-                    selected_blocks.size());
+                    snapshot.block_starts.size());
         }
         if (!symbol) {
-            if (auto error = tracker->remove()) {
-                llvm::consumeError(std::move(error));
-            }
+            remove_tracker(tracker);
             throw std::runtime_error("ORC region lookup failed: " + error_text(symbol.takeError()));
         }
-        // Re-enter the shared-RAM critical section before publishing the region.
-        // A concurrent guest code write increments code_epoch from its invalidation
-        // path. If that happened while LLVM/ORC ran, discard the just-built code and
-        // all local translations conservatively; the caller will decode and retry.
-        ram_lock_timing.resume();
-        if (ram_sync->code_epoch.load(std::memory_order_acquire) != snapshot.code_epoch) {
-            if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
-            cache.clear();
-            cache_starts.clear();
-            block_entry_counts.clear();
-            translated_code_ranges_dirty = true;
-            clear_region("jit-code-epoch-changed");
-            observed_code_epoch = ram_sync->code_epoch.load(std::memory_order_acquire);
-            if (trace_regions) {
-                std::fprintf(stderr,
-                        "[rv64-dbt] jit-retry reason=shared-code-epoch-changed entry=0x%016llx\n",
-                        static_cast<unsigned long long>(entry_pc));
-            }
-            return false;
-        }
-
         auto compiled = std::make_unique<CompiledRegion>();
         compiled->id = built_region_id;
-        compiled->scheduler_block = scheduler_block;
+        compiled->entry_pc = snapshot.entry_pc;
+        compiled->code_epoch = snapshot.code_epoch;
+        compiled->generation = snapshot.generation;
+        compiled->scheduler_block = snapshot.scheduler_block;
+        compiled->optimization_tier = tier;
         compiled->function = symbol->toPtr<RegionFn>();
-        compiled->block_starts = std::move(selected_blocks);
+        compiled->block_starts = snapshot.block_starts;
         compiled->tracker = std::move(tracker);
-        compiled->last_used = ++region_use_clock;
+        return compiled;
+    }
 
+
+    void remove_tracker(const llvm::orc::ResourceTrackerSP& tracker) noexcept {
+        if (!tracker) return;
+        std::lock_guard<std::mutex> lock(orc_api_mutex);
+        if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
+    }
+
+    bool publish_compiled_region(std::unique_ptr<CompiledRegion> compiled) {
+        if (!compiled) return false;
+        if (!ram_sync
+                || ram_sync->code_epoch.load(std::memory_order_acquire) != compiled->code_epoch
+                || cache_generation.load(std::memory_order_acquire) != compiled->generation) {
+            remove_tracker(compiled->tracker);
+            return false;
+        }
+        for (auto iterator = regions.begin(); iterator != regions.end();) {
+            const bool same_region = (*iterator)->entry_pc == compiled->entry_pc
+                    && (*iterator)->scheduler_block == compiled->scheduler_block
+                    && (*iterator)->code_epoch == compiled->code_epoch
+                    && (*iterator)->generation == compiled->generation;
+            if (!same_region) {
+                ++iterator;
+                continue;
+            }
+            if ((*iterator)->optimization_tier >= compiled->optimization_tier) {
+                remove_tracker(compiled->tracker);
+                return false;
+            }
+            // Publication is on the serialized run thread, between generated
+            // function invocations; tier-1 code is therefore no longer active.
+            iterator = discard_region(iterator, "tier-promotion");
+        }
         if (regions.size() >= max_cached_regions) {
             auto oldest = std::min_element(regions.begin(), regions.end(),
                     [](const auto& left, const auto& right) {
@@ -1982,9 +2088,165 @@ struct Rv64Dbt::Impl {
                     });
             discard_region(oldest, "lru-eviction");
         }
+        compiled->last_used = ++region_use_clock;
+        std::fprintf(stderr,
+                "[rv64-dbt-tiered] publish tier=%u id=%llu entry=0x%016llx blocks=%zu\n",
+                static_cast<unsigned>(compiled->optimization_tier),
+                static_cast<unsigned long long>(compiled->id),
+                static_cast<unsigned long long>(compiled->entry_pc),
+                compiled->block_starts.size());
         regions.push_back(std::move(compiled));
         return true;
     }
+
+    void finish_compile_key(const CompileKey& key) {
+        std::lock_guard<std::mutex> lock(compile_mutex);
+        pending_compile_keys.erase(key);
+    }
+
+    bool schedule_tier2(CompiledRegion& source) {
+        if (!tiered_jit_enabled || source.optimization_tier >= 2
+                || source.tier2_requested || !ram_sync) return false;
+        const auto epoch = ram_sync->code_epoch.load(std::memory_order_acquire);
+        const auto generation = cache_generation.load(std::memory_order_acquire);
+        if (source.code_epoch != epoch || source.generation != generation) return false;
+
+        CompileSnapshot snapshot;
+        snapshot.entry_pc = source.entry_pc;
+        snapshot.code_epoch = epoch;
+        snapshot.generation = generation;
+        snapshot.scheduler_block = source.scheduler_block;
+        snapshot.block_starts = source.block_starts;
+        snapshot.blocks.reserve(snapshot.block_starts.size());
+        for (const auto start : snapshot.block_starts) {
+            const auto found = cache.find(start);
+            if (found == cache.end()) return false;
+            snapshot.blocks.emplace(start, found->second);
+        }
+        CompileKey key{snapshot.entry_pc, snapshot.code_epoch,
+                snapshot.generation, snapshot.scheduler_block};
+        {
+            std::lock_guard<std::mutex> lock(compile_mutex);
+            if (compile_stopping || compile_queue.size() >= compile_queue_capacity
+                    || pending_compile_keys.contains(key)) return false;
+            pending_compile_keys.insert(key);
+            compile_queue.push_back(CompileJob{std::move(snapshot), key, ram_sync});
+            source.tier2_requested = true;
+        }
+        compile_cv.notify_one();
+        return true;
+    }
+
+    void drain_completed_compiles() {
+        std::deque<CompletedCompile> ready;
+        {
+            std::lock_guard<std::mutex> lock(compile_mutex);
+            ready.swap(completed_queue);
+            for (const auto& item : ready) pending_compile_keys.erase(item.key);
+        }
+        for (auto& item : ready) {
+            if (!item.region) continue;
+            const bool current = item.ram_sync == ram_sync
+                    && item.ram_sync->code_epoch.load(std::memory_order_acquire)
+                            == item.key.code_epoch
+                    && cache_generation.load(std::memory_order_acquire)
+                            == item.key.generation;
+            if (!current) {
+                remove_tracker(item.region->tracker);
+                continue;
+            }
+            publish_compiled_region(std::move(item.region));
+        }
+    }
+
+    void compile_worker_loop() noexcept {
+        for (;;) {
+            CompileJob job;
+            {
+                std::unique_lock<std::mutex> lock(compile_mutex);
+                compile_cv.wait(lock, [this] {
+                    return compile_stopping || !compile_queue.empty();
+                });
+                if (compile_stopping && compile_queue.empty()) return;
+                job = std::move(compile_queue.front());
+                compile_queue.pop_front();
+            }
+            if (job.ram_sync->code_epoch.load(std::memory_order_acquire)
+                            != job.key.code_epoch
+                    || cache_generation.load(std::memory_order_acquire)
+                            != job.key.generation) {
+                finish_compile_key(job.key);
+                continue;
+            }
+
+            std::unique_ptr<CompiledRegion> compiled;
+            try {
+                // Only the owned immutable snapshot crosses the worker boundary.
+                compiled = compile_snapshot(job.snapshot, optimization_level_for("O2"), 2);
+            } catch (const std::exception& error) {
+                std::fprintf(stderr,
+                        "[rv64-dbt-tiered] compile-failed entry=0x%016llx error=%s\n",
+                        static_cast<unsigned long long>(job.key.entry_pc), error.what());
+                finish_compile_key(job.key);
+                continue;
+            } catch (...) {
+                std::fprintf(stderr,
+                        "[rv64-dbt-tiered] compile-failed entry=0x%016llx error=unknown\n",
+                        static_cast<unsigned long long>(job.key.entry_pc));
+                finish_compile_key(job.key);
+                continue;
+            }
+
+            const bool current = job.ram_sync->code_epoch.load(std::memory_order_acquire)
+                            == job.key.code_epoch
+                    && cache_generation.load(std::memory_order_acquire) == job.key.generation;
+            if (!compiled || !current) {
+                if (compiled) remove_tracker(compiled->tracker);
+                finish_compile_key(job.key);
+                continue;
+            }
+
+            bool queued = false;
+            {
+                std::lock_guard<std::mutex> lock(compile_mutex);
+                if (!compile_stopping && completed_queue.size() < compile_queue_capacity) {
+                    completed_queue.push_back(
+                            CompletedCompile{job.key, job.ram_sync, std::move(compiled)});
+                    queued = true;
+                } else {
+                    pending_compile_keys.erase(job.key);
+                }
+            }
+            if (!queued && compiled) remove_tracker(compiled->tracker);
+        }
+    }
+
+    void shutdown_worker() noexcept {
+        {
+            std::lock_guard<std::mutex> lock(compile_mutex);
+            compile_stopping = true;
+            compile_queue.clear();
+            pending_compile_keys.clear();
+        }
+        compile_cv.notify_all();
+        if (compile_worker.joinable()) compile_worker.join();
+
+        std::deque<CompletedCompile> abandoned;
+        {
+            std::lock_guard<std::mutex> lock(compile_mutex);
+            abandoned.swap(completed_queue);
+            pending_compile_keys.clear();
+        }
+        for (auto& item : abandoned) {
+            if (item.region) remove_tracker(item.region->tracker);
+        }
+    }
+
+    ~Impl() {
+        shutdown_worker();
+        clear_region("shutdown");
+    }
+
 
     void clear_region(const char* reason) {
         while (!regions.empty()) {
@@ -2010,7 +2272,19 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         bool scheduler_block) {
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
-    impl_->ram_sync = ram_sync_for(state.ram);
+    std::unique_lock<std::mutex> instance_lock(impl_->run_mutex);
+    auto selected_ram_sync = ram_sync_for(state.ram);
+    if (impl_->ram_sync != selected_ram_sync) {
+        impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
+        impl_->cache.clear();
+        impl_->cache_starts.clear();
+        impl_->block_entry_counts.clear();
+        impl_->translated_code_ranges_dirty = true;
+        impl_->clear_region("ram-backing-changed");
+        impl_->ram_sync = std::move(selected_ram_sync);
+        impl_->observed_code_epoch =
+                impl_->ram_sync->code_epoch.load(std::memory_order_acquire);
+    }
     state.reservation_epoch_source = &impl_->ram_sync->reservation_epoch;
     // Coarse-grained serialization is stronger than aq/rl and prevents races
     // between ordinary RAM accesses and atomic instructions on this backing.
@@ -2037,6 +2311,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         // Another DBT handle may have modified guest code since this handle last
         // ran. Its local decoded blocks and ORC regions are not shared, so retire
         // them before executing or reusing any translation.
+        impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
         impl_->cache.clear();
         impl_->cache_starts.clear();
         impl_->block_entry_counts.clear();
@@ -2044,6 +2319,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         impl_->clear_region("shared-code-epoch-changed");
         impl_->observed_code_epoch = current_code_epoch;
     }
+    impl_->drain_completed_compiles();
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
@@ -2093,13 +2369,13 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         impl_->refresh_translated_code_ranges(state);
 
         const auto input_pc = state.pc;
-        if (impl_->hotness_profiling) {
+        if (impl_->hotness_profiling || impl_->tiered_jit_enabled) {
             auto& entry_count = impl_->block_entry_counts[input_pc];
             if (entry_count != std::numeric_limits<std::uint64_t>::max()) ++entry_count;
             if (selected_region->invocation_count != std::numeric_limits<std::uint64_t>::max()) {
                 ++selected_region->invocation_count;
             }
-            if (entry_count == impl_->hot_region_threshold) {
+            if (impl_->hotness_profiling && entry_count == impl_->hot_region_threshold) {
                 std::fprintf(stderr,
                         "[rv64-dbt-hotness] event=hot-region entry=0x%016llx "
                         "entries=%llu region=%llu region-blocks=%zu\n",
@@ -2107,6 +2383,10 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                         static_cast<unsigned long long>(entry_count),
                         static_cast<unsigned long long>(selected_region->id),
                         selected_region->block_starts.size());
+            }
+            if (impl_->tiered_jit_enabled && entry_count >= impl_->hot_region_threshold
+                    && selected_region->optimization_tier == 1) {
+                impl_->schedule_tier2(*selected_region);
             }
         }
         const auto executed = [&] {
@@ -2195,8 +2475,10 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::FenceI)) {
             // FENCE.I invalidates instruction translations, not data reservations.
+            impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
             impl_->cache.clear();
             impl_->cache_starts.clear();
+            impl_->block_entry_counts.clear();
             impl_->translated_code_ranges_dirty = true;
             impl_->clear_region("fence-i");
             state.exit_reason = static_cast<std::uint32_t>(ExitReason::None);
@@ -2231,12 +2513,14 @@ void Rv64Dbt::clear_stop(CpuState& state) noexcept {
 }
 
 void Rv64Dbt::invalidate_range(std::uint64_t address, std::uint64_t size) {
+    std::lock_guard<std::mutex> lock(impl_->run_mutex);
     invalidate_range_internal(address, size, true);
 }
 
 void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t size,
         bool invalidate_reservations) {
     if (!size) return;
+    impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
     // This epoch is shared by every DBT handle attached to the same RAM backing.
     // A JIT build that temporarily releases execution can detect concurrent code
     // invalidation before publishing its compiled region.
@@ -2346,8 +2630,10 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
 }
 
 void Rv64Dbt::invalidate_code_translations() {
+    std::lock_guard<std::mutex> lock(impl_->run_mutex);
     // Scheduler/cache maintenance is not a guest memory write and must not
     // spuriously invalidate a reservation established by LR.D/LR.W.
+    impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
     impl_->cache.clear();
     impl_->cache_starts.clear();
     impl_->block_entry_counts.clear();
@@ -2356,13 +2642,18 @@ void Rv64Dbt::invalidate_code_translations() {
 }
 
 void Rv64Dbt::invalidate_all() {
-    // Public full invalidation is also the notification path for external RAM writes.
+    std::lock_guard<std::mutex> lock(impl_->run_mutex);
     if (impl_->ram_sync) {
         impl_->ram_sync->reservation_epoch.fetch_add(1, std::memory_order_acq_rel);
         impl_->observed_code_epoch =
                 impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
     }
-    invalidate_code_translations();
+    impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
+    impl_->cache.clear();
+    impl_->cache_starts.clear();
+    impl_->block_entry_counts.clear();
+    impl_->translated_code_ranges_dirty = true;
+    impl_->clear_region("translation-invalidation");
 }
 
 std::size_t Rv64Dbt::cached_blocks() const noexcept {
@@ -2374,7 +2665,7 @@ std::size_t Rv64Dbt::cached_region_count() const noexcept {
 }
 
 std::uint64_t Rv64Dbt::region_build_count() const noexcept {
-    return impl_->region_id;
+    return impl_->region_id.load(std::memory_order_relaxed);
 }
 
 const std::string& Rv64Dbt::host_triple() const noexcept {
