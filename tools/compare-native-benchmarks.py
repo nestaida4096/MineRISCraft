@@ -18,13 +18,32 @@ def read_statistic(path: Path, name: str) -> float:
         text,
         flags=re.MULTILINE,
     )
-    if not matches:
-        raise RuntimeError(f"{name} was not found in {path}")
-    value = float(matches[-1])
+    if matches:
+        value = float(matches[-1])
+    else:
+        # Native stderr diagnostics can interleave with Java stdout printf.
+        # The statistic key may be followed by diagnostic text, with its
+        # numeric value emitted on a later standalone line.
+        lines = text.splitlines()
+        prefix = f"{name}="
+        value = None
+        for index, line in enumerate(lines):
+            if not line.startswith(prefix):
+                continue
+            for candidate in lines[index + 1:index + 33]:
+                if re.match(r"^statistics[A-Za-z0-9_]*=", candidate):
+                    break
+                numeric = re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?)\s*", candidate)
+                if numeric:
+                    value = float(numeric.group(1))
+                    break
+            if value is not None:
+                break
+        if value is None:
+            raise RuntimeError(f"{name} was not found in {path}")
     if not math.isfinite(value):
         raise RuntimeError(f"Invalid {name} in {path}: {value}")
     return value
-
 
 def read_statistics(path: Path) -> dict[str, float]:
     names = (
