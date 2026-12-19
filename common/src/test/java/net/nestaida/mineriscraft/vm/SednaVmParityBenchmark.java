@@ -53,12 +53,13 @@ public final class SednaVmParityBenchmark {
         try (SednaVm vm = new SednaVm(16, limits)) {
             prepare(vm, workload, warmup, measure);
             runDirect(vm, warmup, batch);
+            NativeR5Cpu.NativeExecutionMetrics warmupMetrics = vm.nativeExecutionMetrics();
             long before = vm.instructionsRetired();
             long started = System.nanoTime();
             runDirect(vm, measure, batch);
             long elapsed = System.nanoTime() - started;
             return report("sedna-direct", workload, warmup, measure,
-                    vm.instructionsRetired() - before, elapsed, vm);
+                    vm.instructionsRetired() - before, elapsed, vm, warmupMetrics);
         }
     }
 
@@ -75,12 +76,13 @@ public final class SednaVmParityBenchmark {
                     .orElseThrow(() -> new IllegalStateException("Benchmark guest disappeared."));
             prepare(vm, workload, warmup, measure);
             long nextInterval = runThroughRuntimeManager(manager, guestId, warmup, batch, 1L);
+            NativeR5Cpu.NativeExecutionMetrics warmupMetrics = vm.nativeExecutionMetrics();
             long before = vm.instructionsRetired();
             long started = System.nanoTime();
             runThroughRuntimeManager(manager, guestId, measure, batch, nextInterval);
             long elapsed = System.nanoTime() - started;
             return report("mineriscraft-runtime-manager", workload, warmup, measure,
-                    vm.instructionsRetired() - before, elapsed, vm);
+                    vm.instructionsRetired() - before, elapsed, vm, warmupMetrics);
         }
     }
 
@@ -168,7 +170,8 @@ public final class SednaVmParityBenchmark {
     }
 
     private static double report(String path, String workload, int warmup, int requested,
-                               long measured, long elapsedNanos, SednaVm vm) {
+                               long measured, long elapsedNanos, SednaVm vm,
+                               NativeR5Cpu.NativeExecutionMetrics warmupMetrics) {
         long[] actual = vm.generalRegisters();
         long total = (long) warmup + requested;
         long loops;
@@ -257,31 +260,54 @@ public final class SednaVmParityBenchmark {
                     + " expectedPc=0x" + Long.toHexString(expectedPc));
         }
 
-        double seconds = elapsedNanos / 1_000_000_000.0;
-        double mips = measured / seconds / 1_000_000.0;
+        double mips = VmExecutionWorker.calculateMips(measured, elapsedNanos);
         System.out.printf("MineRISCraft RV64 parity benchmark%n"
                         + "executionPath=%s%nworkload=%s%n"
                         + "nativeBatchLimit=%s%n"
                         + "warmupInstructions=%d%nmeasuredInstructions=%d%n"
-                        + "elapsedMs=%.3f%nmips=%.3f%n"
+                        + "elapsedNanos=%d%n"
+                        + "elapsedMs=%.6f%nmips=%.6f%n"
                         + "pc=0x%x%nvalidation=PASS%n",
                 path, workloadName(workload),
                 vm.nativeExecutionMetrics().optInEnabled()
                         ? Long.toString(Long.getLong("mineriscraft.nativeBatch", 16_384L)) : "not-applicable",
-                warmup, measured, elapsedNanos / 1_000_000.0, mips, vm.programCounter());
+                warmup, measured, elapsedNanos, elapsedNanos / 1_000_000.0, mips, vm.programCounter());
         for (int i = 1; i < 32; i++) {
             if (actual[i] != 0) {
                 System.out.printf("x%d=%d%n", i, actual[i]);
             }
         }
         NativeR5Cpu.NativeExecutionMetrics nativeMetrics = vm.nativeExecutionMetrics();
+        long measuredNativeHooks = counterDelta(
+                nativeMetrics.nativeHookCount(), warmupMetrics.nativeHookCount());
+        long measuredNativeRuns = counterDelta(
+                nativeMetrics.nativeRunCount(), warmupMetrics.nativeRunCount());
+        long measuredNativeRetired = counterDelta(
+                nativeMetrics.nativeInstructionsRetired(), warmupMetrics.nativeInstructionsRetired());
+        long measuredInterpreterFallbacks = counterDelta(
+                nativeMetrics.interpreterFallbackCount(), warmupMetrics.interpreterFallbackCount());
+        long measuredExternalRamWrites = counterDelta(
+                nativeMetrics.externalRamWriteCount(), warmupMetrics.externalRamWriteCount());
+        long measuredExternalRamWriteBytes = counterDelta(
+                nativeMetrics.externalRamWriteBytes(), warmupMetrics.externalRamWriteBytes());
         System.out.printf("nativeOptIn=%s%n"
                         + "nativeEngineAvailable=%s%n"
-                        + "nativeHookCalls=%d%n"
-                        + "nativeRuns=%d%n"
-                        + "nativeInstructionsRetired=%d%n"
-                        + "interpreterFallbacks=%d%n"
-                        + "fallbackRate=%.6f%n"
+                        + "nativeMetricTotalScope=lifetime-including-warmup-and-measurement%n"
+                        + "nativeHookCallsTotal=%d%n"
+                        + "nativeRunsTotal=%d%n"
+                        + "nativeInstructionsRetiredTotal=%d%n"
+                        + "interpreterFallbacksTotal=%d%n"
+                        + "fallbackRateTotal=%.6f%n"
+                        + "nativeExternalRamWritesTotal=%d%n"
+                        + "nativeExternalRamWriteBytesTotal=%d%n"
+                        + "nativeMetricMeasuredScope=measurement-only%n"
+                        + "nativeHookCallsMeasured=%d%n"
+                        + "nativeRunsMeasured=%d%n"
+                        + "nativeInstructionsRetiredMeasured=%d%n"
+                        + "interpreterFallbacksMeasured=%d%n"
+                        + "fallbackRateMeasured=%.6f%n"
+                        + "nativeExternalRamWritesMeasured=%d%n"
+                        + "nativeExternalRamWriteBytesMeasured=%d%n"
                         + "nativeCachedBlocks=%d%n"
                         + "nativePeakCachedBlocks=%d%n"
                         + "nativeLastExitReason=%s%n"
@@ -291,11 +317,20 @@ public final class SednaVmParityBenchmark {
                 nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
                 nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
                 nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
-                nativeMetrics.fallbackRate(), nativeMetrics.cachedBlockCount(),
-                nativeMetrics.peakCachedBlockCount(), nativeMetrics.lastExitReason(),
-                nativeMetrics.lastFaultPc(), nativeMetrics.lastFaultValue(),
-                nativeMetrics.lastFaultCause());
+                nativeMetrics.fallbackRate(), nativeMetrics.externalRamWriteCount(),
+                nativeMetrics.externalRamWriteBytes(), measuredNativeHooks, measuredNativeRuns,
+                measuredNativeRetired, measuredInterpreterFallbacks,
+                measuredNativeHooks == 0 ? 0.0
+                        : (double) measuredInterpreterFallbacks / measuredNativeHooks,
+                measuredExternalRamWrites, measuredExternalRamWriteBytes,
+                nativeMetrics.cachedBlockCount(), nativeMetrics.peakCachedBlockCount(),
+                nativeMetrics.lastExitReason(), nativeMetrics.lastFaultPc(),
+                nativeMetrics.lastFaultValue(), nativeMetrics.lastFaultCause());
         return mips;
+    }
+
+    private static long counterDelta(long after, long before) {
+        return after >= before ? after - before : 0L;
     }
 
     private static void reportStatistics(double[] values) {
@@ -312,11 +347,16 @@ public final class SednaVmParityBenchmark {
         double median = values.length % 2 == 0
                 ? (sorted[values.length / 2 - 1] + sorted[values.length / 2]) / 2.0
                 : sorted[values.length / 2];
-        System.out.printf("statisticsSamples=%d%nstatisticsMeanMips=%.3f%n"
-                        + "statisticsMedianMips=%.3f%nstatisticsStdDevMips=%.3f%n"
-                        + "statisticsMinMips=%.3f%nstatisticsMaxMips=%.3f%n",
-                values.length, mean, median, Math.sqrt(squared / values.length),
-                sorted[0], sorted[sorted.length - 1]);
+        double standardDeviation = Math.sqrt(squared / values.length);
+        double coefficientOfVariationPercent = mean <= 0.0
+                ? 0.0 : standardDeviation / mean * 100.0;
+        System.out.printf("statisticsSamples=%d%nstatisticsMeanMips=%.6f%n"
+                        + "statisticsMedianMips=%.6f%nstatisticsStdDevMips=%.6f%n"
+                        + "statisticsCoefficientOfVariationPercent=%.3f%n"
+                        + "statisticsStdDevKind=population%n"
+                        + "statisticsMinMips=%.6f%nstatisticsMaxMips=%.6f%n",
+                values.length, mean, median, standardDeviation,
+                coefficientOfVariationPercent, sorted[0], sorted[sorted.length - 1]);
     }
 
     private static void verifyMultiplyPaired(long[] actual, long[] expected) {

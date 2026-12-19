@@ -482,7 +482,7 @@ jobs:
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
-          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=1000000", "-PbenchmarkInstructions=10000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=7", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          $common = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWorkload=--integer", "-PbenchmarkWarmup=100000000", "-PbenchmarkInstructions=100000000", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmParity @common 2>&1 | Tee-Object benchmark-interpreter.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gradle :common:benchmarkVmParityNative @common "-PnativeBatch=16384" "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64" 2>&1 | Tee-Object benchmark-native.log
@@ -499,8 +499,8 @@ jobs:
         run: |
           set -euo pipefail
           common=(-PbenchmarkPath=--mod-runtime -PbenchmarkWorkload=--integer
-            -PbenchmarkWarmup=1000000 -PbenchmarkInstructions=10000000
-            -PbenchmarkBatch=250000 -PbenchmarkSamples=7 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna
+            -PbenchmarkWarmup=100000000 -PbenchmarkInstructions=100000000
+            -PbenchmarkBatch=250000 -PbenchmarkSamples=9 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna
             --no-daemon --console=plain)
           gradle :common:benchmarkVmParity "${common[@]}" 2>&1 | tee benchmark-interpreter.log
           gradle :common:benchmarkVmParityNative "${common[@]}" -PnativeBatch=16384 \
