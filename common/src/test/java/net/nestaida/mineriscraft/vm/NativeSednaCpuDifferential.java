@@ -1499,13 +1499,23 @@ public final class NativeSednaCpuDifferential {
                 require(cpu.isNativeEngineAvailable(),
                         "Native engine initialized before illegal/fetch fallback");
                 final NativeRv64Dbt.GuestException fault = readNativeEngine(cpu).guestException();
-                require(fault != null, "Native decoder reports unsupported/fetch-boundary fault");
-                require(fault.pc() == faultPc,
-                        "Native decoder retains exact illegal/fetch fault PC");
-                require(fault.cause() == (fetchBoundary ? 1 : 2),
-                        "Native decoder reports expected fetch/illegal cause");
-                require(fault.value() == (fetchBoundary ? faultPc : 0xffffffffL),
-                        "Native decoder retains expected mtval candidate");
+                if (fetchBoundary) {
+                    // A fetch outside contiguous DBT RAM is an interpreter handoff,
+                    // not a guest exception synthesized by Native. Sedna must fetch
+                    // the instruction again and own the architectural access-fault trap.
+                    require(fault == null,
+                            "unsupported instruction fetch is not reported as a Native guest exception");
+                    require(cpu.lastNativeExitReason() != NativeRv64Dbt.ExitReason.GUEST_EXCEPTION,
+                            "unsupported instruction fetch uses the interpreter handoff path");
+                } else {
+                    require(fault != null, "Native decoder reports the illegal instruction fault");
+                    require(fault.pc() == faultPc,
+                            "Native decoder retains exact illegal instruction PC");
+                    require(fault.cause() == 2,
+                            "Native decoder reports the illegal-instruction cause");
+                    require(fault.value() == 0xffffffffL,
+                            "Native decoder retains the illegal instruction bits as mtval candidate");
+                }
             } else {
                 board.getCpu().getDebugInterface().step();
             }
