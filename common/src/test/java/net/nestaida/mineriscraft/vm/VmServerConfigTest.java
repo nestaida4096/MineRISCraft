@@ -23,7 +23,8 @@ class VmServerConfigTest {
         assertTrue(loaded.requireOperator());
         assertEquals(1, loaded.limits().maxActiveVms());
         assertEquals(512, loaded.limits().maxGuestRamMiB());
-        assertEquals(50_000_000L, loaded.limits().maxInstructionsPerTick());
+        assertEquals(Long.MAX_VALUE, loaded.limits().maxInstructionsPerTick());
+        assertFalse(Files.readString(config).contains("maxInstructionsPerTick"));
         assertEquals(2L * 1024 * 1024 * 1024, loaded.maxIsoBytes());
     }
 
@@ -45,6 +46,7 @@ class VmServerConfigTest {
 
         VmServerConfig loaded = VmServerConfig.loadOrCreate(config);
         assertFalse(loaded.requireOperator());
+        assertEquals(Long.MAX_VALUE, loaded.limits().maxInstructionsPerTick());
         assertEquals(2, loaded.limits().maxActiveVms());
         assertEquals(256, loaded.limits().maxGuestRamMiB());
         assertEquals(4L * 1024 * 1024, loaded.limits().maxDiskBytesPerTick());
