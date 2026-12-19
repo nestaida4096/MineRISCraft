@@ -90,7 +90,11 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "interpreterFallbacksMeasured=%d%n"
                                 + "nativeLastExitReason=%s%n"
                                 + "nativeLastFallbackReason=%s%n"
-                                + "validation=%s%n",
+                                + "nativeLastFaultPc=0x%016x%n"
+                                 + "nativeLastFaultValue=0x%016x%n"
+                                 + "nativeLastFaultCause=%d%n"
+                                 + "nativeLastFaultInstruction=0x%08x%n"
+                                 + "validation=%s%n",
                         vm.hasFirmwareInstalled(), firmwareDirectory,
                         beforePc, afterPc, vm.isHalted(),
                         warmupRetired, durationMillis, elapsedNanos, retired,
@@ -99,7 +103,9 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         delta(afterNative.nativeRunCount(), beforeNative.nativeRunCount()),
                         delta(afterNative.nativeInstructionsRetired(), beforeNative.nativeInstructionsRetired()),
                         delta(afterNative.interpreterFallbackCount(), beforeNative.interpreterFallbackCount()),
-                        afterNative.lastExitReason(), afterNative.lastFallbackReason(), validation);
+                        afterNative.lastExitReason(), afterNative.lastFallbackReason(),
+                         afterNative.lastFaultPc(), afterNative.lastFaultValue(), afterNative.lastFaultCause(),
+                         afterNative.lastFaultInstruction(), validation);
                 if (!bootProgress || !pcObserved) {
                     SednaVm.ExecutionSnapshot snapshot = vm.executionSnapshot();
                     throw new IllegalStateException("Actual firmware did not make measurable progress: "
