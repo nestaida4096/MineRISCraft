@@ -1,0 +1,112 @@
+package net.nestaida.mineriscraft.vm;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Headless boot-path benchmark using the exact OpenSBI/EDK2 images built for
+ * the mod. The guest is created through VmRuntimeManager.createPrepared and
+ * executed by the production VmExecutionWorker; Minecraft is never started.
+ */
+public final class VmFirmwareExecutionWorkerBenchmark {
+    private VmFirmwareExecutionWorkerBenchmark() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length < 1) {
+            throw new IllegalArgumentException("Usage: <firmware-directory> [durationMillis]");
+        }
+        Path firmwareDirectory = Path.of(args[0]).toAbsolutePath().normalize();
+        long durationMillis = args.length > 1 ? Long.parseLong(args[1]) : 30_000L;
+        if (durationMillis < 5_000L || durationMillis > 180_000L) {
+            throw new IllegalArgumentException("durationMillis must be in 5000..180000");
+        }
+        for (String image : new String[] {
+                "fw_jump.bin", "RISCV_VIRT_CODE.fd", "RISCV_VIRT_VARS.fd"
+        }) {
+            if (!Files.isRegularFile(firmwareDirectory.resolve(image))) {
+                throw new IllegalStateException("Required firmware image is missing: "
+                        + firmwareDirectory.resolve(image));
+            }
+        }
+
+        VmResourceLimits limits = VmResourceLimits.multiplayerDefaults();
+        try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+            UUID owner = UUID.randomUUID();
+            Optional<VmRuntimeManager.GuestHandle> created = manager.createPrepared(
+                    owner, 512, "default", firmwareDirectory, null, 0L);
+            if (created.isEmpty()) {
+                throw new IllegalStateException("Could not reserve 512 MiB firmware benchmark guest.");
+            }
+            UUID guestId = created.get().id();
+            SednaVm vm = manager.getVm(guestId)
+                    .orElseThrow(() -> new IllegalStateException("Firmware benchmark guest disappeared."));
+            if (!vm.hasFirmwareInstalled()) {
+                throw new IllegalStateException("VmRuntimeManager did not install the supplied firmware.");
+            }
+
+            try (VmExecutionWorker worker = new VmExecutionWorker(manager, limits)) {
+                Thread.sleep(10_000L);
+                long beforeInstructions = vm.instructionsRetired();
+                long beforePc = vm.programCounter();
+                NativeR5Cpu.NativeExecutionMetrics beforeNative = vm.nativeExecutionMetrics();
+                long started = System.nanoTime();
+                Thread.sleep(durationMillis);
+                long elapsedNanos = System.nanoTime() - started;
+                long retired = Math.max(0L, vm.instructionsRetired() - beforeInstructions);
+                long afterPc = vm.programCounter();
+                NativeR5Cpu.NativeExecutionMetrics afterNative = vm.nativeExecutionMetrics();
+                boolean progress = retired > 0L;
+                boolean pcObserved = afterPc != 0L;
+                String validation = progress && pcObserved ? "PASS" : "NO_FIRMWARE_PROGRESS";
+
+                System.out.printf("MineRISCraft actual firmware ExecutionWorker benchmark%n"
+                                + "minecraftStarted=false%n"
+                                + "worker=production-VmExecutionWorker%n"
+                                + "vmCreation=production-VmRuntimeManager.createPrepared%n"
+                                + "guestRamMiB=512%n"
+                                + "guestProgram=OpenSBI-fw_jump+EDK2-RISCV_VIRT%n"
+                                + "firmwareInstalled=%s%n"
+                                + "firmwareDirectory=%s%n"
+                                + "programCounterBefore=0x%x%n"
+                                + "programCounterAfter=0x%x%n"
+                                + "halted=%s%n"
+                                + "durationMillis=%d%n"
+                                + "elapsedNanos=%d%n"
+                                + "instructionsRetired=%d%n"
+                                + "mips=%.6f%n"
+                                + "nativeOptIn=%s%n"
+                                + "nativeEngineAvailable=%s%n"
+                                + "nativeRunsMeasured=%d%n"
+                                + "nativeInstructionsRetiredMeasured=%d%n"
+                                + "interpreterFallbacksMeasured=%d%n"
+                                + "nativeLastExitReason=%s%n"
+                                + "nativeLastFallbackReason=%s%n"
+                                + "validation=%s%n",
+                        vm.hasFirmwareInstalled(), firmwareDirectory,
+                        beforePc, afterPc, vm.isHalted(),
+                        durationMillis, elapsedNanos, retired,
+                        VmExecutionWorker.calculateMips(retired, elapsedNanos),
+                        afterNative.optInEnabled(), afterNative.engineAvailable(),
+                        delta(afterNative.nativeRunCount(), beforeNative.nativeRunCount()),
+                        delta(afterNative.nativeInstructionsRetired(), beforeNative.nativeInstructionsRetired()),
+                        delta(afterNative.interpreterFallbackCount(), beforeNative.interpreterFallbackCount()),
+                        afterNative.lastExitReason(), afterNative.lastFallbackReason(), validation);
+                if (!progress || !pcObserved) {
+                    SednaVm.ExecutionSnapshot snapshot = vm.executionSnapshot();
+                    throw new IllegalStateException("Actual firmware did not make measurable progress: "
+                            + "retired=" + retired + ", pc=0x" + Long.toUnsignedString(afterPc, 16)
+                            + ", fetch=" + snapshot.fetchStatus()
+                            + ", instruction=" + snapshot.instructionText()
+                            + ", halted=" + vm.isHalted());
+                }
+            }
+        }
+    }
+
+    private static long delta(long after, long before) {
+        return after >= before ? after - before : 0L;
+    }
+}
