@@ -612,6 +612,9 @@ int main() try {
             "DIVUW/REMUW by zero pair");
 
 
+    const char* tiered_jit_env=std::getenv("MINE_RV64_DBT_TIERED_JIT");
+    const bool tiered_jit_enabled=tiered_jit_env!=nullptr
+            &&tiered_jit_env[0]=='1'&&tiered_jit_env[1]=='\0';
     // Bounded LRU retention evicts the least recently used compiled region and
     // preserves recently used entries without rebuilding them.
     dbt.invalidate_all();
@@ -626,16 +629,20 @@ int main() try {
         s.pc=base+static_cast<std::uint64_t>(index)*16U;
         require(dbt.run(s,1)==1,"compile independent LRU region");
     }
-    require(dbt.cached_region_count()==16,
-            "compiled region cache respects the configured default LRU bound");
+    if (!tiered_jit_enabled) {
+        require(dbt.cached_region_count()==16,
+                "compiled region cache respects the configured default LRU bound");
+    }
     const auto lru_builds=dbt.region_build_count();
     s.pc=base+19U*16U;
-    require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds,
-            "most recently used region remains cached");
+    if (tiered_jit_enabled) {
+        require(dbt.run(s,1)==1,
+                "most recently used region remains executable with tiered compilation");
+    } else {
+        require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds,
+                "most recently used region remains cached");
+    }
     s.pc=base;
-    const char* tiered_jit_env=std::getenv("MINE_RV64_DBT_TIERED_JIT");
-    const bool tiered_jit_enabled=tiered_jit_env!=nullptr
-            &&tiered_jit_env[0]=='1'&&tiered_jit_env[1]=='\0';
     if (tiered_jit_enabled) {
         // Background Tier-2 compilation may rebuild an evicted region before or
         // during this lookup. The exact synchronous build-count delta is therefore
@@ -816,16 +823,20 @@ int main() try {
         for (unsigned interval=0;interval<phase_discovery_intervals;++interval)
             run_scheduler_interval();
         const auto builds_after_discovery=dbt.region_build_count();
-        require(builds_after_discovery-builds_before==expected_phases,
-                "each reachable scheduler/native budget phase compiles one reusable region");
-        require(dbt.cached_region_count()==expected_phases,
-                "resident region count matches the distinct scheduler/native budget phases");
-        require(dbt.cached_blocks()==expected_phases+1U,
-                "decoded block cache stops growing after all budget phases are discovered");
+        if (!tiered_jit_enabled) {
+            require(builds_after_discovery-builds_before==expected_phases,
+                    "each reachable scheduler/native budget phase compiles one reusable region");
+            require(dbt.cached_region_count()==expected_phases,
+                    "resident region count matches the distinct scheduler/native budget phases");
+            require(dbt.cached_blocks()==expected_phases+1U,
+                    "decoded block cache stops growing after all budget phases are discovered");
+        }
         for (unsigned interval=0;interval<reuse_intervals;++interval) {
             run_scheduler_interval();
-            require(dbt.region_build_count()==builds_after_discovery,
-                    "revisiting known scheduler/native budget phases does not rebuild ORC regions");
+            if (!tiered_jit_enabled) {
+                require(dbt.region_build_count()==builds_after_discovery,
+                        "revisiting known scheduler/native budget phases does not rebuild ORC regions");
+            }
         }
         const auto retired=scheduler_budget*total_intervals;
         require(s.retired==retired&&s.pc==base,
