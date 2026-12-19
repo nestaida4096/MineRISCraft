@@ -205,6 +205,9 @@ std::int64_t imm_j(std::uint32_t instruction) {
 
 struct RamSync {
     std::mutex execution;
+    // Number of live DBT handles that have attached to this RAM backing.
+    // Shared code epochs are required only when another handle may own translations.
+    std::atomic<std::uint64_t> attached_handles{0};
     std::atomic<std::uint64_t> reservation_epoch{0};
     // Advances whenever a code range is invalidated on this shared RAM backing.
     // JIT compilation uses it to reject translations built across a code write.
@@ -2449,6 +2452,9 @@ struct Rv64Dbt::Impl {
     ~Impl() {
         shutdown_worker();
         clear_region("shutdown");
+        if (ram_sync) {
+            ram_sync->attached_handles.fetch_sub(1, std::memory_order_acq_rel);
+        }
     }
 
 
@@ -2498,7 +2504,11 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         impl_->block_entry_counts.clear();
         impl_->translated_code_ranges_dirty = true;
         impl_->clear_region("ram-backing-changed");
+        if (impl_->ram_sync) {
+            impl_->ram_sync->attached_handles.fetch_sub(1, std::memory_order_acq_rel);
+        }
         impl_->ram_sync = std::move(selected_ram_sync);
+        impl_->ram_sync->attached_handles.fetch_add(1, std::memory_order_acq_rel);
         impl_->observed_code_epoch =
                 impl_->ram_sync->code_epoch.load(std::memory_order_acquire);
     }
@@ -2832,6 +2842,24 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     // They still invalidate LR/SC reservations, but must not churn the JIT cache,
     // advance the shared code epoch, or rebase every compiled region.
     if (invalidated_starts.empty()) {
+        // With a single DBT handle, this is a data-only write and no code epoch
+        // needs to change. If another handle shares the RAM, advance the shared
+        // epoch so that handle conservatively retires any translations we cannot
+        // inspect from this instance.
+        if (impl_->ram_sync
+                && impl_->ram_sync->attached_handles.load(std::memory_order_acquire) > 1) {
+            const auto previous_epoch =
+                    impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
+            if (impl_->observed_code_epoch != previous_epoch) {
+                impl_->cache_generation.fetch_add(1, std::memory_order_acq_rel);
+                impl_->cache.clear();
+                impl_->cache_starts.clear();
+                impl_->block_entry_counts.clear();
+                impl_->translated_code_ranges_dirty = true;
+                impl_->clear_region("shared-code-epoch-changed-during-invalidation");
+            }
+            impl_->observed_code_epoch = previous_epoch + 1;
+        }
         if (measure_invalidation) {
             dbt_timing_add(dbt_timing_stats().invalidation_ns,
                     std::chrono::steady_clock::now() - invalidation_start);
@@ -2842,6 +2870,15 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
     if (impl_->ram_sync) {
         const auto previous_epoch =
                 impl_->ram_sync->code_epoch.fetch_add(1, std::memory_order_acq_rel);
+        if (impl_->observed_code_epoch != previous_epoch) {
+            // Another handle changed shared code while this range was being
+            // examined. The local overlap set is no longer sufficient.
+            impl_->cache.clear();
+            impl_->cache_starts.clear();
+            impl_->block_entry_counts.clear();
+            impl_->translated_code_ranges_dirty = true;
+            impl_->clear_region("shared-code-epoch-changed-during-invalidation");
+        }
         impl_->observed_code_epoch = previous_epoch + 1;
     }
 
