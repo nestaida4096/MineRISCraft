@@ -308,7 +308,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
     public enum ExitReason {
         NONE, BUDGET_EXHAUSTED, STOP_REQUESTED, UNTRANSLATED_TARGET,
         GUEST_EXCEPTION, CODE_WRITE, FENCE_I, FENCE, ATOMIC, SCHEDULER_YIELD,
-        INTERPRETER_REQUIRED, UNKNOWN
+        INTERPRETER_REQUIRED, COLD_REGION, UNKNOWN
     }
 
     public record GuestException(long pc, long value, int cause, int instruction) {
