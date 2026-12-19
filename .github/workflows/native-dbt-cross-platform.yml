@@ -3,6 +3,11 @@ name: Cross-platform Native DBT
 on:
   workflow_dispatch:
     inputs:
+      clean_build:
+        description: "Bypass the native CMake cache and perform a fresh Windows/Linux configure and C++ build."
+        required: true
+        type: boolean
+        default: false
       run_mode:
         description: "Build and test normally, or run only CTest from an exact verified cache."
         required: true
@@ -168,6 +173,7 @@ jobs:
 
       - name: Restore native CMake build cache
         id: native-build-cache
+        if: inputs.clean_build != true
         uses: actions/cache/restore@v4
         with:
           path: native/build
@@ -217,15 +223,27 @@ jobs:
             exit 2
           fi
 
+      - name: Remove native build directory for clean build (Windows)
+        if: inputs.run_mode != 'test-only' && inputs.clean_build && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Remove-Item -LiteralPath native/build -Recurse -Force -ErrorAction SilentlyContinue
+          if (Test-Path native/build) { throw "Unable to remove native/build for clean build." }
+
+      - name: Remove native build directory for clean build (Linux)
+        if: inputs.run_mode != 'test-only' && inputs.clean_build && runner.os == 'Linux'
+        shell: bash
+        run: rm -rf native/build
+
       - name: Configure Native DBT (Windows)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && (inputs.clean_build || steps.native-build-cache.outputs.cache-hit != 'true')
         shell: pwsh
         run: |
           cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure Native DBT (Linux)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && (inputs.clean_build || steps.native-build-cache.outputs.cache-hit != 'true')
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -233,14 +251,14 @@ jobs:
             "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX"
 
       - name: Build Native DBT (Windows)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && (inputs.clean_build || steps.native-build-cache.outputs.cache-hit != 'true')
         shell: pwsh
         run: |
           cmake --build native/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Native DBT (Linux)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && (inputs.clean_build || steps.native-build-cache.outputs.cache-hit != 'true')
         shell: bash -el {0}
         run: |
           set -euo pipefail
@@ -302,14 +320,14 @@ jobs:
           }
 
       - name: Save verified native CMake build cache
-        if: inputs.run_mode != 'test-only' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && !inputs.clean_build && steps.native-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: native/build
           key: ${{ steps.native-build-cache.outputs.cache-primary-key }}
 
       - name: Compare JIT optimization, region size and LRU settings (Windows)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && (inputs.clean_build || steps.native-build-cache.outputs.cache-hit != 'true')
         shell: pwsh
         env:
           MINE_RV64_DBT_TIERED_JIT: "0"
@@ -347,7 +365,7 @@ jobs:
           Remove-Item Env:MINE_RV64_DBT_MAX_CACHED_REGIONS -ErrorAction SilentlyContinue
 
       - name: Compare JIT optimization, region size and LRU settings (Linux)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && (inputs.clean_build || steps.native-build-cache.outputs.cache-hit != 'true')
         shell: bash -el {0}
         env:
           MINE_RV64_DBT_TIERED_JIT: "0"
@@ -378,13 +396,13 @@ jobs:
           done
 
       - name: Record skipped JIT tuning sweep (Windows cache hit)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true' && !inputs.clean_build
         shell: pwsh
         run: |
           Set-Content -Path native-tuning-benchmarks.log -Value "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged."
 
       - name: Record skipped JIT tuning sweep (Linux cache hit)
-        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true'
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit == 'true' && !inputs.clean_build
         shell: bash
         run: |
           echo "SKIPPED: exact CMake build cache hit; native sources and toolchain key are unchanged." > native-tuning-benchmarks.log
