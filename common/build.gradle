@@ -96,6 +96,25 @@ tasks.register("benchmarkVmExecutionWorker", JavaExec) {
     args providers.gradleProperty("workerBenchmarkDurationMillis").getOrElse("30000")
 }
 
+tasks.register("benchmarkVmFirmwareExecutionWorker", JavaExec) {
+    group = "verification"
+    description = "Boots the actual OpenSBI/EDK2 firmware headlessly through the production VM manager and worker."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.VmFirmwareExecutionWorkerBenchmark"
+    def firmwareDir = providers.gradleProperty("firmwareDir")
+            .map { rootProject.file(it) }
+            .getOrElse(rootProject.file("run/firmware"))
+    def duration = providers.gradleProperty("workerBenchmarkDurationMillis").getOrElse("30000")
+    args firmwareDir.absolutePath, duration
+    def nativeEnabled = providers.gradleProperty("workerBenchmarkNative").map { it.toBoolean() }.getOrElse(false)
+    def nativeRuntimeDir = providers.gradleProperty("nativeRuntimeDir")
+            .map { rootProject.file(it) }
+            .getOrElse(rootProject.file("native-dbt-runtimes"))
+    jvmArgs "-Dmineriscraft.nativeDbt=${nativeEnabled}",
+            "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativeRuntimeDir.absolutePath}"
+}
+
 tasks.register("benchmarkVmTraces", JavaExec) {
     group = "verification"
     description = "Runs a long straight-line Sedna trace benchmark to isolate branch dispatch overhead."
