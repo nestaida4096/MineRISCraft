@@ -59,6 +59,9 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final Map<UUID, Long> lastBoardStepNanos = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastExecutionNanos = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastBoardStepBatches = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastNativeRuns = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastNativeRetired = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastNativeFallbacks = new ConcurrentHashMap<>();
     private final AtomicLong windowSliceNanos = new AtomicLong();
     private final AtomicLong windowManagerTickNanos = new AtomicLong();
     private final AtomicLong windowGuestIoNanos = new AtomicLong();
@@ -91,6 +94,17 @@ public final class VmExecutionWorker implements AutoCloseable {
             return thread;
         };
         framebufferExecutor = Executors.newSingleThreadExecutor(framebufferFactory);
+        MineRISCraft.LOGGER.info(
+                "MineRISCraft VM diagnostics environment: os={} {}, arch={}, java={} {}, processors={}, " +
+                        "maxHeapMiB={}, totalMemoryMiB={}, maxInstructionsPerSlice={}, accountingIntervalMs={}, " +
+                        "diagnosticIntervalMs={}",
+                System.getProperty("os.name", "unknown"), System.getProperty("os.version", "unknown"),
+                System.getProperty("os.arch", "unknown"), System.getProperty("java.version", "unknown"),
+                System.getProperty("java.vm.name", "unknown"), Runtime.getRuntime().availableProcessors(),
+                Runtime.getRuntime().maxMemory() / 1_048_576L,
+                Runtime.getRuntime().totalMemory() / 1_048_576L,
+                maximumInstructionsPerSlice, ACCOUNTING_INTERVAL_NANOS / 1_000_000L,
+                DIAGNOSTIC_INTERVAL_NANOS / 1_000_000L);
         executor.scheduleWithFixedDelay(this::runSlice, 0L, 1L, TimeUnit.NANOSECONDS);
     }
 
@@ -233,9 +247,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long boardStepAvgUs = batchDelta == 0 ? 0
                         : boardStepDeltaNanos / batchDelta / 1_000L;
                 double executionMips = calculateMips(delta, boardStepDeltaNanos);
+                long batchOverheadDeltaNanos = Math.max(0L, executionDeltaNanos - boardStepDeltaNanos);
                 long batchOverheadAvgUs = batchDelta == 0 ? 0
-                        : Math.max(0L, executionDeltaNanos - boardStepDeltaNanos)
-                                / batchDelta / 1_000L;
+                        : batchOverheadDeltaNanos / batchDelta / 1_000L;
 
                 IoMailbox mailbox = mailboxes.get(handle.id());
                 String serialTail = mailbox == null ? "" : mailbox.serialTail.toString();
@@ -247,6 +261,15 @@ public final class VmExecutionWorker implements AutoCloseable {
                 FirmwareFlashDevice.AccessSnapshot codeFlash = snapshot == null ? null : snapshot.codeFlashAccess();
                 FirmwareFlashDevice.AccessSnapshot varsFlash = snapshot == null ? null : snapshot.variablesFlashAccess();
                 NativeR5Cpu.NativeExecutionMetrics nativeMetrics = info.nativeExecutionMetrics();
+                long nativeRunDelta = Math.max(0L, nativeMetrics.nativeRunCount()
+                        - lastNativeRuns.getOrDefault(handle.id(), nativeMetrics.nativeRunCount()));
+                long nativeRetiredDelta = Math.max(0L, nativeMetrics.nativeInstructionsRetired()
+                        - lastNativeRetired.getOrDefault(handle.id(), nativeMetrics.nativeInstructionsRetired()));
+                long nativeFallbackDelta = Math.max(0L, nativeMetrics.interpreterFallbackCount()
+                        - lastNativeFallbacks.getOrDefault(handle.id(), nativeMetrics.interpreterFallbackCount()));
+                lastNativeRuns.put(handle.id(), nativeMetrics.nativeRunCount());
+                lastNativeRetired.put(handle.id(), nativeMetrics.nativeInstructionsRetired());
+                lastNativeFallbacks.put(handle.id(), nativeMetrics.interpreterFallbackCount());
 
                 MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta={}, " +
@@ -259,6 +282,11 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
                                 "sliceGapAvgUs={}, budgetWaitAvgUs={}, budgetWaits={}, " +
+                                "windowSliceTotalMs={}, windowManagerTickTotalMs={}, windowGuestIoTotalMs={}, " +
+                                "windowSliceGapTotalMs={}, windowBudgetWaitTotalMs={}, schedulerTicksDelta={}, " +
+                                "schedulerTotalMs={}, schedulerExecutorMs={}, schedulerOverheadMs={}, " +
+                                "boardStepDeltaMs={}, executionDeltaMs={}, batchOverheadTotalMs={}, batchDelta={}, " +
+                                "nativeRunDelta={}, nativeRetiredDelta={}, nativeFallbackDelta={}, " +
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
                                 "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, " +
                                 "externalRamWrites={}, externalRamWriteBytes={}, " +
@@ -294,6 +322,12 @@ public final class VmExecutionWorker implements AutoCloseable {
                         frameEncodeMaxMs, frameEncoded, frameCoalesced,
                         boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
                         guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, budgetWaitAvgUs, budgetWaitSamples,
+                        sliceNanos / 1_000_000.0, tickNanos / 1_000_000.0, ioNanos / 1_000_000.0,
+                        gapNanos / 1_000_000.0, budgetWaitNanos / 1_000_000.0, schedulerTicks,
+                        schedulerNanos / 1_000_000.0, executorNanos / 1_000_000.0,
+                        schedulerOverheadNanos / 1_000_000.0, boardStepDeltaNanos / 1_000_000.0,
+                        executionDeltaNanos / 1_000_000.0, batchOverheadDeltaNanos / 1_000_000.0,
+                        batchDelta, nativeRunDelta, nativeRetiredDelta, nativeFallbackDelta,
                         nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
                         nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
@@ -310,6 +344,9 @@ public final class VmExecutionWorker implements AutoCloseable {
         lastBoardStepNanos.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
         lastExecutionNanos.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
         lastBoardStepBatches.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastNativeRuns.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastNativeRetired.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastNativeFallbacks.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
     }
 
     private static long gcCollectionMillis() {
