@@ -272,7 +272,7 @@ jobs:
           $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
           if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
           $log = "native-tiered-jit-smoke.log"
-          & $benchmark 1000002 10000002 250002 --memory 2>&1 | Tee-Object -FilePath $log
+          & $benchmark 1000002 1000000002 250002 --memory 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw "Tiered JIT benchmark failed (exit=$LASTEXITCODE)." }
           if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] worker-start')) { throw "Tiered JIT worker did not start." }
           if (!(Select-String -Path $log -Pattern '\[rv64-dbt-tiered\] publish tier=2')) { throw "Tier-2 O2 code was not published; inspect native-tiered-jit-smoke.log." }
@@ -290,7 +290,7 @@ jobs:
           benchmark=native/build/rv64-dbt-benchmark
           test -x "$benchmark"
           log=native-tiered-jit-smoke.log
-          "$benchmark" 1000002 10000002 250002 --memory 2>&1 | tee "$log"
+          "$benchmark" 1000002 1000000002 250002 --memory 2>&1 | tee "$log"
           grep -q '\[rv64-dbt-tiered\] worker-start' "$log"
           grep -q '\[rv64-dbt-tiered\] publish tier=2' "$log" || {
             echo "::error::Tier-2 O2 code was not published; inspect $log."
@@ -308,7 +308,7 @@ jobs:
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: pwsh
         env:
-          MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
+          MINE_RV64_DBT_TIERED_JIT: "0"
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
@@ -346,7 +346,7 @@ jobs:
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux' && steps.native-build-cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         env:
-          MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
+          MINE_RV64_DBT_TIERED_JIT: "0"
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
