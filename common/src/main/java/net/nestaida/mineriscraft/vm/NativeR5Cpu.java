@@ -18,13 +18,13 @@ import java.util.Objects;
  */
 public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoCloseable {
     static final long RAM_BASE = 0x80000000L;
-    // Bound each JNI transition without throttling Native to tiny 256-instruction slices.
-    // Sedna's scheduler window remains the hard upper bound, and the DBT checks asynchronous
-    // stop requests at every guest instruction boundary.
+    // Bound JNI occupancy and stop/interrupt latency independently of Sedna's
+    // larger scheduler window. Cold regions are interpreted until they become hot,
+    // so this batch bound now applies to execution rather than synchronous JIT builds.
     private static final long MAX_NATIVE_BATCH = nativeBatchLimit();
 
     private static long nativeBatchLimit() {
-        final long configured = Long.getLong("mineriscraft.nativeBatch", 16_384L);
+        final long configured = Long.getLong("mineriscraft.nativeBatch", 4_096L);
         if (configured <= 0 || configured > 1_048_576L) {
             throw new IllegalArgumentException("mineriscraft.nativeBatch must be in 1..1048576");
         }
@@ -143,6 +143,14 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         pc = dbt.programCounter();
         mcycle += executed;
         minstret += executed;
+
+        if (dbt.exitReason() == NativeRv64Dbt.ExitReason.COLD_REGION) {
+            lastFallbackReason = "NATIVE_COLD_REGION";
+            interpreterFallbackCount++;
+            // This is a deliberate temporary interpreter path, not stale code.
+            // Keep the decoded entry counter so repeated execution can promote it.
+            return false;
+        }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.GUEST_EXCEPTION) {
             lastFallbackReason = "NATIVE_GUEST_EXCEPTION";
