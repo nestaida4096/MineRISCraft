@@ -951,7 +951,8 @@ struct Rv64Dbt::Impl {
         std::fprintf(stderr,
                 "[rv64-dbt-config] opt=%s codegen-opt=%s tiered-jit=%u "
                 "tier2-opt=O2 queue-capacity=%zu region-blocks=%zu "
-                "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu\n",
+                "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu "
+                "jit-compile-threshold=%llu\n",
                 optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
                 tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
                 max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
