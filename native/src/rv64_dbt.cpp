@@ -341,7 +341,7 @@ bool execute_atomic(CpuState& state) {
                     break; // AMOMAX
                 case 0x18U: result = lhs < source ? lhs : source; break; // AMOMINU
                 case 0x1cU: result = lhs > source ? lhs : source; break; // AMOMAXU
-                default: return fault(2U);
+                default: return interpreter_required();
             }
             result &= mask;
             write_little_endian(location, width, result);
