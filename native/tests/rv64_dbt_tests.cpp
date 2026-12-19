@@ -114,6 +114,33 @@ int main() try {
         require(call_dbt.region_build_count() == builds_before + 2,
                 "indirect JALR call compiles caller and callee regions without a third return region");
     }
+
+    // Production cold-code policy: hand off first-seen blocks to Sedna's
+    // interpreter trace, then compile a block only after repeated hot entry.
+    {
+        set_environment("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", "4");
+        std::vector<std::uint8_t> hot_ram(64);
+        emit(hot_ram, 0, 0x0000006fU); // JAL x0, 0: repeatedly entered hot loop
+        Rv64Dbt hot_dbt;
+        CpuState hot_state{};
+        hot_state.ram = hot_ram.data();
+        hot_state.ram_base = base;
+        hot_state.ram_size = hot_ram.size();
+        hot_state.pc = base;
+        for (unsigned visit = 1; visit < 4; ++visit) {
+            require(hot_dbt.run(hot_state, 1) == 0
+                    && hot_state.exit_reason == static_cast<std::uint32_t>(
+                            mineriscraft::dbt::ExitReason::ColdRegion)
+                    && hot_dbt.region_build_count() == 0,
+                    "cold loop entries yield without compiling before hot threshold");
+        }
+        require(hot_dbt.run(hot_state, 1) == 1
+                && hot_dbt.region_build_count() == 1
+                && hot_state.exit_reason == static_cast<std::uint32_t>(
+                        mineriscraft::dbt::ExitReason::BudgetExhausted),
+                "repeated loop entry promotes the region to Native execution");
+        set_environment("MINE_RV64_DBT_JIT_COMPILE_THRESHOLD", "1");
+    }
     require(dbt.cached_blocks()==1,"translation cache");
     require(dbt.cached_region_count()==1,"compiled translation region cache");
     const auto data_write_cached_blocks = dbt.cached_blocks();

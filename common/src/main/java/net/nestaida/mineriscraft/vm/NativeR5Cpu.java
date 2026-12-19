@@ -339,7 +339,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                 externalRamWriteCount, externalRamWriteBytes,
                 engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount,
                 lastNativeExitReason.name(), lastFallbackReason, fault == null ? -1L : fault.pc(),
-                fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause());
+                fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause(),
+                fault == null ? -1 : fault.instruction());
     }
 
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
@@ -348,7 +349,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                                          long externalRamWriteCount, long externalRamWriteBytes,
                                          long cachedBlockCount, long peakCachedBlockCount,
                                          String lastExitReason, String lastFallbackReason, long lastFaultPc,
-                                         long lastFaultValue, long lastFaultCause) {
+                                         long lastFaultValue, long lastFaultCause, int lastFaultInstruction) {
         public double fallbackRate() {
             return nativeHookCount == 0 ? 0.0
                     : (double) interpreterFallbackCount / (double) nativeHookCount;

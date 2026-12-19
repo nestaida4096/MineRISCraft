@@ -23,7 +23,9 @@ typedef struct mcrv64_dbt mcrv64_dbt;
  * 9 Sedna scheduler basic-block yield, 10 interpreter-required instruction
  * (PC remains at the unsupported SYSTEM instruction; no guest exception is asserted),
  * 11 unsupported instruction fetch (PC is outside the DBT RAM window or the
- * instruction bytes cross its end; the platform interpreter must handle the fetch).
+ * instruction bytes cross its end; the platform interpreter must handle the fetch),
+ * 12 cold-region handoff (entry has not reached the configured hotness threshold;
+ * execute the current interpreter trace and retry at the next instruction boundary).
  * exception_cause uses RISC-V synchronous exception codes when exit_reason == 4:
  * 0 instruction-address-misaligned, 1 instruction-access-fault, 2 illegal-instruction,
  * 5 load-access-fault, 6 store/AMO-address-misaligned, 7 store/AMO-access-fault. */

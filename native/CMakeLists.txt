@@ -142,12 +142,14 @@ add_test(NAME rv64-dbt-jit-cold-regions COMMAND rv64-dbt-jit-cold-regions)
 set_tests_properties(rv64-dbt-jit-cold-regions PROPERTIES
     TIMEOUT 180
     ENVIRONMENT
-        "MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1;MINE_RV64_DBT_OPT_LEVEL=O1;MINE_RV64_DBT_REGION_BLOCKS=16;MINE_RV64_DBT_MAX_CACHED_REGIONS=128")
+        "MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1;MINE_RV64_DBT_OPT_LEVEL=O1;MINE_RV64_DBT_REGION_BLOCKS=16;MINE_RV64_DBT_MAX_CACHED_REGIONS=128")
 
 add_executable(rv64-dbt-c-api-tests tests/rv64_dbt_c_api_tests.cpp)
 target_compile_features(rv64-dbt-c-api-tests PRIVATE cxx_std_20)
 target_link_libraries(rv64-dbt-c-api-tests PRIVATE mineriscraft_rv64_dbt_c)
 add_test(NAME rv64-dbt-c-api-tests COMMAND rv64-dbt-c-api-tests)
+set_tests_properties(rv64-dbt-c-api-tests PROPERTIES
+    ENVIRONMENT "MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1")
 
 # Exercise both the per-handle C API run mutex and the process-wide shared-RAM
 # execution mutex under concurrent callers. Keep detailed lock timing opt-in.
@@ -157,4 +159,4 @@ target_link_libraries(rv64-dbt-lock-diagnostics PRIVATE mineriscraft_rv64_dbt_c 
 add_test(NAME rv64-dbt-lock-diagnostics COMMAND rv64-dbt-lock-diagnostics)
 set_tests_properties(rv64-dbt-lock-diagnostics PROPERTIES
     TIMEOUT 60
-    ENVIRONMENT "MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1")
+    ENVIRONMENT "MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1")

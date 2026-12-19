@@ -290,7 +290,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
                                 "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, " +
                                 "externalRamWrites={}, externalRamWriteBytes={}, " +
-                                "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFallbackReason={}, nativeLastFaultPc=0x{}, nativeLastFaultCause={}, " +
+                                "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFallbackReason={}, " +
+                                "nativeLastFaultPc=0x{}, nativeLastFaultValue=0x{}, nativeLastFaultInstruction=0x{}, nativeLastFaultCause={}, " +
                                 "instructionBudgetMax={}, instructionBudgetRemaining={}, " +
                                 "gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
@@ -333,7 +334,10 @@ public final class VmExecutionWorker implements AutoCloseable {
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
                         nativeMetrics.fallbackRate(), nativeMetrics.externalRamWriteCount(),
                         nativeMetrics.externalRamWriteBytes(), nativeMetrics.cachedBlockCount(),
-                        nativeMetrics.lastExitReason(), nativeMetrics.lastFallbackReason(), Long.toUnsignedString(nativeMetrics.lastFaultPc(), 16),
+                        nativeMetrics.lastExitReason(), nativeMetrics.lastFallbackReason(),
+                        Long.toUnsignedString(nativeMetrics.lastFaultPc(), 16),
+                        Long.toUnsignedString(nativeMetrics.lastFaultValue(), 16),
+                        Integer.toUnsignedString(nativeMetrics.lastFaultInstruction(), 16),
                         nativeMetrics.lastFaultCause(),
                         manager.maxInstructionsPerInterval(), manager.remainingInstructionBudget(),
                         gcCollectionMillis, slices);

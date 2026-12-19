@@ -349,6 +349,7 @@ jobs:
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
           MINE_RV64_DBT_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
           if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
@@ -368,6 +369,7 @@ jobs:
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
           MINE_RV64_DBT_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           set -euo pipefail
           benchmark=native/build/rv64-dbt-benchmark
@@ -396,6 +398,7 @@ jobs:
           MINE_RV64_DBT_TIERED_JIT: "0"
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           $benchmark = Join-Path (Get-Location) "native/build/Release/rv64-dbt-benchmark.exe"
           if (!(Test-Path $benchmark -PathType Leaf)) { throw "Native DBT benchmark executable is missing: $benchmark" }
@@ -434,6 +437,7 @@ jobs:
           MINE_RV64_DBT_TIERED_JIT: "0"
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           set -euo pipefail
           benchmark=native/build/rv64-dbt-benchmark
@@ -520,6 +524,8 @@ jobs:
       - name: Run JNI smoke and Sedna differential tests (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
+        env:
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
           gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object -FilePath native-dbt-lock-diagnostics.log
@@ -528,6 +534,8 @@ jobs:
       - name: Run JNI smoke and Sedna differential tests (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           set -euo pipefail
           gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu \
@@ -838,6 +846,8 @@ jobs:
       - name: Run final packaged-JAR smoke (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           $testClasses = (Resolve-Path "common/build/classes/java/test").Path
           $supportClasspath = (Get-Content "common/build/reports/native-packaged-smoke/support-classpath.txt" -Raw).Trim()
@@ -859,6 +869,8 @@ jobs:
       - name: Run final packaged-JAR smoke (Linux)
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           set -euo pipefail
           test_classes="$(realpath common/build/classes/java/test)"
