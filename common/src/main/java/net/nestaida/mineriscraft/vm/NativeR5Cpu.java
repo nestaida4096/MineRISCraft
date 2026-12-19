@@ -129,7 +129,13 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             // Preserve the exact native exit before Sedna re-executes a faulting instruction
             // and potentially resumes Native execution in the same scheduler window.
             lastNativeExitReason = dbt.exitReason();
-            lastNativeGuestException = dbt.guestException();
+            // Preserve the most recent precise fault across later successful runs.
+            // Otherwise the fallback reason can still report GUEST_EXCEPTION while
+            // the corresponding PC/value/cause have already been erased by a null exit.
+            final NativeRv64Dbt.GuestException observedGuestException = dbt.guestException();
+            if (observedGuestException != null) {
+                lastNativeGuestException = observedGuestException;
+            }
         } finally {
             nativeExecutionActive = false;
         }
@@ -168,7 +174,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED) {
             lastFallbackReason = "NATIVE_INTERPRETER_REQUIRED";
             interpreterFallbackCount++;
-            invalidateBeforeNextRun = true;
+            // This is a deliberate instruction handoff, not a code mutation.
+            // decode_at excludes the unsupported SYSTEM instruction from native
+            // regions; Sedna executes it at this PC and valid compiled regions
+            // remain coherent. Do not flush every translation on CSR/MRET/SRET.
             return false;
         }
 

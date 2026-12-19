@@ -1289,16 +1289,25 @@ struct Rv64Dbt::Impl {
                 pending.push_back(guest_pc + decoded.byte_size);
             } else if (opcode == 0x6fU) {
                 pending.push_back(control_pc + imm_j(last));
+                // JAL with a link register is a call. Its return address is the
+                // fallthrough block, which a callee's JALR must be able to reach
+                // through the generated region dispatcher without another JIT build.
+                if (((last >> 7U) & 31U) != 0U) {
+                    pending.push_back(guest_pc + decoded.byte_size);
+                }
             } else if (opcode == 0x67U) {
                 // JALR targets are runtime values and cannot be predicted from
                 // the decoded-block cache. Do not enqueue every cached block:
                 // unordered_map iteration selects an arbitrary subset when the
                 // region block limit is reached, compiling unrelated code and
                 // making region composition dependent on hash iteration order.
-                // The generated JALR switch still dispatches to blocks already
-                // selected through static control flow. Other targets leave the
-                // region and are resolved by run_internal()/find_region(), which
-                // reuses an existing region or builds one from the actual target.
+                // An rd!=x0 JALR is an indirect call, however, so its return
+                // continuation is still statically known and must be included.
+                if (((last >> 7U) & 31U) != 0U) {
+                    pending.push_back(guest_pc + decoded.byte_size);
+                }
+                // The generated JALR switch dispatches to blocks selected through
+                // static control flow. Other targets are resolved at runtime.
                 ++jalr_blocks_seen;
             } else {
                 pending.push_back(guest_pc + decoded.byte_size);

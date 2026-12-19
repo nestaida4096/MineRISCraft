@@ -63,6 +63,57 @@ int main() try {
     require(dbt.run(s,5)==5&&s.retired==5,"retired count");
     require(s.x[1]==5&&s.x[2]==7&&s.x[3]==12&&s.x[4]==5,"integer register results");
     require(s.x[0]==0&&s.pc==base,"x0 and JAL target");
+
+    // A direct JAL call must keep its return continuation in the same JIT region.
+    // The callee returns through JALR ra; without the call fallthrough edge this
+    // requires a second region build for the caller continuation.
+    {
+        std::vector<std::uint8_t> call_ram(4096);
+        emit(call_ram, 0, 0x010000efU);  // JAL x1, +16
+        emit(call_ram, 4, 0x00118193U);   // ADDI x3, x3, 1 (return continuation)
+        emit(call_ram, 8, 0x00100073U);   // EBREAK (must remain beyond test budget)
+        emit(call_ram, 16, 0x00110113U);  // ADDI x2, x2, 1 (callee)
+        emit(call_ram, 20, 0x00008067U);  // JALR x0, 0(x1)
+        Rv64Dbt call_dbt;
+        CpuState call_state{};
+        call_state.ram = call_ram.data();
+        call_state.ram_base = base;
+        call_state.ram_size = call_ram.size();
+        call_state.pc = base;
+        const auto builds_before = call_dbt.region_build_count();
+        require(call_dbt.run(call_state, 4) == 4,
+                "direct JAL call and return retire the complete four-instruction path");
+        require(call_state.pc == base + 8 && call_state.x[2] == 1 && call_state.x[3] == 1,
+                "direct JAL call returns to and executes the caller continuation");
+        require(call_dbt.region_build_count() == builds_before + 1,
+                "direct JAL call and JALR return reuse one compiled region");
+    }
+
+    // An indirect JALR call cannot predict its callee, but its return PC is
+    // statically known. The callee therefore needs one region, not an additional
+    // third region just to resume the caller after JALR returns.
+    {
+        std::vector<std::uint8_t> call_ram(4096);
+        emit(call_ram, 0, 0x000280e7U);   // JALR x1, 0(x5)
+        emit(call_ram, 4, 0x00118193U);   // ADDI x3, x3, 1 (return continuation)
+        emit(call_ram, 8, 0x00100073U);   // EBREAK (must remain beyond test budget)
+        emit(call_ram, 16, 0x00110113U);  // ADDI x2, x2, 1 (callee)
+        emit(call_ram, 20, 0x00008067U);  // JALR x0, 0(x1)
+        Rv64Dbt call_dbt;
+        CpuState call_state{};
+        call_state.ram = call_ram.data();
+        call_state.ram_base = base;
+        call_state.ram_size = call_ram.size();
+        call_state.pc = base;
+        call_state.x[5] = base + 16;
+        const auto builds_before = call_dbt.region_build_count();
+        require(call_dbt.run(call_state, 4) == 4,
+                "indirect JALR call and return retire the complete four-instruction path");
+        require(call_state.pc == base + 8 && call_state.x[2] == 1 && call_state.x[3] == 1,
+                "indirect JALR call returns to and executes the caller continuation");
+        require(call_dbt.region_build_count() == builds_before + 2,
+                "indirect JALR call compiles caller and callee regions without a third return region");
+    }
     require(dbt.cached_blocks()==1,"translation cache");
     require(dbt.cached_region_count()==1,"compiled translation region cache");
     const auto data_write_cached_blocks = dbt.cached_blocks();
