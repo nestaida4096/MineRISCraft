@@ -1299,6 +1299,9 @@ public final class NativeSednaCpuDifferential {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.isNativeEngineAvailable(), "native engine initialized before guest exception");
                 require(registers[1] == 42, "native ADDI commits before the guest exception");
+                final long cachedBeforeGuestException = cpu.executionMetrics().cachedBlockCount();
+                require(cachedBeforeGuestException > 0,
+                        "translated code exists before the precise EBREAK exception");
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
                         "native execution yields before the C.EBREAK instruction");
             } else {
@@ -1325,6 +1328,11 @@ public final class NativeSednaCpuDifferential {
 
             require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x110,
                     "Sedna interpreter delivers the breakpoint and reaches the valid handler loop");
+            if (nativeCpu) {
+                final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+                require(cpu.executionMetrics().cachedBlockCount() > 0,
+                        "precise guest exception preserves unrelated Native translations");
+            }
             require(registers[1] == 42,
                     "instruction before the guest exception commits exactly once");
             require(registers[10] == 3,
