@@ -47,7 +47,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-firmware:
+    name: Build pinned OpenSBI and EDK2 firmware
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout MineRISCraft
+        uses: actions/checkout@v4
+      - name: Install RISC-V firmware build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential git uuid-dev nasm acpica-tools gcc-riscv64-linux-gnu python3 python3-pip
+      - name: Prepare pinned EDK2 Python build requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .firmware-build
+          git clone --filter=blob:none https://github.com/tianocore/edk2.git .firmware-build/edk2
+          git -C .firmware-build/edk2 checkout e01949cf6947bec095ccd9816e23768be06e984a
+          if [[ -f .firmware-build/edk2/pip-requirements.txt ]]; then
+            python3 -m pip install --user -r .firmware-build/edk2/pip-requirements.txt
+          fi
+      - name: Build actual OpenSBI and EDK2 images
+        shell: bash
+        env:
+          JOBS: "2"
+          EDK2_BUILD_TARGET: DEBUG
+        run: |
+          set -euo pipefail
+          bash tools/build-riscv-firmware.sh
+          test -s run/firmware/fw_jump.bin
+          test "$(stat -c %s run/firmware/RISCV_VIRT_CODE.fd)" -eq 33554432
+          test "$(stat -c %s run/firmware/RISCV_VIRT_VARS.fd)" -eq 33554432
+          sha256sum run/firmware/fw_jump.bin run/firmware/RISCV_VIRT_CODE.fd run/firmware/RISCV_VIRT_VARS.fd | tee firmware-sha256.txt
+      - name: Upload actual firmware bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mineriscraft-riscv-firmware
+          path: |
+            run/firmware/fw_jump.bin
+            run/firmware/RISCV_VIRT_CODE.fd
+            run/firmware/RISCV_VIRT_VARS.fd
+            run/firmware/BUILD-MANIFEST.txt
+            firmware-sha256.txt
+          if-no-files-found: error
+          retention-days: 7
+
   build-native:
+    needs: build-firmware
     name: Build, test and benchmark (${{ matrix.platform }})
     strategy:
       fail-fast: false
@@ -67,6 +116,13 @@ jobs:
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4
+
+      - name: Download actual RISC-V firmware bundle
+        if: inputs.run_mode != 'test-only'
+        uses: actions/download-artifact@v4
+        with:
+          name: mineriscraft-riscv-firmware
+          path: run/firmware
 
       - name: Checkout the matching Sedna fork
         if: inputs.run_mode != 'test-only'
@@ -543,6 +599,25 @@ jobs:
           base=(-PworkerBenchmarkDurationMillis=30000 -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna --no-daemon --console=plain)
           gradle :common:benchmarkVmExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee worker-interpreter.log
           gradle :common:benchmarkVmExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee worker-native.log
+
+      - name: Benchmark actual firmware through production ExecutionWorker (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=false" 2>&1 | Tee-Object firmware-interpreter.log
+          if ($LASTEXITCODE -ne 0) { throw "Interpreter actual-firmware worker benchmark failed (exit=$LASTEXITCODE)." }
+          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native.log
+          if ($LASTEXITCODE -ne 0) { throw "Native actual-firmware worker benchmark failed (exit=$LASTEXITCODE)." }
+
+      - name: Benchmark actual firmware through production ExecutionWorker (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna --no-daemon --console=plain)
+          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee firmware-interpreter.log
+          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native.log
 
       - name: Upload staged platform runtime
         if: always() && inputs.run_mode != 'test-only'
