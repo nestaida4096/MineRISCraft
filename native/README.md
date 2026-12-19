@@ -350,3 +350,26 @@ Windows DLL/JNI build and an M-mode microbenchmark do not prove that a
 S-mode UEFI Shell workload is accelerated. Confirm non-zero
 `nativeRuns` and `nativeInstructionsRetired` in the benchmark/runtime
 metrics before claiming Native execution.
+
+
+### Hot-region profiling (tiered-DBT preparation)
+
+Hot-region profiling is opt-in and does not change translation or execution policy.
+Enable it with:
+
+```sh
+MINE_RV64_DBT_PROFILE_HOT_REGIONS=1
+MINE_RV64_DBT_HOT_REGION_THRESHOLD=1000
+MINE_RV64_DBT_TRACE_REGIONS=1
+```
+
+The default threshold is 1000 entries per region entry PC. When an entry reaches
+the threshold, the DBT emits one `[rv64-dbt-hotness]` event. Region trace output
+also includes cumulative invocation and guest-instruction counts. Counters are
+reset when translations are invalidated or the shared code epoch changes, so
+writes to guest code do not combine profiles from different code generations.
+
+This is profiling-only groundwork for a future tiered compiler. It does not yet
+schedule background compilation, create a lower-tier code path, or replace
+compiled code. Keep profiling disabled for normal performance measurements;
+the counters and diagnostic output add overhead when enabled.
