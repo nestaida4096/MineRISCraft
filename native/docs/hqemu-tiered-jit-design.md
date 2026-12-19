@@ -48,6 +48,36 @@ Reduce cold-region compilation latency without sacrificing steady-state MIPS. Th
 - Benchmark the same guest workload with identical region sizes and cache settings. Record cold compile latency, time-to-first-execution, steady-state MIPS, and variance.
 - Do not enable tiered mode by default unless steady-state MIPS remains within the agreed regression budget and cold latency improves materially.
 
-## Current status
+## Implementation status
 
-This document records the implementation contract. It does not claim that background compilation or tier promotion is implemented. The existing synchronous path remains the only active execution path until the above invariants are implemented and tested.
+### A. Snapshot and background tier-2 compilation
+
+Implemented in `native/src/rv64_dbt.cpp`:
+
+- `CompileSnapshot` owns the decoded block map, block-start set, entry PC, scheduler mode, shared code epoch, and local cache generation.
+- The synchronous first tier still uses the configured `MINE_RV64_DBT_OPT_LEVEL` (default O1).
+- With `MINE_RV64_DBT_TIERED_JIT=1`, hot tier-1 regions can enqueue an O2 compile job.
+- The worker consumes only the owned snapshot. It does not access `CpuState`, guest RAM, or the mutable decode cache.
+- A bounded queue (default 32, configurable with `MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY`) drops/defer requests rather than blocking guest execution.
+- Completed code is published on the serialized run thread at a generated-function boundary. Before promotion, tier 1 remains executable.
+- Tiered mode is disabled when the base IR optimization level is O2 or O3.
+
+### B. Invalidation, ORC ownership, and shutdown
+
+Implemented in the same change:
+
+- Jobs are deduplicated by entry PC, scheduler mode, shared code epoch, and local cache generation.
+- A stale job is rejected both before/after compilation and again when its result is drained for publication.
+- Selective range invalidation removes affected regions and rebases unaffected regions to the new generation; their old pending jobs become stale and can be rescheduled.
+- Failed O2 keys are suppressed for the current code epoch/generation to avoid repeated compile-failure loops.
+- LLJIT add/lookup, ResourceTracker creation/removal, and promotion-time retirement are serialized.
+- The per-instance run mutex ensures promotion/retirement occurs between generated-function invocations; the tier-1 tracker is retained until that boundary.
+- The worker is stopped and joined before remaining compiled regions and LLJIT are destroyed.
+
+### Not yet complete
+
+- Deterministic tests for promotion, duplicate suppression, queue saturation, stale-result rejection, invalidation races, shutdown, and concurrent execution are the next implementation batch (C).
+- Cross-platform Windows/Linux build and test validation has not yet been run against this implementation.
+- Benchmarks comparing tier 1 and tiered O2 are still pending (D). No performance improvement is claimed until the same workloads are measured on both platforms.
+
+Tiered mode remains opt-in. The interpreter path and the ordinary synchronous Native DBT path remain unchanged when `MINE_RV64_DBT_TIERED_JIT` is unset or `0`.
