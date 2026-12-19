@@ -60,6 +60,10 @@ def main() -> int:
             require("cache-read-only: false" in block,
                     f"Gradle cache setup block {index} is read-only; feature-branch cache writes are required.")
 
+        require("clean_build:" in workflow and
+                "inputs.clean_build" in workflow and
+                "Remove native build directory for clean build" in workflow,
+                "Manual workflow must support a true cache-bypassing clean native build.")
         require("run_mode:" in workflow and
                 "default: build-and-test" in workflow and
                 "- build-and-test" in workflow and "- test-only" in workflow,
