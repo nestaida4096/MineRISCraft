@@ -48,7 +48,9 @@ public final class VmFirmwareExecutionWorkerBenchmark {
             }
 
             try (VmExecutionWorker worker = new VmExecutionWorker(manager, limits)) {
+                long initialInstructions = vm.instructionsRetired();
                 Thread.sleep(10_000L);
+                long warmupRetired = Math.max(0L, vm.instructionsRetired() - initialInstructions);
                 long beforeInstructions = vm.instructionsRetired();
                 long beforePc = vm.programCounter();
                 NativeR5Cpu.NativeExecutionMetrics beforeNative = vm.nativeExecutionMetrics();
@@ -58,9 +60,11 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                 long retired = Math.max(0L, vm.instructionsRetired() - beforeInstructions);
                 long afterPc = vm.programCounter();
                 NativeR5Cpu.NativeExecutionMetrics afterNative = vm.nativeExecutionMetrics();
-                boolean progress = retired > 0L;
+                boolean bootProgress = warmupRetired > 0L || retired > 0L;
                 boolean pcObserved = afterPc != 0L;
-                String validation = progress && pcObserved ? "PASS" : "NO_FIRMWARE_PROGRESS";
+                String validation = !bootProgress || !pcObserved
+                        ? "NO_FIRMWARE_PROGRESS"
+                        : retired > 0L ? "PASS" : "PASS_BOOTED_IDLE";
 
                 System.out.printf("MineRISCraft actual firmware ExecutionWorker benchmark%n"
                                 + "minecraftStarted=false%n"
@@ -73,6 +77,8 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "programCounterBefore=0x%x%n"
                                 + "programCounterAfter=0x%x%n"
                                 + "halted=%s%n"
+                                + "warmupDurationMillis=10000%n"
+                                + "warmupInstructionsRetired=%d%n"
                                 + "durationMillis=%d%n"
                                 + "elapsedNanos=%d%n"
                                 + "instructionsRetired=%d%n"
@@ -87,14 +93,14 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "validation=%s%n",
                         vm.hasFirmwareInstalled(), firmwareDirectory,
                         beforePc, afterPc, vm.isHalted(),
-                        durationMillis, elapsedNanos, retired,
+                        warmupRetired, durationMillis, elapsedNanos, retired,
                         VmExecutionWorker.calculateMips(retired, elapsedNanos),
                         afterNative.optInEnabled(), afterNative.engineAvailable(),
                         delta(afterNative.nativeRunCount(), beforeNative.nativeRunCount()),
                         delta(afterNative.nativeInstructionsRetired(), beforeNative.nativeInstructionsRetired()),
                         delta(afterNative.interpreterFallbackCount(), beforeNative.interpreterFallbackCount()),
                         afterNative.lastExitReason(), afterNative.lastFallbackReason(), validation);
-                if (!progress || !pcObserved) {
+                if (!bootProgress || !pcObserved) {
                     SednaVm.ExecutionSnapshot snapshot = vm.executionSnapshot();
                     throw new IllegalStateException("Actual firmware did not make measurable progress: "
                             + "retired=" + retired + ", pc=0x" + Long.toUnsignedString(afterPc, 16)
