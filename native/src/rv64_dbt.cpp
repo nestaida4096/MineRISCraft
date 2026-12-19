@@ -151,6 +151,26 @@ std::uint16_t fetch16(const CpuState& state, std::uint64_t pc) {
             | (std::uint16_t(state.ram[offset + 1]) << 8);
 }
 
+enum class FetchFailureReason : std::uint8_t { None, BelowRam, BeyondRam, Truncated };
+
+const char* fetch_failure_name(FetchFailureReason reason) {
+    switch (reason) {
+        case FetchFailureReason::BelowRam: return "below-ram-base";
+        case FetchFailureReason::BeyondRam: return "beyond-ram-end";
+        case FetchFailureReason::Truncated: return "instruction-crosses-ram-end";
+        default: return "none";
+    }
+}
+
+FetchFailureReason classify_fetch_failure(const CpuState& state,
+        std::uint64_t pc, std::uint64_t width) {
+    if (pc < state.ram_base) return FetchFailureReason::BelowRam;
+    const auto offset = pc - state.ram_base;
+    if (offset > state.ram_size) return FetchFailureReason::BeyondRam;
+    if (state.ram_size - offset < width) return FetchFailureReason::Truncated;
+    return FetchFailureReason::None;
+}
+
 std::uint32_t fetch32(const CpuState& state, std::uint64_t pc) {
     if (pc < state.ram_base || pc - state.ram_base > state.ram_size
             || state.ram_size - (pc - state.ram_base) < 4) {
@@ -715,6 +735,9 @@ struct Rv64Dbt::Impl {
         std::uint32_t fault_instruction{};
         std::uint32_t exception_cause{};
         bool interpreter_required{};
+        bool unsupported_fetch{};
+        FetchFailureReason fetch_failure{FetchFailureReason::None};
+        std::uint8_t fetch_width{};
     };
 
     struct CompiledRegion {
@@ -856,14 +879,14 @@ struct Rv64Dbt::Impl {
         }
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
-        if (dbt_timing_enabled() || trace_regions || hotness_profiling) {
-            std::fprintf(stderr,
-                    "[rv64-dbt-config] opt=%s codegen-opt=%s region-blocks=%zu "
-                    "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu\n",
-                    optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
-                    max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
-                    static_cast<unsigned long long>(hot_region_threshold));
-        }
+        std::fprintf(stderr,
+                "[rv64-dbt-config] opt=%s codegen-opt=%s tiered-jit=%u "
+                "tier2-opt=O2 queue-capacity=%zu region-blocks=%zu "
+                "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu\n",
+                optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
+                tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
+                max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
+                static_cast<unsigned long long>(hot_region_threshold));
 
         if (const auto* directory = std::getenv("MINE_RV64_DBT_DUMP_DIR");
                 directory && *directory) {
@@ -1076,7 +1099,19 @@ struct Rv64Dbt::Impl {
             if (pc & 1U) { block.fault=true; block.fault_pc=pc; block.fault_value=pc; block.exception_cause=0; break; }
             std::uint16_t half=0;
             try { half=fetch16(state,pc); } catch(const std::exception&) {
-                block.fault=true; block.fault_pc=pc; block.fault_value=pc; block.exception_cause=1; break;
+                block.interpreter_required = true;
+                block.unsupported_fetch = true;
+                block.fetch_failure = classify_fetch_failure(state, pc, 2);
+                block.fetch_width = 2;
+                block.fault_pc = pc;
+                if (trace_regions) {
+                    std::fprintf(stderr,
+                            "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
+                            "detail=%s pc=0x%016llx width=2 stage=fetch16\n",
+                            fetch_failure_name(block.fetch_failure),
+                            static_cast<unsigned long long>(pc));
+                }
+                break;
             }
             std::uint32_t ins=0, raw=half; std::uint8_t len=2;
             if((half&3U)!=3U) {
@@ -1087,8 +1122,20 @@ struct Rv64Dbt::Impl {
             } else {
                 len=4;
                 try { ins=fetch32(state,pc); raw=ins; } catch(const std::exception&) {
-                    block.fault=true; block.fault_pc=pc; block.fault_value=pc;
-                    block.fault_instruction=half; block.exception_cause=1; break;
+                    block.interpreter_required = true;
+                    block.unsupported_fetch = true;
+                    block.fetch_failure = classify_fetch_failure(state, pc, 4);
+                    block.fetch_width = 4;
+                    block.fault_pc = pc;
+                    block.fault_instruction = half;
+                    if (trace_regions) {
+                        std::fprintf(stderr,
+                                "[rv64-dbt] interpreter-fallback reason=unsupported-fetch "
+                                "detail=%s pc=0x%016llx width=4 stage=fetch32\n",
+                                fetch_failure_name(block.fetch_failure),
+                                static_cast<unsigned long long>(pc));
+                    }
+                    break;
                 }
             }
             // SYSTEM instructions require Sedna's complete CSR, privilege, trap,
@@ -1853,7 +1900,9 @@ struct Rv64Dbt::Impl {
             if (!terminated && block.interpreter_required) {
                 builder.CreateStore(constant(builder, block.fault_pc), pc_slot);
                 builder.CreateStore(llvm::ConstantInt::get(i32,
-                        static_cast<std::uint32_t>(ExitReason::InterpreterRequired)), exit_reason_slot);
+                        static_cast<std::uint32_t>(block.unsupported_fetch
+                                ? ExitReason::UnsupportedFetch : ExitReason::InterpreterRequired)),
+                        exit_reason_slot);
                 builder.CreateBr(exit);
             } else if (!terminated && block.fault) {
                 builder.CreateStore(constant(builder, block.fault_pc), pc_slot);
@@ -2150,6 +2199,11 @@ struct Rv64Dbt::Impl {
             source.tier2_requested = true;
         }
         compile_cv.notify_one();
+        std::fprintf(stderr,
+                "[rv64-dbt-tiered] compile-queued entry=0x%016llx epoch=%llu generation=%llu\n",
+                static_cast<unsigned long long>(key.entry_pc),
+                static_cast<unsigned long long>(key.code_epoch),
+                static_cast<unsigned long long>(key.generation));
         return true;
     }
 
@@ -2222,6 +2276,9 @@ struct Rv64Dbt::Impl {
                 continue;
             }
 
+            std::fprintf(stderr,
+                    "[rv64-dbt-tiered] compile-complete entry=0x%016llx tier=2 current=%u\n",
+                    static_cast<unsigned long long>(job.key.entry_pc), current ? 1U : 0U);
             bool queued = false;
             {
                 std::lock_guard<std::mutex> lock(compile_mutex);
@@ -2234,7 +2291,13 @@ struct Rv64Dbt::Impl {
                     failed_compile_keys.insert(job.key);
                 }
             }
-            if (!queued && compiled) remove_tracker(compiled->tracker);
+            if (queued) {
+                std::fprintf(stderr,
+                        "[rv64-dbt-tiered] compile-ready entry=0x%016llx\n",
+                        static_cast<unsigned long long>(job.key.entry_pc));
+            } else if (compiled) {
+                remove_tracker(compiled->tracker);
+            }
         }
     }
 
@@ -2443,6 +2506,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
                 case ExitReason::Atomic: reason_name = "atomic"; break;
                 case ExitReason::SchedulerYield: reason_name = "scheduler-yield"; break;
                 case ExitReason::InterpreterRequired: reason_name = "interpreter-required"; break;
+                case ExitReason::UnsupportedFetch: reason_name = "unsupported-fetch"; break;
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
@@ -2471,7 +2535,8 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         }
         total += executed;
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::GuestException)
-                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)) {
+                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::InterpreterRequired)
+                || state.exit_reason == static_cast<std::uint32_t>(ExitReason::UnsupportedFetch)) {
             break;
         }
         if (state.exit_reason == static_cast<std::uint32_t>(ExitReason::Atomic)) {
