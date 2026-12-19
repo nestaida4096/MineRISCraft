@@ -124,6 +124,15 @@ target_compile_features(rv64-dbt-tests PRIVATE cxx_std_20)
 target_link_libraries(rv64-dbt-tests PRIVATE mineriscraft_rv64_dbt Threads::Threads)
 add_test(NAME rv64-dbt-tests COMMAND rv64-dbt-tests)
 
+# Run the complete native regression suite with background Tier-2 compilation enabled.
+# A one-entry queue deliberately exercises bounded admission while existing code-patch,
+# range-invalidation, full-invalidation, and object-lifetime cases run concurrently
+# with the immutable-snapshot worker. Destruction at test exit validates worker joining.
+add_test(NAME rv64-dbt-tiered-lifecycle-tests COMMAND rv64-dbt-tests)
+set_tests_properties(rv64-dbt-tiered-lifecycle-tests PROPERTIES
+    TIMEOUT 240
+    ENVIRONMENT "MINE_RV64_DBT_TIERED_JIT=1;MINE_RV64_DBT_HOT_REGION_THRESHOLD=1;MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY=1;MINE_RV64_DBT_OPT_LEVEL=O1")
+
 # Deterministically reproduce a cold JIT burst similar to VM startup:
 # 35 newly materialized regions, each containing 16 basic blocks.
 add_executable(rv64-dbt-jit-cold-regions tests/rv64_dbt_jit_cold_regions.cpp)
