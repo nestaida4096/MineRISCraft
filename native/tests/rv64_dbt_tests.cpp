@@ -615,8 +615,8 @@ int main() try {
     const char* tiered_jit_env=std::getenv("MINE_RV64_DBT_TIERED_JIT");
     const bool tiered_jit_enabled=tiered_jit_env!=nullptr
             &&tiered_jit_env[0]=='1'&&tiered_jit_env[1]=='\0';
-    // Bounded LRU retention evicts the least recently used compiled region and
-    // preserves recently used entries without rebuilding them.
+    // The default retained working set must cover ordinary firmware-sized code
+    // footprints; a small explicit capacity is exercised by the configuration sweep.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     for (unsigned index=0; index<20; ++index) {
@@ -630,8 +630,8 @@ int main() try {
         require(dbt.run(s,1)==1,"compile independent LRU region");
     }
     if (!tiered_jit_enabled) {
-        require(dbt.cached_region_count()==16,
-                "compiled region cache respects the configured default LRU bound");
+        require(dbt.cached_region_count()==20,
+                "default region cache retains the complete 20-region working set");
     }
     const auto lru_builds=dbt.region_build_count();
     s.pc=base+19U*16U;
@@ -640,7 +640,7 @@ int main() try {
                 "most recently used region remains executable with tiered compilation");
     } else {
         require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds,
-                "most recently used region remains cached");
+                "recently used region remains cached without recompilation");
     }
     s.pc=base;
     if (tiered_jit_enabled) {
