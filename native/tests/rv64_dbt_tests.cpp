@@ -635,7 +635,7 @@ int main() try {
     s.pc=base;
     const char* tiered_jit_env=std::getenv("MINE_RV64_DBT_TIERED_JIT");
     const bool tiered_jit_enabled=tiered_jit_env!=nullptr
-            &&tiered_jit_env[0]=='1'&&tiered_jit_env[1]=='\\0';
+            &&tiered_jit_env[0]=='1'&&tiered_jit_env[1]=='\0';
     if (tiered_jit_enabled) {
         // Background Tier-2 compilation may rebuild an evicted region before or
         // during this lookup. The exact synchronous build-count delta is therefore
