@@ -477,6 +477,12 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> region_candidates_scanned{0};
     std::atomic<std::uint64_t> run_mutex_wait_ns{0};
     std::atomic<std::uint64_t> run_mutex_wait_max_ns{0};
+    std::atomic<std::uint64_t> orc_mutex_wait_ns{0};
+    std::atomic<std::uint64_t> orc_mutex_wait_max_ns{0};
+    std::atomic<std::uint64_t> tier2_queue_wait_ns{0};
+    std::atomic<std::uint64_t> tier2_queue_wait_max_ns{0};
+    std::atomic<std::uint64_t> tier2_publish_wait_ns{0};
+    std::atomic<std::uint64_t> tier2_publish_wait_max_ns{0};
 };
 
 static std::size_t configured_size(const char* name, std::size_t fallback,
@@ -561,6 +567,32 @@ static void dbt_timing_update_maximum(std::atomic<std::uint64_t>& maximum,
             observed, value, std::memory_order_relaxed, std::memory_order_relaxed)) {
     }
 }
+
+class DbtTimedMutexLock {
+public:
+    DbtTimedMutexLock(std::mutex& mutex, bool enabled,
+            std::atomic<std::uint64_t>& total,
+            std::atomic<std::uint64_t>& maximum)
+        : enabled_(enabled), started_(enabled ? std::chrono::steady_clock::now()
+                : std::chrono::steady_clock::time_point{}),
+          total_(total), maximum_(maximum), lock_(mutex, std::defer_lock) {
+        lock_.lock();
+        if (enabled_) {
+            const auto elapsed = std::chrono::steady_clock::now() - started_;
+            dbt_timing_add(total_, elapsed);
+            dbt_timing_update_maximum(maximum_, static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+        }
+    }
+    DbtTimedMutexLock(const DbtTimedMutexLock&) = delete;
+    DbtTimedMutexLock& operator=(const DbtTimedMutexLock&) = delete;
+private:
+    bool enabled_;
+    std::chrono::steady_clock::time_point started_;
+    std::atomic<std::uint64_t>& total_;
+    std::atomic<std::uint64_t>& maximum_;
+    std::unique_lock<std::mutex> lock_;
+};
 
 static void dbt_timing_record_lock_duration(std::atomic<std::uint64_t>& total,
         std::atomic<std::uint64_t>& maximum,
@@ -666,6 +698,12 @@ static void dbt_timing_report_if_due() {
     const auto region_scanned = s.region_candidates_scanned.exchange(0, std::memory_order_relaxed);
     const auto run_mutex_wait = s.run_mutex_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto run_mutex_wait_max = s.run_mutex_wait_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto orc_mutex_wait = s.orc_mutex_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto orc_mutex_wait_max = s.orc_mutex_wait_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto tier2_queue_wait = s.tier2_queue_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto tier2_queue_wait_max = s.tier2_queue_wait_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto tier2_publish_wait = s.tier2_publish_wait_ns.exchange(0, std::memory_order_relaxed);
+    const auto tier2_publish_wait_max = s.tier2_publish_wait_max_ns.exchange(0, std::memory_order_relaxed);
     const auto ram = s.ram_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto ram_wait_max = s.ram_wait_max_ns.exchange(0, std::memory_order_relaxed);
     const auto ram_wait_1s = s.ram_wait_over_1s.exchange(0, std::memory_order_relaxed);
@@ -695,6 +733,9 @@ static void dbt_timing_report_if_due() {
 
     std::fprintf(stderr,
             "[rv64-dbt-timing] calls=%llu run-mutex-wait-ms=%.3f run-mutex-wait-max-ms=%.3f "
+            "orc-mutex-wait-ms=%.3f orc-mutex-wait-max-ms=%.3f "
+            "tier2-queue-wait-ms=%.3f tier2-queue-wait-max-ms=%.3f "
+            "tier2-publish-wait-ms=%.3f tier2-publish-wait-max-ms=%.3f "
             "region-lookup-ms=%.3f region-lookup-max-ms=%.3f region-candidates-scanned=%llu "
             "ram-lock-wait-ms=%.3f "
             "ram-lock-wait-max-ms=%.3f ram-lock-wait-over-1s=%llu "
@@ -712,6 +753,9 @@ static void dbt_timing_report_if_due() {
             "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
             static_cast<unsigned long long>(interval),
             run_mutex_wait / 1.0e6, run_mutex_wait_max / 1.0e6,
+            orc_mutex_wait / 1.0e6, orc_mutex_wait_max / 1.0e6,
+            tier2_queue_wait / 1.0e6, tier2_queue_wait_max / 1.0e6,
+            tier2_publish_wait / 1.0e6, tier2_publish_wait_max / 1.0e6,
             region_lookup / 1.0e6, region_lookup_max / 1.0e6,
             static_cast<unsigned long long>(region_scanned),
             ram / 1.0e6, ram_wait_max / 1.0e6,
@@ -805,11 +849,13 @@ struct Rv64Dbt::Impl {
         CompileSnapshot snapshot;
         CompileKey key;
         std::shared_ptr<RamSync> ram_sync;
+        std::chrono::steady_clock::time_point queued_at;
     };
     struct CompletedCompile {
         CompileKey key;
         std::shared_ptr<RamSync> ram_sync;
         std::unique_ptr<CompiledRegion> region;
+        std::chrono::steady_clock::time_point ready_at;
     };
 
     std::unique_ptr<llvm::orc::LLJIT> jit;
@@ -2072,13 +2118,17 @@ struct Rv64Dbt::Impl {
 
         llvm::orc::ThreadSafeContext thread_safe_context(std::move(context_owner));
         auto tracker = [&] {
-            std::lock_guard<std::mutex> lock(orc_api_mutex);
+            DbtTimedMutexLock lock(orc_api_mutex, dbt_timing_enabled(),
+                    dbt_timing_stats().orc_mutex_wait_ns,
+                    dbt_timing_stats().orc_mutex_wait_max_ns);
             return jit->getMainJITDylib().createResourceTracker();
         }();
         const auto orc_add_start = std::chrono::steady_clock::now();
         llvm::Error add_error = llvm::Error::success();
         {
-            std::lock_guard<std::mutex> lock(orc_api_mutex);
+            DbtTimedMutexLock lock(orc_api_mutex, dbt_timing_enabled(),
+                    dbt_timing_stats().orc_mutex_wait_ns,
+                    dbt_timing_stats().orc_mutex_wait_max_ns);
             add_error = jit->addIRModule(tracker,
                     llvm::orc::ThreadSafeModule(std::move(module), std::move(thread_safe_context)));
         }
@@ -2094,7 +2144,9 @@ struct Rv64Dbt::Impl {
         const auto orc_add_elapsed = std::chrono::steady_clock::now() - orc_add_start;
         const auto orc_lookup_start = std::chrono::steady_clock::now();
         auto symbol = [&] {
-            std::lock_guard<std::mutex> lock(orc_api_mutex);
+            DbtTimedMutexLock lock(orc_api_mutex, dbt_timing_enabled(),
+                    dbt_timing_stats().orc_mutex_wait_ns,
+                    dbt_timing_stats().orc_mutex_wait_max_ns);
             return jit->lookup(function_name);
         }();
         const auto orc_lookup_elapsed = std::chrono::steady_clock::now() - orc_lookup_start;
@@ -2130,7 +2182,9 @@ struct Rv64Dbt::Impl {
 
     void remove_tracker(const llvm::orc::ResourceTrackerSP& tracker) noexcept {
         if (!tracker) return;
-        std::lock_guard<std::mutex> lock(orc_api_mutex);
+        DbtTimedMutexLock lock(orc_api_mutex, dbt_timing_enabled(),
+                dbt_timing_stats().orc_mutex_wait_ns,
+                dbt_timing_stats().orc_mutex_wait_max_ns);
         if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
     }
 
@@ -2231,7 +2285,8 @@ struct Rv64Dbt::Impl {
                 return false;
             }
             pending_compile_keys.insert(key);
-            compile_queue.push_back(CompileJob{std::move(snapshot), key, ram_sync});
+            compile_queue.push_back(CompileJob{std::move(snapshot), key, ram_sync,
+                    std::chrono::steady_clock::now()});
             source.tier2_requested = true;
         }
         compile_cv.notify_one();
@@ -2251,6 +2306,13 @@ struct Rv64Dbt::Impl {
             for (const auto& item : ready) pending_compile_keys.erase(item.key);
         }
         for (auto& item : ready) {
+            if (dbt_timing_enabled()) {
+                const auto elapsed = std::chrono::steady_clock::now() - item.ready_at;
+                dbt_timing_add(dbt_timing_stats().tier2_publish_wait_ns, elapsed);
+                dbt_timing_update_maximum(dbt_timing_stats().tier2_publish_wait_max_ns,
+                        static_cast<std::uint64_t>(
+                                std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+            }
             if (!item.region) continue;
             const bool current = item.ram_sync == ram_sync
                     && item.ram_sync->code_epoch.load(std::memory_order_acquire)
@@ -2276,6 +2338,13 @@ struct Rv64Dbt::Impl {
                 if (compile_stopping && compile_queue.empty()) return;
                 job = std::move(compile_queue.front());
                 compile_queue.pop_front();
+            }
+            if (dbt_timing_enabled()) {
+                const auto elapsed = std::chrono::steady_clock::now() - job.queued_at;
+                dbt_timing_add(dbt_timing_stats().tier2_queue_wait_ns, elapsed);
+                dbt_timing_update_maximum(dbt_timing_stats().tier2_queue_wait_max_ns,
+                        static_cast<std::uint64_t>(
+                                std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
             }
             if (job.ram_sync->code_epoch.load(std::memory_order_acquire)
                             != job.key.code_epoch
@@ -2320,7 +2389,8 @@ struct Rv64Dbt::Impl {
                 std::lock_guard<std::mutex> lock(compile_mutex);
                 if (!compile_stopping && completed_queue.size() < compile_queue_capacity) {
                     completed_queue.push_back(
-                            CompletedCompile{job.key, job.ram_sync, std::move(compiled)});
+                            CompletedCompile{job.key, job.ram_sync, std::move(compiled),
+                                    std::chrono::steady_clock::now()});
                     queued = true;
                 } else {
                     pending_compile_keys.erase(job.key);
