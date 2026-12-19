@@ -720,6 +720,17 @@ struct Rv64Dbt::Impl {
         std::uint64_t guest_instruction_count{};
     };
 
+    // Immutable input to one compilation. It owns all decoded guest instructions
+    // needed by LLVM code generation and carries the epoch used for publication
+    // validation. It intentionally contains no CpuState or guest-RAM references.
+    struct CompileSnapshot {
+        std::uint64_t entry_pc{};
+        std::uint64_t code_epoch{};
+        bool scheduler_block{};
+        std::unordered_set<std::uint64_t> block_starts;
+        std::unordered_map<std::uint64_t, Block> blocks;
+    };
+
     std::unique_ptr<llvm::orc::LLJIT> jit;
     std::unordered_map<std::uint64_t, Block> cache;
     // Ordered address index for bounded overlap queries during range invalidation.
@@ -1113,15 +1124,20 @@ struct Rv64Dbt::Impl {
         // execution lock. LLVM construction below must consume only this immutable
         // per-build snapshot, never the mutable decode cache. This is the ownership
         // boundary required before compilation can safely move to a worker thread.
-        std::unordered_map<std::uint64_t, Block> block_snapshot;
-        block_snapshot.reserve(selected_blocks.size());
-        for (const auto guest_pc : selected_blocks) {
+        CompileSnapshot snapshot;
+        snapshot.entry_pc = entry_pc;
+        snapshot.code_epoch = code_epoch_before;
+        snapshot.scheduler_block = scheduler_block;
+        snapshot.block_starts = std::move(selected_blocks);
+        snapshot.blocks.reserve(snapshot.block_starts.size());
+        for (const auto guest_pc : snapshot.block_starts) {
             const auto found = cache.find(guest_pc);
             if (found == cache.end()) {
                 throw std::logic_error("selected DBT block disappeared before snapshot");
             }
-            block_snapshot.emplace(guest_pc, found->second);
+            snapshot.blocks.emplace(guest_pc, found->second);
         }
+        const auto& selected_blocks = snapshot.block_starts;
 
         // Once reachable guest blocks are decoded and snapshotted, the remaining
         // work reads only this build's immutable block snapshot and builds LLVM IR.
@@ -1297,7 +1313,7 @@ struct Rv64Dbt::Impl {
         };
 
         for (const auto guest_start : selected_blocks) {
-            const auto& block = block_snapshot.at(guest_start);
+            const auto& block = snapshot.blocks.at(guest_start);
             builder.SetInsertPoint(guest_blocks.at(guest_start));
             std::uint64_t guest_pc = guest_start;
             bool terminated = false;
@@ -1936,7 +1952,7 @@ struct Rv64Dbt::Impl {
         // path. If that happened while LLVM/ORC ran, discard the just-built code and
         // all local translations conservatively; the caller will decode and retry.
         ram_lock_timing.resume();
-        if (ram_sync->code_epoch.load(std::memory_order_acquire) != code_epoch_before) {
+        if (ram_sync->code_epoch.load(std::memory_order_acquire) != snapshot.code_epoch) {
             if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
             cache.clear();
             cache_starts.clear();
