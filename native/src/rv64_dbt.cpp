@@ -1926,6 +1926,7 @@ struct Rv64Dbt::Impl {
             if (auto error = tracker->remove()) llvm::consumeError(std::move(error));
             cache.clear();
             cache_starts.clear();
+            block_entry_counts.clear();
             translated_code_ranges_dirty = true;
             clear_region("jit-code-epoch-changed");
             observed_code_epoch = ram_sync->code_epoch.load(std::memory_order_acquire);
@@ -2009,6 +2010,7 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         // them before executing or reusing any translation.
         impl_->cache.clear();
         impl_->cache_starts.clear();
+        impl_->block_entry_counts.clear();
         impl_->translated_code_ranges_dirty = true;
         impl_->clear_region("shared-code-epoch-changed");
         impl_->observed_code_epoch = current_code_epoch;
@@ -2107,12 +2109,16 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
             }
             std::fprintf(stderr,
                     "[rv64-dbt] region-exit id=%llu entry=0x%016llx exit=0x%016llx "
-                    "executed=%llu blocks=%zu reason=%s target-cached=%u target-region=%llu\n",
+                    "executed=%llu blocks=%zu hot-invocations=%llu hot-instructions=%llu "
+                    "reason=%s target-cached=%u target-region=%llu\n",
                     static_cast<unsigned long long>(selected_region->id),
                     static_cast<unsigned long long>(input_pc),
                     static_cast<unsigned long long>(state.pc),
                     static_cast<unsigned long long>(executed),
-                    selected_region->block_starts.size(), reason_name,
+                    selected_region->block_starts.size(),
+                    static_cast<unsigned long long>(selected_region->invocation_count),
+                    static_cast<unsigned long long>(selected_region->guest_instruction_count),
+                    reason_name,
                     impl_->cache.find(state.pc) != impl_->cache.end() ? 1U : 0U,
                     [&] {
                         for (const auto& region : impl_->regions) {
@@ -2212,6 +2218,7 @@ void Rv64Dbt::invalidate_range_internal(std::uint64_t address, std::uint64_t siz
             // unrelated stale translations from that handle's old epoch.
             impl_->cache.clear();
             impl_->cache_starts.clear();
+            impl_->block_entry_counts.clear();
             impl_->translated_code_ranges_dirty = true;
             impl_->clear_region("shared-code-epoch-changed-before-invalidation");
         }
@@ -2312,6 +2319,7 @@ void Rv64Dbt::invalidate_code_translations() {
     // spuriously invalidate a reservation established by LR.D/LR.W.
     impl_->cache.clear();
     impl_->cache_starts.clear();
+    impl_->block_entry_counts.clear();
     impl_->translated_code_ranges_dirty = true;
     impl_->clear_region("translation-invalidation");
 }
