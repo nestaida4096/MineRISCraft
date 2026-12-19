@@ -49,6 +49,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private long peakCachedBlockCount;
     private NativeRv64Dbt.ExitReason lastNativeExitReason = NativeRv64Dbt.ExitReason.NONE;
     private NativeRv64Dbt.GuestException lastNativeGuestException;
+    private volatile String lastFallbackReason = "NONE";
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
         super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
@@ -58,13 +59,23 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     @Override
     protected synchronized boolean tryStepNative() {
         nativeHookCount++;
-        if (!isNativePhysicalExecutionAllowed() || hasNativeExecutionBreakpoints()) {
+        if (hasNativeExecutionBreakpoints()) {
+            lastFallbackReason = "BREAKPOINT_PRESENT";
+            interpreterFallbackCount++;
+            invalidateBeforeNextRun = true;
+            return false;
+        }
+        if (!isNativePhysicalExecutionAllowed()) {
+            // Sedna owns privilege/MPRV and architectural trap semantics. Keep this
+            // fallback explicit: it is a likely reason guest OS workloads do not use DBT.
+            lastFallbackReason = "PHYSICAL_EXECUTION_GATE (privilege_or_MPRV)";
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
         }
 
         if (!ensureNativeEngine()) {
+            lastFallbackReason = "NATIVE_ENGINE_UNAVAILABLE";
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
@@ -89,6 +100,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         final long remaining = cycleLimit - mcycle;
         if (remaining <= 0) {
+            lastFallbackReason = "CYCLE_BUDGET_EXHAUSTED";
             interpreterFallbackCount++;
             return false;
         }
@@ -133,6 +145,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         minstret += executed;
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.GUEST_EXCEPTION) {
+            lastFallbackReason = "NATIVE_GUEST_EXCEPTION";
             interpreterFallbackCount++;
             // Do not synthesize traps here. Re-execute the faulting instruction through Sedna,
             // which owns MMIO dispatch, page faults and architectural trap delivery.
@@ -145,12 +158,14 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED) {
+            lastFallbackReason = "NATIVE_INTERPRETER_REQUIRED";
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
+            lastFallbackReason = "NATIVE_STOP_REQUESTED";
             interpreterFallbackCount++;
             // The Sedna hook contract permits true only after architectural progress. Let
             // Sedna handle the current boundary (including pending-interrupt arbitration)
@@ -160,6 +175,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         // An untranslated instruction/target must be handled by Sedna at the current PC.
+        lastFallbackReason = "NATIVE_NO_PROGRESS_" + dbt.exitReason().name();
         interpreterFallbackCount++;
         invalidateBeforeNextRun = true;
         return false;
@@ -293,6 +309,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         return lastNativeGuestException;
     }
 
+    synchronized String lastFallbackReason() {
+        return lastFallbackReason;
+    }
+
     /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
     public synchronized NativeExecutionMetrics executionMetrics() {
         final NativeRv64Dbt engine = dbt;
@@ -301,7 +321,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                 nativeInstructionsRetired, interpreterFallbackCount,
                 externalRamWriteCount, externalRamWriteBytes,
                 engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount,
-                lastNativeExitReason.name(), fault == null ? -1L : fault.pc(),
+                lastNativeExitReason.name(), lastFallbackReason, fault == null ? -1L : fault.pc(),
                 fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause());
     }
 
@@ -310,7 +330,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                                          long nativeInstructionsRetired, long interpreterFallbackCount,
                                          long externalRamWriteCount, long externalRamWriteBytes,
                                          long cachedBlockCount, long peakCachedBlockCount,
-                                         String lastExitReason, long lastFaultPc,
+                                         String lastExitReason, String lastFallbackReason, long lastFaultPc,
                                          long lastFaultValue, long lastFaultCause) {
         public double fallbackRate() {
             return nativeHookCount == 0 ? 0.0
