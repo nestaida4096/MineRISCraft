@@ -87,6 +87,9 @@ tasks.register("benchmarkVmExecutionWorker", JavaExec) {
     dependsOn tasks.named("testClasses")
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.VmExecutionWorkerBenchmark"
+    def nativeEnabled = providers.gradleProperty("workerBenchmarkNative").map { it.toBoolean() }.getOrElse(false)
+    jvmArgs "-Dmineriscraft.nativeDbt=${nativeEnabled}",
+            "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativePackagingDirectory.absolutePath}"
     args providers.gradleProperty("workerBenchmarkDurationMillis").getOrElse("30000")
 }
 
