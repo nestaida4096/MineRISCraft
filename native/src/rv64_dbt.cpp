@@ -268,19 +268,23 @@ bool execute_atomic(CpuState& state) {
     const unsigned width = funct3 == 2U ? 4U : 8U;
     const auto address = state.x[rs1];
 
-    auto fault = [&](std::uint32_t cause) {
+    auto interpreter_required = [&] {
+        // The native backend only owns guest RAM. An address outside that range may
+        // be MMIO or genuinely unmapped; only Sedna can distinguish those cases and
+        // apply the platform's memory map and architectural trap semantics.
+        // Likewise, let Sedna report misalignment instead of manufacturing a DBT fault.
         state.fault_pc = state.pc;
         state.fault_value = address;
         state.fault_instruction = instruction;
-        state.exception_cause = cause;
-        state.exit_reason = static_cast<std::uint32_t>(ExitReason::GuestException);
+        state.exit_reason = static_cast<std::uint32_t>(ExitReason::InterpreterRequired);
         return false;
     };
 
-    if ((address & (width - 1U)) != 0) return fault(6U);
+    if (funct3 != 2U && funct3 != 3U) return interpreter_required();
+    if ((address & (width - 1U)) != 0) return interpreter_required();
     if (address < state.ram_base || address - state.ram_base > state.ram_size
             || state.ram_size - (address - state.ram_base) < width) {
-        return fault(7U);
+        return interpreter_required();
     }
 
     auto* location = state.ram + static_cast<std::size_t>(address - state.ram_base);

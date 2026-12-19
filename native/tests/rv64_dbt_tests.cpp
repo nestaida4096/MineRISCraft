@@ -1090,20 +1090,23 @@ int main() try {
     require(dbt.run(s,1)==1&&s.x[4]==10&&ram[128]==15,
             "AMOADD.D semantics");
 
-    // Misaligned and out-of-range atomics produce precise architectural faults.
+    // Misaligned and non-RAM atomics must return to Sedna. The DBT cannot
+    // distinguish MMIO from an unmapped physical address using its RAM-only view.
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,enc_amo(0x02,0,0,0,1,2,5)); // LR.W
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+129;
-    require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==6
-            &&s.fault_pc==base&&s.fault_value==base+129,
-            "LR.W alignment fault is precise");
+    require(dbt.run(s,1)==0&&s.retired==0
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::InterpreterRequired)
+            &&s.pc==base&&s.fault_pc==base&&s.fault_value==base+129,
+            "LR.W alignment is delegated to the architectural interpreter");
     dbt.invalidate_all();
     emit(ram,0,enc_amo(0x02,0,0,0,1,3,5)); // LR.D
     s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;s.x[1]=base+4096;
-    require(dbt.run(s,1)==0&&s.retired==0&&s.exception_cause==7
-            &&s.fault_pc==base&&s.fault_value==base+4096,
-            "LR.D access fault is precise");
+    require(dbt.run(s,1)==0&&s.retired==0
+            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::InterpreterRequired)
+            &&s.pc==base&&s.fault_pc==base&&s.fault_value==base+4096,
+            "LR.D non-RAM access is delegated to Sedna for MMIO/fault resolution");
 
     // Two independent DBT handles sharing one RAM must not lose AMO updates.
     dbt.invalidate_all();
