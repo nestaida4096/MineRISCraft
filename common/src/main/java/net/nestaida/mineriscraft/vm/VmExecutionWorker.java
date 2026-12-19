@@ -290,7 +290,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
                                 "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, " +
                                 "externalRamWrites={}, externalRamWriteBytes={}, " +
-                                "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFaultPc=0x{}, nativeLastFaultCause={}, " +
+                                "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFallbackReason={}, nativeLastFaultPc=0x{}, nativeLastFaultCause={}, " +
                                 "instructionBudgetMax={}, instructionBudgetRemaining={}, " +
                                 "gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
@@ -333,7 +333,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
                         nativeMetrics.fallbackRate(), nativeMetrics.externalRamWriteCount(),
                         nativeMetrics.externalRamWriteBytes(), nativeMetrics.cachedBlockCount(),
-                        nativeMetrics.lastExitReason(), Long.toUnsignedString(nativeMetrics.lastFaultPc(), 16),
+                        nativeMetrics.lastExitReason(), nativeMetrics.lastFallbackReason(), Long.toUnsignedString(nativeMetrics.lastFaultPc(), 16),
                         nativeMetrics.lastFaultCause(),
                         manager.maxInstructionsPerInterval(), manager.remainingInstructionBudget(),
                         gcCollectionMillis, slices);
