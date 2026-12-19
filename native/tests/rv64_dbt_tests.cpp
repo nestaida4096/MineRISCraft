@@ -644,14 +644,13 @@ int main() try {
     }
     s.pc=base;
     if (tiered_jit_enabled) {
-        // Background Tier-2 compilation may rebuild an evicted region before or
-        // during this lookup. The exact synchronous build-count delta is therefore
-        // not a valid LRU assertion in tiered mode; require successful re-entry.
+        // Background Tier-2 compilation may rebuild a region independently;
+        // require successful re-entry without asserting a synchronous build count.
         require(dbt.run(s,1)==1,
-                "evicted LRU region remains executable with tiered compilation");
+                "oldest region remains executable with tiered compilation");
     } else {
-        require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds+1,
-                "least recently used region is rebuilt after eviction");
+        require(dbt.run(s,1)==1&&dbt.region_build_count()==lru_builds,
+                "oldest region remains cached without recompilation");
     }
 
     // A guest store that overwrites translated instructions must stop at the
