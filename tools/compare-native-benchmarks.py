@@ -14,7 +14,7 @@ VARIANCE_WARNING_THRESHOLD_PERCENT = 15.0
 def read_statistic(path: Path, name: str) -> float:
     text = path.read_text(encoding="utf-8", errors="replace")
     matches = re.findall(
-        rf"^{re.escape(name)}=([0-9]+(?:\\.[0-9]+)?)\\s*$",
+        rf"^{re.escape(name)}=([0-9]+(?:\.[0-9]+)?)\s*$",
         text,
         flags=re.MULTILINE,
     )
@@ -84,7 +84,7 @@ def main() -> int:
         f"benchmarkStability={stability}",
         f"nativeSpeedup={speedup:.6f}",
     ]
-    report = "\\n".join(lines) + "\\n"
+    report = "\n".join(lines) + "\n"
     print(report, end="")
     if len(sys.argv) == 4:
         Path(sys.argv[3]).write_text(report, encoding="utf-8")
