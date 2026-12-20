@@ -5,6 +5,7 @@ import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.riscv.R5CPU;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -23,11 +24,18 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
     }
 
     private final PhysicalMemory backing;
-    private final R5CPU cpu;
+    private final List<R5CPU> cpus;
 
     CoherentPhysicalMemory(final PhysicalMemory backing, final R5CPU cpu) {
+        this(backing, List.of(Objects.requireNonNull(cpu, "cpu")));
+    }
+
+    CoherentPhysicalMemory(final PhysicalMemory backing, final List<R5CPU> cpus) {
         this.backing = Objects.requireNonNull(backing, "backing");
-        this.cpu = Objects.requireNonNull(cpu, "cpu");
+        this.cpus = List.copyOf(Objects.requireNonNull(cpus, "cpus"));
+        if (this.cpus.isEmpty() || this.cpus.stream().anyMatch(Objects::isNull)) {
+            throw new IllegalArgumentException("At least one non-null guest CPU is required.");
+        }
     }
 
     @Override
@@ -80,7 +88,7 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
             write.run();
             return;
         }
-        if (cpu instanceof NativeR5Cpu nativeCpu) {
+        if (cpus.size() == 1 && cpus.get(0) instanceof NativeR5Cpu nativeCpu) {
             final long guestAddress = NativeR5Cpu.RAM_BASE + Integer.toUnsignedLong(offset);
             final MemoryAccessException[] failure = new MemoryAccessException[1];
             nativeCpu.withExternalRamWrite(guestAddress, size, () -> {
@@ -96,16 +104,30 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
             return;
         }
 
-        // R5CPUBase.step() uses the same monitor, so interpreter execution and
-        // external writes cannot overlap. The interpreter reservation is
-        // invalidated even when a bounded write reports a partial failure.
-        synchronized (cpu) {
+        // Lock every hart in stable order. Multi-hart boards currently time-slice
+        // interpreter execution on one worker, but DMA/debug writes may originate
+        // from other host threads and must not race a CPU's memory operation.
+        withCpuLocks(0, () -> {
             try {
                 write.run();
             } finally {
-                cpu.invalidateReservation();
+                for (final R5CPU cpu : cpus) {
+                    cpu.invalidateCaches();
+                    cpu.invalidateReservation();
+                }
             }
+        });
+    }
+
+    private void withCpuLocks(final int index, final MemoryWrite write) throws MemoryAccessException {
+        if (index >= cpus.size()) {
+            write.run();
+            return;
         }
+        synchronized (cpus.get(index)) {
+            withCpuLocks(index + 1, write);
+        }
+    }
     }
 
     @Override
