@@ -153,7 +153,6 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         minstret += executed;
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.COLD_REGION) {
-            nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_COLD_REGION";
             interpreterFallbackCount++;
             // This is a deliberate temporary interpreter path, not stale code.
