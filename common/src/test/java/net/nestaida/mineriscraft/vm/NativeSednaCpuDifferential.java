@@ -869,19 +869,34 @@ public final class NativeSednaCpuDifferential {
                     "M-mode remains physical when SATP contains an Sv39 root");
             final long nativeRunsBeforeFallback = cpu.executionMetrics().nativeRunCount();
 
+            // S-mode with SATP.MODE=Bare still uses physical addresses and may enter
+            // the Native RAM subset. Reset PC/registers to prove this is a real execution.
+            writeLongField("satp", cpu, 0L);
             writeIntField("priv", cpu, R5.PRIVILEGE_S);
-            require(!cpu.tryStepNative(), "S-mode must always use Sedna's interpreter");
+            cpu.getDebugInterface().setProgramCounter(RAM_BASE);
+            cpu.getDebugInterface().getGeneralRegisters()[1] = 0L;
+            writeLongField("cycleLimit", cpu, 3);
+            require(cpu.tryStepNative(),
+                    "RV64 S-mode with SATP.MODE=Bare enters the Native physical-RAM subset");
+            require(cpu.getDebugInterface().getGeneralRegisters()[1] == 5,
+                    "Native S-mode Bare execution commits the expected register result");
+            final long nativeRunsBeforeFallback = cpu.executionMetrics().nativeRunCount();
+
+            writeLongField("satp", cpu, 0x8000000000080001L);
+            writeLongField("cycleLimit", cpu, 4);
+            require(!cpu.tryStepNative(), "S-mode with Sv39 enabled must use Sedna's interpreter");
+            writeLongField("satp", cpu, 0L);
             writeIntField("priv", cpu, R5.PRIVILEGE_U);
-            require(!cpu.tryStepNative(), "U-mode must always use Sedna's interpreter");
+            require(!cpu.tryStepNative(), "U-mode must use Sedna's interpreter");
             writeIntField("priv", cpu, R5.PRIVILEGE_M);
             writeLongField("mstatus", cpu, 1L << 17); // MPRV=1
             require(!cpu.tryStepNative(), "M-mode with MPRV set must use Sedna's interpreter");
 
             final NativeR5Cpu.NativeExecutionMetrics metrics = cpu.executionMetrics();
             require(metrics.nativeRunCount() == nativeRunsBeforeFallback,
-                    "S/U and MPRV rejection must not invoke the Native engine");
+                    "Sv39, U-mode and MPRV rejection must not invoke the Native engine");
             require(metrics.interpreterFallbackCount() >= 3,
-                    "S/U and MPRV rejection must be visible in fallback diagnostics");
+                    "Sv39, U-mode and MPRV rejection must be visible in fallback diagnostics");
         } finally {
             if (board.getCpu() instanceof NativeR5Cpu cpu) {
                 cpu.close();
