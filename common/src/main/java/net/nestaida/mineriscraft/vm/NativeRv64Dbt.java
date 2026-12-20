@@ -210,6 +210,14 @@ public final class NativeRv64Dbt implements AutoCloseable {
                 (int) state[EXCEPTION_CAUSE], (int) state[FAULT_INSTRUCTION]);
     }
 
+    /** Precise instruction boundary handed back to Sedna for platform-specific execution. */
+    public synchronized InterpreterRequired interpreterRequired() {
+        ensureOpen();
+        if (state[EXIT_REASON] != 10) return null;
+        return new InterpreterRequired(state[FAULT_PC], state[FAULT_VALUE],
+                (int) state[FAULT_INSTRUCTION]);
+    }
+
     public void requestStop() {
         lifecycle.readLock().lock();
         try {
@@ -312,5 +320,8 @@ public final class NativeRv64Dbt implements AutoCloseable {
     }
 
     public record GuestException(long pc, long value, int cause, int instruction) {
+    }
+
+    public record InterpreterRequired(long pc, long value, int instruction) {
     }
 }
