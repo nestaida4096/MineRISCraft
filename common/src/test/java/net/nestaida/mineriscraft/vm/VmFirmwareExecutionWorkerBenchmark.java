@@ -99,7 +99,6 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "firmwareInputBytes=%d%n"
                                 + "vmPreparationNanos=%d%n"
                                 + "vmPreparationMillis=%.3f%n"
-                                + "vmPreparationMiBPerSecond=%.3f%n"
                                 + "workerToFirstInstructionNanos=%d%n"
                                 + "workerToFirstInstructionMillis=%.3f%n"
                                 + "programCounterBefore=0x%x%n"
@@ -129,9 +128,6 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "validation=%s%n",
                         vm.hasFirmwareInstalled(), firmwareDirectory,
                         firmwareBytes, preparationNanos, preparationNanos / 1_000_000.0,
-                        preparationNanos > 0L
-                                ? firmwareBytes * 1_000_000_000.0 / preparationNanos / (1024.0 * 1024.0)
-                                : 0.0,
                         firstInstructionNanos,
                         firstInstructionNanos >= 0L ? firstInstructionNanos / 1_000_000.0 : -1.0,
                         beforePc, afterPc, vm.isHalted(),
