@@ -115,9 +115,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         copyIntegerRegistersTo(nativeRegisters);
-        for (int i = 1; i < nativeRegisters.length; i++) {
-            dbt.setRegister(i, nativeRegisters[i]);
-        }
+        dbt.setRegisters(nativeRegisters);
         dbt.setProgramCounter(pc);
 
         // The native engine consumes stop requests atomically at each run
@@ -157,9 +155,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         nativeRunCount++;
         nativeInstructionsRetired += executed;
         peakCachedBlockCount = Math.max(peakCachedBlockCount, dbt.cachedBlockCount());
-        for (int i = 1; i < nativeRegisters.length; i++) {
-            nativeRegisters[i] = dbt.register(i);
-        }
+        dbt.copyRegistersTo(nativeRegisters);
         copyIntegerRegistersFrom(nativeRegisters);
         pc = dbt.programCounter();
         mcycle += executed;
