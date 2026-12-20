@@ -32,12 +32,9 @@ public final class VmFirmwareExecutionWorkerBenchmark {
             }
         }
 
-        long firmwareBytes = 0L;
-        for (String image : new String[] {
-                "fw_jump.bin", "RISCV_VIRT_CODE.fd", "RISCV_VIRT_VARS.fd"
-        }) {
-            firmwareBytes += Files.size(firmwareDirectory.resolve(image));
-        }
+        // Enable expensive flash-read timing only for this benchmark process.
+        // The timer is disabled immediately after the first guest instruction retires.
+        System.setProperty("mineriscraft.benchmark.firmwareFlashReadTiming", "true");
 
         VmResourceLimits limits = VmResourceLimits.multiplayerDefaults();
         try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
@@ -70,6 +67,15 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                     }
                     Thread.sleep(1L);
                 }
+                SednaVm.FirmwareFlashTimingSnapshot firstBootFlashTiming =
+                        vm.firmwareFlashTimingSnapshot();
+                vm.setFirmwareFlashReadTimingEnabled(false);
+
+                RiscVFirmwareBundle.LoadMetrics firmwareLoad = vm.firmwareLoadMetrics()
+                        .orElseThrow(() -> new IllegalStateException("Firmware load metrics were not recorded."));
+                SednaVm.FirmwareInstallMetrics firmwareInstall = vm.firmwareInstallMetrics()
+                        .orElseThrow(() -> new IllegalStateException("Firmware install metrics were not recorded."));
+
                 long initialInstructions = vm.instructionsRetired();
                 Thread.sleep(10_000L);
                 long warmupRetired = Math.max(0L, vm.instructionsRetired() - initialInstructions);
@@ -96,11 +102,26 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "guestProgram=OpenSBI-fw_jump+EDK2-RISCV_VIRT%n"
                                 + "firmwareInstalled=%s%n"
                                 + "firmwareDirectory=%s%n"
+                                + "firmwareLoadSource=%s%n"
                                 + "firmwareInputBytes=%d%n"
+                                + "opensbiLoadMillis=%.3f%n"
+                                + "edk2CodeLoadMillis=%.3f%n"
+                                + "edk2VariablesLoadMillis=%.3f%n"
+                                + "firmwareBundleLoadMillis=%.3f%n"
                                 + "vmPreparationNanos=%d%n"
                                 + "vmPreparationMillis=%.3f%n"
+                                + "opensbiRamPlacementMillis=%.3f%n"
+                                + "flashDeviceRegistrationMillis=%.3f%n"
+                                + "boardInitializationMillis=%.3f%n"
                                 + "workerToFirstInstructionNanos=%d%n"
                                 + "workerToFirstInstructionMillis=%.3f%n"
+                                + "preparationToFirstInstructionMillis=%.3f%n"
+                                + "firstBootCodeFlashTimedReads=%d%n"
+                                + "firstBootCodeFlashReadMillis=%.3f%n"
+                                + "firstBootVariablesFlashTimedReads=%d%n"
+                                + "firstBootVariablesFlashReadMillis=%.3f%n"
+                                + "firstBootFlashTimedReadsTotal=%d%n"
+                                + "firstBootFlashReadMillisTotal=%.3f%n"
                                 + "programCounterBefore=0x%x%n"
                                 + "programCounterAfter=0x%x%n"
                                 + "halted=%s%n"
@@ -127,9 +148,25 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "lastInterpreterRequiredInstruction=0x%08x%n"
                                 + "validation=%s%n",
                         vm.hasFirmwareInstalled(), firmwareDirectory,
-                        firmwareBytes, preparationNanos, preparationNanos / 1_000_000.0,
+                        firmwareLoad.source(), firmwareLoad.totalBytes(),
+                        firmwareLoad.opensbiLoadNanos() / 1_000_000.0,
+                        firmwareLoad.edk2CodeLoadNanos() / 1_000_000.0,
+                        firmwareLoad.edk2VariablesLoadNanos() / 1_000_000.0,
+                        firmwareLoad.totalLoadNanos() / 1_000_000.0,
+                        preparationNanos, preparationNanos / 1_000_000.0,
+                        firmwareInstall.opensbiRamPlacementNanos() / 1_000_000.0,
+                        firmwareInstall.flashDeviceRegistrationNanos() / 1_000_000.0,
+                        firmwareInstall.boardInitializationNanos() / 1_000_000.0,
                         firstInstructionNanos,
                         firstInstructionNanos >= 0L ? firstInstructionNanos / 1_000_000.0 : -1.0,
+                        firstInstructionNanos >= 0L
+                                ? (preparationNanos + firstInstructionNanos) / 1_000_000.0 : -1.0,
+                        firstBootFlashTiming.codeTimedReads(),
+                        firstBootFlashTiming.codeReadNanos() / 1_000_000.0,
+                        firstBootFlashTiming.variablesTimedReads(),
+                        firstBootFlashTiming.variablesReadNanos() / 1_000_000.0,
+                        firstBootFlashTiming.totalTimedReads(),
+                        firstBootFlashTiming.totalReadNanos() / 1_000_000.0,
                         beforePc, afterPc, vm.isHalted(),
                         warmupRetired, durationMillis, elapsedNanos, retired,
                         VmExecutionWorker.calculateMips(retired, elapsedNanos),
