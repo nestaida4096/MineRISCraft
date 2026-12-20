@@ -67,6 +67,8 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                     }
                     Thread.sleep(1L);
                 }
+                long createToFirstInstructionNanos = firstInstructionNanos >= 0L
+                        ? System.nanoTime() - preparationStarted : -1L;
                 SednaVm.FirmwareFlashTimingSnapshot firstBootFlashTiming =
                         vm.firmwareFlashTimingSnapshot();
                 vm.setFirmwareFlashReadTimingEnabled(false);
@@ -115,7 +117,7 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "boardInitializationMillis=%.3f%n"
                                 + "workerToFirstInstructionNanos=%d%n"
                                 + "workerToFirstInstructionMillis=%.3f%n"
-                                + "preparationToFirstInstructionMillis=%.3f%n"
+                                + "createToFirstInstructionMillis=%.3f%n"
                                 + "firstBootCodeFlashTimedReads=%d%n"
                                 + "firstBootCodeFlashReadMillis=%.3f%n"
                                 + "firstBootVariablesFlashTimedReads=%d%n"
@@ -159,8 +161,8 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         firmwareInstall.boardInitializationNanos() / 1_000_000.0,
                         firstInstructionNanos,
                         firstInstructionNanos >= 0L ? firstInstructionNanos / 1_000_000.0 : -1.0,
-                        firstInstructionNanos >= 0L
-                                ? (preparationNanos + firstInstructionNanos) / 1_000_000.0 : -1.0,
+                        createToFirstInstructionNanos >= 0L
+                                ? createToFirstInstructionNanos / 1_000_000.0 : -1.0,
                         firstBootFlashTiming.codeTimedReads(),
                         firstBootFlashTiming.codeReadNanos() / 1_000_000.0,
                         firstBootFlashTiming.variablesTimedReads(),
