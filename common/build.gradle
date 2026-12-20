@@ -45,7 +45,7 @@ tasks.register("verifySednaCompositeBuild") {
             throw new GradleException("Could not inspect the Sedna checkout: ${branchName}")
         }
         def expectedBranch = rootProject.providers.gradleProperty("expectedSednaBranch")
-                .getOrElse("feature/multihart-smp-foundation")
+                .getOrElse("feature/mineriscraft-cpu-factory-2.1.0")
         if (branchName != expectedBranch) {
             throw new GradleException("Expected Sedna branch ${expectedBranch}, found '${branchName}'.")
         }
