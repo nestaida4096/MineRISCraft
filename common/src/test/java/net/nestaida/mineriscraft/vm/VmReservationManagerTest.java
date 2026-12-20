@@ -37,4 +37,27 @@ class VmReservationManagerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new VmResourceLimits(1, 1, 512, 256, 1, 1, 1));
     }
+    @Test
+    void reservesAndReleasesPerGuestAndHostWideVcpuCapacity() {
+        VmResourceLimits limits = new VmResourceLimits(
+                2, 2, 512, 1024, Long.MAX_VALUE, 4096, 4096, 4, 6);
+        VmReservationManager manager = new VmReservationManager(limits);
+        UUID ownerA = UUID.randomUUID();
+        UUID ownerB = UUID.randomUUID();
+
+        var first = manager.reserve(ownerA, 512, 4).orElseThrow();
+        assertEquals(4, first.vcpuCount());
+        assertEquals(4, manager.reservedVcpus());
+        assertTrue(manager.reserve(ownerB, 256, 3).isEmpty(),
+                "host-wide vCPU limit must not be exceeded");
+        assertTrue(manager.reserve(ownerB, 256, 2).isPresent());
+        assertTrue(manager.reserve(ownerA, 64, 1).isEmpty(),
+                "per-owner VM and host capacity limits must be enforced");
+        assertTrue(manager.release(first.id()));
+        assertEquals(2, manager.reservedVcpus());
+        assertTrue(manager.reserve(ownerB, 64, 4).isEmpty(),
+                "per-guest vCPU limit must be enforced");
+    }
+
+
 }
