@@ -20,6 +20,7 @@ import li.cil.sedna.device.virtio.VirtIOKeyboardDevice;
 import net.nestaida.mineriscraft.iso.Iso9660BlockDevice;
 import net.nestaida.mineriscraft.iso.Iso9660Image;
 import li.cil.sedna.riscv.R5;
+import li.cil.sedna.riscv.R5CPU;
 import li.cil.sedna.riscv.R5Board;
 
 import java.io.IOException;
@@ -27,11 +28,10 @@ import java.nio.ByteBuffer;
 import java.util.Objects;
 
 /**
- * A single-hart RV64GC Sedna virtual platform.
+ * RV64GC Sedna virtual platform with a configurable number of guest harts.
  *
- * <p>Uses Sedna's R5Board for the CPU, CLINT, PLIC, system controller,
- * boot trampoline and flattened device tree. MineRISCraft adds bounded RAM
- * and a 16550A UART at the conventional QEMU virt address.</p>
+ * <p>Multi-hart guests are time-sliced by Sedna's board scheduler and use
+ * interpreter CPUs until Native DBT cross-hart memory coherence is validated.</p>
  */
 public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, AutoCloseable {
     public static final long RAM_BASE = 0x80000000L;
@@ -51,6 +51,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     private final PhysicalMemory ram;
     private final R5Board board;
+    private final int vcpuCount;
     private final UART16550A uart;
     private VirtIOBlockDevice virtioBlock;
     private VirtIONetworkDevice virtioNetwork;
@@ -75,7 +76,15 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private long lastBatchEndPc;
 
     public SednaVm(int ramMiB, VmResourceLimits limits) {
+        this(ramMiB, limits, 1);
+    }
+
+    public SednaVm(int ramMiB, VmResourceLimits limits, int vcpuCount) {
         Objects.requireNonNull(limits, "limits");
+        if (vcpuCount < 1 || vcpuCount > limits.maxGuestVcpus()) {
+            throw new IllegalArgumentException("Guest vCPU count exceeds the configured per-VM limit.");
+        }
+        this.vcpuCount = vcpuCount;
         if (ramMiB < 1 || ramMiB > limits.maxGuestRamMiB()) {
             throw new IllegalArgumentException("Guest RAM exceeds the configured per-VM limit.");
         }
@@ -98,13 +107,20 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         final String nativeDbtOverride = System.getProperty("mineriscraft.nativeDbt");
         final boolean nativeDbtRequested = nativeDbtOverride != null
                 && Boolean.parseBoolean(nativeDbtOverride);
-        board = nativeDbtRequested ? new R5Board(NativeR5Cpu::new) : new R5Board();
+        if (nativeDbtRequested && vcpuCount > 1) {
+            throw new IllegalArgumentException(
+                    "Native DBT currently supports one vCPU; use interpreter mode for multi-hart guests.");
+        }
+        board = nativeDbtRequested
+                ? new R5Board(NativeR5Cpu::new)
+                : new R5Board(R5CPU::create, vcpuCount);
         MineRISCraft.LOGGER.info(
-                "MineRISCraft VM CPU selected: mode={}, nativeDbtOverride={}, bundledRuntime={}",
+                "MineRISCraft VM CPU selected: mode={}, vcpus={}, nativeDbtOverride={}, bundledRuntime={}",
                 nativeDbtRequested ? "NativeR5Cpu" : "SednaInterpreter",
+                vcpuCount,
                 nativeDbtOverride,
                 NativeRuntimeLoader.isBundledRuntimeAvailable());
-        ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpu());
+        ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpus());
         uart = new UART16550A();
 
         if (!board.addDevice(RAM_BASE, ram)) {
@@ -475,16 +491,18 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         bootStarted = true;
         long batchStarted = System.nanoTime();
         long startPc = board.getCpu().getDebugInterface().getProgramCounter();
-        long before = board.getCpu().getInstructionsRetired();
+        long before = instructionsRetiredUnsafe();
 
-        // R5Board.step(cycles) enters Sedna's normal interpreter loop. Sedna
-        // retires at most one instruction per cycle, so this is a bounded batch
-        // of up to maximumInstructions rather than one debugger call per opcode.
+        // The board time-slices the same cycle allowance across each hart. This
+        // preserves the VM scheduler's aggregate instruction budget instead of
+        // accidentally granting maximumInstructions to every vCPU.
+        final int cyclesPerHart = (int) Math.max(1L,
+                (maximumInstructions + (long) vcpuCount - 1L) / vcpuCount);
         long boardStepStarted = System.nanoTime();
-        board.step(maximumInstructions);
+        board.step(cyclesPerHart);
         long boardStepElapsed = Math.max(0L, System.nanoTime() - boardStepStarted);
 
-        long retired = Math.max(0L, board.getCpu().getInstructionsRetired() - before);
+        long retired = Math.max(0L, instructionsRetiredUnsafe() - before);
         long endPc = board.getCpu().getDebugInterface().getProgramCounter();
         long elapsed = Math.max(0L, System.nanoTime() - batchStarted);
         executionBatches++;
@@ -616,7 +634,25 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     public synchronized long instructionsRetired() {
         ensureOpen();
-        return board.getCpu().getInstructionsRetired();
+        return instructionsRetiredUnsafe();
+    }
+
+    private long instructionsRetiredUnsafe() {
+        long total = 0L;
+        for (final R5CPU cpu : board.getCpus()) {
+            total = Math.addExact(total, cpu.getInstructionsRetired());
+        }
+        return total;
+    }
+
+    /** Per-hart retired instruction counters in hart-ID order. */
+    public synchronized long[] instructionsRetiredPerHart() {
+        ensureOpen();
+        return board.getCpus().stream().mapToLong(R5CPU::getInstructionsRetired).toArray();
+    }
+
+    public int vcpuCount() {
+        return vcpuCount;
     }
 
     public synchronized ExecutionMetrics executionMetrics() {
