@@ -185,34 +185,6 @@ public final class NativeRv64Dbt implements AutoCloseable {
         return index == 0 ? 0 : state[index];
     }
 
-    /**
-     * Copies the architectural integer registers into the DBT state in one synchronized call.
-     * Register x0 is always forced to zero, matching the RISC-V architectural invariant.
-     */
-    public synchronized void setRegisters(long[] registers) {
-        ensureOpen();
-        Objects.requireNonNull(registers, "registers");
-        if (registers.length < 32) {
-            throw new IllegalArgumentException("Register array must contain at least 32 longs.");
-        }
-        System.arraycopy(registers, 1, state, 1, 31);
-        state[0] = 0;
-    }
-
-    /**
-     * Copies the DBT integer registers into the supplied array in one synchronized call.
-     * Register x0 is always returned as zero.
-     */
-    public synchronized void copyRegistersTo(long[] destination) {
-        ensureOpen();
-        Objects.requireNonNull(destination, "destination");
-        if (destination.length < 32) {
-            throw new IllegalArgumentException("Register array must contain at least 32 longs.");
-        }
-        System.arraycopy(state, 0, destination, 0, 32);
-        destination[0] = 0;
-    }
-
     /** Sets the integer registers and PC atomically at one Java synchronization boundary. */
     public synchronized void setCpuState(long[] registers, long programCounter) {
         ensureOpen();
