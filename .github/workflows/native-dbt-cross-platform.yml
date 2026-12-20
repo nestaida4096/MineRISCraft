@@ -690,7 +690,7 @@ jobs:
         run: |
           set -euo pipefail
           base=(-PworkerBenchmarkDurationMillis=5000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
-          gradle :common:benchmarkVmFirmwareExecutionWorker "\${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-timing.log
+          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-timing.log
 
       - name: Compare actual firmware Native DBT codegen optimization and region size (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
