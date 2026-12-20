@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /** VM manager built entirely from the shared declarative UI engine. */
 public final class VmControlScreen extends UiEngineScreen {
-    private String ramValue="512",profileValue="default",isoValue="",guestIdValue="",status="Select a VM to inspect its details.";
+    private String ramValue="512",vcpuValue="1",profileValue="default",isoValue="",guestIdValue="",status="Select a VM to inspect its details.";
     private UUID selectedVm;
     private String lastRenderedList="";
 
@@ -19,6 +19,7 @@ public final class VmControlScreen extends UiEngineScreen {
 
     @Override protected void onUiReady(){
         bindTextChange("ram",v->ramValue=v);
+        bindTextChange("vcpus",v->vcpuValue=v);
         bindTextChange("profile",v->profileValue=v);
         bindTextChange("iso",v->isoValue=v);
         bindTextChange("guest-id",v->guestIdValue=v);
@@ -33,8 +34,8 @@ public final class VmControlScreen extends UiEngineScreen {
         refreshDynamicText();
     }
     private void createVm(){
-        try{int ram=Integer.parseInt(ramValue.trim());VmControlPackets.requestCreate(ram,profileValue.trim(),isoValue.trim());setStatus("VM creation request sent.");}
-        catch(NumberFormatException e){setStatus("RAM must be a valid MiB value.");}
+        try{int ram=Integer.parseInt(ramValue.trim());int vcpus=Integer.parseInt(vcpuValue.trim());VmControlPackets.requestCreate(ram,vcpus,profileValue.trim(),isoValue.trim());setStatus("VM creation request sent.");}
+        catch(NumberFormatException e){setStatus("RAM and vCPU count must be valid integers.");}
     }
     private UUID selectedOrEnteredVm(){
         String value=guestIdValue.trim();
@@ -78,7 +79,8 @@ public final class VmControlScreen extends UiEngineScreen {
             String[] fields=findEntry(list,selectedVm);
             details.setText(fields==null?(selectedVm==null?"No VM selected.":"Selected VM is no longer available.")
                     :"UUID: "+fields[0]+" | State: "+fields[2]+" | RAM: "+fields[1]+" MiB | Uptime: "+formatUptime(fields[5])
-                    +" | Firmware: "+fields[6]+" | Disk: "+fields[7]+" | Network: "+fields[8]);
+                    +" | Firmware: "+fields[6]+" | Disk: "+fields[7]+" | Network: "+fields[8]
+                    +(fields.length>16?" | vCPUs: "+fields[16]:""));
         }
         UiNode statusNode=component("status");if(statusNode!=null)statusNode.setText(VmControlPackets.lastStatusOr(status));
     }
