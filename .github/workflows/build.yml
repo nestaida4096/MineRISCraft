@@ -1,6 +1,9 @@
 name: Manual Build
 
 on:
+  push:
+    branches:
+      - perf/native-register-sync-batching
   workflow_dispatch:
 
 permissions:
