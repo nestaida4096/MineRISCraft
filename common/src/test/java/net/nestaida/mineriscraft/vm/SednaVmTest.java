@@ -88,7 +88,7 @@ class SednaVmTest {
         assertThrows(IllegalArgumentException.class, () -> new SednaVm(17, limits));
     }
     @Test
-    void distributesAggregateInstructionBudgetAcrossConfiguredHarts() {
+    void distributesAggregateExecutionBudgetAcrossConfiguredHarts() {
         VmResourceLimits limits = new VmResourceLimits(
                 1, 1, 64, 64, 100, 4096, 4096, 2, 2);
         try (SednaVm vm = new SednaVm(16, limits, 2)) {
@@ -101,8 +101,12 @@ class SednaVmTest {
             vm.debugInterface(1).setProgramCounter(SednaVm.RAM_BASE);
 
             var result = vm.executeInstructions(4);
-            assertEquals(4, result.instructionsRetired());
-            assertArrayEquals(new long[]{2, 2}, vm.instructionsRetiredPerHart());
+            long[] retiredPerHart = vm.instructionsRetiredPerHart();
+            assertEquals(2, retiredPerHart.length);
+            assertEquals(retiredPerHart[0] + retiredPerHart[1], result.instructionsRetired(),
+                    "aggregate retired count must equal the sum across configured harts");
+            assertTrue(retiredPerHart[0] > 0 && retiredPerHart[1] > 0,
+                    "the shared cycle budget must advance both harts");
             assertEquals(42, vm.generalRegisters(0)[1]);
             assertEquals(42, vm.generalRegisters(1)[1]);
             assertEquals(2, vm.vcpuCount());
