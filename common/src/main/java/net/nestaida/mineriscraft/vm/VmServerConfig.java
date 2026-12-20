@@ -26,6 +26,7 @@ public final class VmServerConfig {
                 || limits.maxGuestRamMiB() % 64 != 0
                 || limits.maxTotalGuestRamMiB() > 2048
                 || limits.maxTotalGuestRamMiB() % 64 != 0
+                || limits.maxGuestVcpus() > 4 || limits.maxTotalGuestVcpus() > 16
                 || limits.maxDiskBytesPerTick() > 8L * 1024 * 1024
                 || limits.maxNetworkBytesPerTick() > 2L * 1024 * 1024) {
             throw new IllegalArgumentException("Configured VM limits exceed MineRISCraft's hard safety ceilings.");
@@ -63,6 +64,8 @@ public final class VmServerConfig {
             int maxVmsPerOwner = integer(properties, "maxVmsPerOwner", 1);
             int maxGuestRamMiB = integer(properties, "maxGuestRamMiB", 512);
             int maxTotalGuestRamMiB = integer(properties, "maxTotalGuestRamMiB", 512);
+            int maxGuestVcpus = integer(properties, "maxGuestVcpus", 4);
+            int maxTotalGuestVcpus = integer(properties, "maxTotalGuestVcpus", 4);
             long maxDiskBytesPerTick = longValue(properties, "maxDiskBytesPerTick", 2L * 1024 * 1024);
             long maxNetworkBytesPerTick = longValue(properties, "maxNetworkBytesPerTick", 256L * 1024);
             long maxIsoBytes = longValue(properties, "maxIsoBytes", 2L * 1024 * 1024 * 1024);
@@ -72,7 +75,8 @@ public final class VmServerConfig {
                     booleanValue(properties, "requireOperator", true),
                     new VmResourceLimits(maxActiveVms, maxVmsPerOwner, maxGuestRamMiB,
                             maxTotalGuestRamMiB, Long.MAX_VALUE,
-                            maxDiskBytesPerTick, maxNetworkBytesPerTick),
+                            maxDiskBytesPerTick, maxNetworkBytesPerTick,
+                            maxGuestVcpus, maxTotalGuestVcpus),
                     maxIsoBytes);
         } catch (IllegalArgumentException exception) {
             throw new IOException("Invalid MineRISCraft server.properties: " + exception.getMessage(), exception);
@@ -87,6 +91,8 @@ public final class VmServerConfig {
         properties.setProperty("maxVmsPerOwner", Integer.toString(limits.maxVmsPerOwner()));
         properties.setProperty("maxGuestRamMiB", Integer.toString(limits.maxGuestRamMiB()));
         properties.setProperty("maxTotalGuestRamMiB", Integer.toString(limits.maxTotalGuestRamMiB()));
+        properties.setProperty("maxGuestVcpus", Integer.toString(limits.maxGuestVcpus()));
+        properties.setProperty("maxTotalGuestVcpus", Integer.toString(limits.maxTotalGuestVcpus()));
         properties.setProperty("maxDiskBytesPerTick", Long.toString(limits.maxDiskBytesPerTick()));
         properties.setProperty("maxNetworkBytesPerTick", Long.toString(limits.maxNetworkBytesPerTick()));
         properties.setProperty("maxIsoBytes", Long.toString(maxIsoBytes));
