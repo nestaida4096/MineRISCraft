@@ -55,6 +55,13 @@ namespace mineriscraft::dbt {
 namespace {
 using RegionFn = std::uint64_t (*)(CpuState*, std::uint64_t);
 
+// Sedna's R5Board maps an eight-byte R5SystemController at this physical
+// address. AbstractSystemController.load() is a side-effect-free constant-zero
+// read for every supported access size. Keep this platform-specific exception
+// narrow; all other non-RAM accesses still return to Sedna's memory map.
+constexpr std::uint64_t r5_syscon_base = 0x01000000ULL;
+constexpr std::uint64_t r5_syscon_size = 8ULL;
+
 std::string error_text(llvm::Error error) {
     return llvm::toString(std::move(error));
 }
@@ -1667,9 +1674,26 @@ struct Rv64Dbt::Impl {
                     auto* within_ram = builder.CreateICmpULE(offset, last_valid_offset);
                     auto* pointer_valid = builder.CreateICmpNE(
                             ram_pointer, llvm::ConstantPointerNull::get(pointer));
-                    auto* valid_address = builder.CreateAnd(at_or_above_base,
+                    auto* valid_ram_address = builder.CreateAnd(at_or_above_base,
                             builder.CreateAnd(enough_ram,
                                 builder.CreateAnd(within_ram, pointer_valid)));
+                    // R5SystemController is mapped by Sedna at 0x01000000 for
+                    // exactly eight bytes, and its load() implementation always
+                    // returns zero. Emulate only aligned reads wholly within that
+                    // window; all other MMIO, unmapped, and store accesses still
+                    // use the ordinary interpreter handoff.
+                    llvm::Value* valid_syscon_read = llvm::ConstantInt::getFalse(context);
+                    if (is_load) {
+                        auto* syscon_at_or_above_base = builder.CreateICmpUGE(
+                                address, llvm::ConstantInt::get(i64, r5_syscon_base));
+                        auto* syscon_offset = builder.CreateSub(
+                                address, llvm::ConstantInt::get(i64, r5_syscon_base));
+                        auto* syscon_access_fits = builder.CreateICmpULE(
+                                syscon_offset, llvm::ConstantInt::get(i64, r5_syscon_size - width));
+                        valid_syscon_read = builder.CreateAnd(
+                                syscon_at_or_above_base, syscon_access_fits);
+                    }
+                    auto* valid_address = builder.CreateOr(valid_ram_address, valid_syscon_read);
                     auto* access = llvm::BasicBlock::Create(context,
                             "memory.access." + std::to_string(guest_pc), function);
                     auto* fault = llvm::BasicBlock::Create(context,
@@ -1679,25 +1703,38 @@ struct Rv64Dbt::Impl {
                     emit_memory_fallback(builder, address, guest_pc, raw_instruction);
                     builder.SetInsertPoint(access);
 
-                    llvm::Value* value = nullptr;
                     const unsigned bits = width * 8U;
                     auto* memory_type = llvm::IntegerType::get(context, bits);
-                    auto* memory_address = builder.CreateInBoundsGEP(i8, ram_pointer, offset);
                     if (is_load) {
-                        // Alignment has already been checked architecturally. A single
-                        // width-specific host load replaces the previous byte loop while
-                        // retaining alignment=1 for the guest RAM mapping.
+                        auto* syscon_read = llvm::BasicBlock::Create(context,
+                                "memory.r5_syscon_read." + std::to_string(guest_pc), function);
+                        auto* ram_read = llvm::BasicBlock::Create(context,
+                                "memory.ram_read." + std::to_string(guest_pc), function);
+                        auto* memory_continue = llvm::BasicBlock::Create(context,
+                                "memory.load_continue." + std::to_string(guest_pc), function);
+                        builder.CreateCondBr(valid_syscon_read, syscon_read, ram_read);
+
+                        // Match AbstractSystemController.load(): reads return zero
+                        // and have no side effects. No host pointer is formed for MMIO.
+                        builder.SetInsertPoint(syscon_read);
+                        store_register(builder, rd, llvm::ConstantInt::get(i64, 0));
+                        builder.CreateBr(memory_continue);
+
+                        builder.SetInsertPoint(ram_read);
+                        auto* memory_address = builder.CreateInBoundsGEP(i8, ram_pointer, offset);
                         auto* loaded = builder.CreateLoad(memory_type, memory_address);
                         loaded->setAlignment(llvm::Align(1));
+                        llvm::Value* value = loaded;
                         if (sign_extend && bits < 64U) {
                             value = builder.CreateSExt(loaded, i64);
                         } else if (bits < 64U) {
                             value = builder.CreateZExt(loaded, i64);
-                        } else {
-                            value = loaded;
                         }
                         store_register(builder, rd, value);
+                        builder.CreateBr(memory_continue);
+                        builder.SetInsertPoint(memory_continue);
                     } else {
+                        auto* memory_address = builder.CreateInBoundsGEP(i8, ram_pointer, offset);
                         llvm::Value* stored = rhs;
                         if (bits < 64U) stored = builder.CreateTrunc(rhs, memory_type);
                         auto* destination = builder.CreateStore(stored, memory_address);
