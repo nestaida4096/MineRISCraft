@@ -44,11 +44,21 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB) {
-        return create(ownerId, ramMiB, "default");
+        return create(ownerId, ramMiB, 1);
     }
 
-    public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB, String firmwareProfileName) {
-        return createPrepared(ownerId, ramMiB, firmwareProfileName, null, null, 0);
+    public synchronized Optional<GuestHandle> create(UUID ownerId, int ramMiB, int vcpuCount) {
+        return create(ownerId, ramMiB, "default", vcpuCount);
+    }
+
+    public synchronized Optional<GuestHandle> create(
+            UUID ownerId, int ramMiB, String firmwareProfileName) {
+        return create(ownerId, ramMiB, firmwareProfileName, 1);
+    }
+
+    public synchronized Optional<GuestHandle> create(
+            UUID ownerId, int ramMiB, String firmwareProfileName, int vcpuCount) {
+        return createPrepared(ownerId, ramMiB, firmwareProfileName, null, null, 0, vcpuCount);
     }
 
     /**
@@ -63,6 +73,18 @@ public final class VmRuntimeManager implements AutoCloseable {
             Path firmwareDirectory,
             Path isoPath,
             long maxIsoBytes) {
+        return createPrepared(ownerId, ramMiB, firmwareProfileName,
+                firmwareDirectory, isoPath, maxIsoBytes, 1);
+    }
+
+    public synchronized Optional<GuestHandle> createPrepared(
+            UUID ownerId,
+            int ramMiB,
+            String firmwareProfileName,
+            Path firmwareDirectory,
+            Path isoPath,
+            long maxIsoBytes,
+            int vcpuCount) {
         ensureOpen();
         firmwareProfileName = normalizeFirmwareProfileName(firmwareProfileName);
         for (RunningGuest existing : guests.values()) {
@@ -75,7 +97,7 @@ public final class VmRuntimeManager implements AutoCloseable {
             }
         }
 
-        Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB);
+        Optional<VmReservationManager.Reservation> reservation = reservations.reserve(ownerId, ramMiB, vcpuCount);
         if (reservation.isEmpty()) {
             return Optional.empty();
         }
@@ -83,7 +105,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         VmReservationManager.Reservation slot = reservation.get();
         SednaVm vm = null;
         try {
-            vm = new SednaVm(ramMiB, limits);
+            vm = new SednaVm(ramMiB, limits, vcpuCount);
             vm.attachNetworkDevice();
 
             Optional<RiscVFirmwareBundle> embedded = RiscVFirmwareBundle.loadEmbeddedIfPresent();
@@ -108,7 +130,7 @@ public final class VmRuntimeManager implements AutoCloseable {
                 return Optional.empty();
             }
             guests.put(slot.id(), new RunningGuest(slot, vm, System.nanoTime(), firmwareProfileName));
-            return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB()));
+            return Optional.of(new GuestHandle(slot.id(), slot.ownerId(), slot.ramMiB(), slot.vcpuCount()));
         } catch (IOException exception) {
             if (vm != null) {
                 try {
@@ -232,7 +254,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         List<GuestHandle> result = new ArrayList<>(guests.size());
         for (RunningGuest guest : guests.values()) {
             VmReservationManager.Reservation reservation = guest.reservation();
-            result.add(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB()));
+            result.add(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB(), reservation.vcpuCount()));
         }
         return List.copyOf(result);
     }
@@ -285,7 +307,7 @@ public final class VmRuntimeManager implements AutoCloseable {
         long elapsedNanos = Math.max(0L, System.nanoTime() - guest.createdAtNanos());
         return Optional.of(new GuestInfo(
                 new GuestHandle(guest.reservation().id(), guest.reservation().ownerId(),
-                        guest.reservation().ramMiB()),
+                        guest.reservation().ramMiB(), guest.reservation().vcpuCount()),
                 elapsedNanos / 1_000_000_000L,
                 vm.isHalted(),
                 vm.isExecutionPaused(),
@@ -484,6 +506,10 @@ public final class VmRuntimeManager implements AutoCloseable {
         return reservations.reservedRamMiB();
     }
 
+    public synchronized int reservedVcpus() {
+        return reservations.reservedVcpus();
+    }
+
     private static String normalizeFirmwareProfileName(String profileName) {
         if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
             throw new IllegalArgumentException(
@@ -542,7 +568,10 @@ public final class VmRuntimeManager implements AutoCloseable {
         }
     }
 
-    public record GuestHandle(UUID id, UUID ownerId, int ramMiB) {
+    public record GuestHandle(UUID id, UUID ownerId, int ramMiB, int vcpuCount) {
+        public GuestHandle(UUID id, UUID ownerId, int ramMiB) {
+            this(id, ownerId, ramMiB, 1);
+        }
     }
 
     public record GuestInfo(GuestHandle handle, long uptimeSeconds, boolean halted,
