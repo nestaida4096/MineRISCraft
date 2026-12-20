@@ -81,6 +81,17 @@ tasks.named("remapSourcesJar") {
     archiveClassifier.set("common-sources")
 }
 
+tasks.register("benchmarkVmMultiHartExecution", JavaExec) {
+    group = "verification"
+    description = "Measures per-hart and aggregate throughput for 1, 2 and 4 interpreter vCPUs."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "net.nestaida.mineriscraft.vm.VmMultiHartExecutionBenchmark"
+    args providers.gradleProperty("multiHartWarmupMillis").getOrElse("2000"),
+            providers.gradleProperty("multiHartMeasurementMillis").getOrElse("5000")
+    jvmArgs "-Dmineriscraft.nativeDbt=false"
+}
+
 tasks.register("benchmarkVmExecutionWorker", JavaExec) {
     group = "verification"
     description = "Runs the production MineRISCraft VM worker headlessly with a 512 MiB guest."
