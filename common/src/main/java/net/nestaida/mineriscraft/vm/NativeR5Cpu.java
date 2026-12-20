@@ -115,8 +115,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         copyIntegerRegistersTo(nativeRegisters);
-        dbt.setRegisters(nativeRegisters);
-        dbt.setProgramCounter(pc);
+        dbt.setCpuState(nativeRegisters, pc);
 
         // The native engine consumes stop requests atomically at each run
         // boundary; do not clear the flag here, as that could erase a concurrent request.
@@ -155,9 +154,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         nativeRunCount++;
         nativeInstructionsRetired += executed;
         peakCachedBlockCount = Math.max(peakCachedBlockCount, dbt.cachedBlockCount());
-        dbt.copyRegistersTo(nativeRegisters);
+        pc = dbt.copyCpuStateTo(nativeRegisters);
         copyIntegerRegistersFrom(nativeRegisters);
-        pc = dbt.programCounter();
         mcycle += executed;
         minstret += executed;
 
