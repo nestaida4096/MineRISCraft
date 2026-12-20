@@ -68,4 +68,22 @@ class VmServerConfigTest {
         assertEquals(0.0, VmExecutionWorker.calculateMips(0L, 1_000_000L));
         assertEquals(0.0, VmExecutionWorker.calculateMips(10L, 0L));
     }
+    @Test
+    void loadsAndSavesVcpuCapacityOverrides() throws Exception {
+        Path config = temporaryDirectory.resolve("server.properties");
+        Files.writeString(config, """
+                maxGuestVcpus=3
+                maxTotalGuestVcpus=8
+                """);
+        VmServerConfig loaded = VmServerConfig.loadOrCreate(config);
+        assertEquals(3, loaded.limits().maxGuestVcpus());
+        assertEquals(8, loaded.limits().maxTotalGuestVcpus());
+
+        loaded.save(config);
+        String saved = Files.readString(config);
+        assertTrue(saved.contains("maxGuestVcpus=3"));
+        assertTrue(saved.contains("maxTotalGuestVcpus=8"));
+    }
+
+
 }
