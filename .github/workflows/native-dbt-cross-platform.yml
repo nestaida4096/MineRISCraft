@@ -5,6 +5,7 @@ on:
     branches:
       - perf/native-dbt-hqemu-tiered-jit
       - diagnostics/gameplay-mips-headless
+      - diagnostics/firmware-load-startup-benchmark
   workflow_dispatch:
     inputs:
       clean_build:
