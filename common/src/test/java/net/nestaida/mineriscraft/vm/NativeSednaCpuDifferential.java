@@ -867,7 +867,6 @@ public final class NativeSednaCpuDifferential {
             writeLongField("cycleLimit", cpu, 2);
             require(cpu.tryStepNative(),
                     "M-mode remains physical when SATP contains an Sv39 root");
-            final long nativeRunsBeforeFallback = cpu.executionMetrics().nativeRunCount();
 
             // S-mode with SATP.MODE=Bare still uses physical addresses and may enter
             // the Native RAM subset. Reset PC/registers to prove this is a real execution.
