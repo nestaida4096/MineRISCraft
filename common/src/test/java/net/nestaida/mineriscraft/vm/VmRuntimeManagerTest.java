@@ -40,6 +40,44 @@ class VmRuntimeManagerTest {
     }
 
     @Test
+    void createsConfigurableTwoVcpuGuestAndAdvancesBothHarts() {
+        VmResourceLimits limits = new VmResourceLimits(
+                1, 1, 64, 64, Long.MAX_VALUE, 4096, 4096, 4, 4);
+        byte[] loop = {
+                (byte) 0x93, (byte) 0x80, 0x10, 0x00,
+                (byte) 0x6f, (byte) 0xf0, (byte) 0xdf, (byte) 0xff
+        };
+        try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+            var handle = manager.create(UUID.randomUUID(), 16, 2).orElseThrow();
+            assertEquals(2, handle.vcpuCount());
+            assertEquals(2, manager.reservedVcpus());
+
+            SednaVm vm = manager.getVm(handle.id()).orElseThrow();
+            assertEquals(2, vm.vcpuCount());
+            assertEquals(2, vm.instructionsRetiredPerHart().length);
+            assertFalse(manager.getGuestInfo(handle.id()).orElseThrow()
+                    .nativeExecutionMetrics().optInEnabled(),
+                    "multi-vCPU guests use the interpreter until Native DBT has cross-hart coherence");
+
+            vm.writePhysicalMemory(SednaVm.RAM_BASE, loop);
+            for (int hartId = 0; hartId < vm.vcpuCount(); hartId++) {
+                vm.debugInterface(hartId).setProgramCounter(SednaVm.RAM_BASE);
+            }
+            long[] before = vm.instructionsRetiredPerHart();
+            vm.executeInstructions(2048);
+            long[] after = vm.instructionsRetiredPerHart();
+            assertEquals(2, after.length);
+            for (int hartId = 0; hartId < after.length; hartId++) {
+                assertTrue(after[hartId] > before[hartId],
+                        "configured hart " + hartId + " must make forward progress");
+            }
+
+            assertTrue(manager.closeGuest(handle.id()));
+            assertEquals(0, manager.reservedVcpus());
+        }
+    }
+
+    @Test
     void enforcesServerAndOwnerGuestCountLimits() {
         VmRuntimeManager manager = new VmRuntimeManager(VmResourceLimits.multiplayerDefaults());
         try {
