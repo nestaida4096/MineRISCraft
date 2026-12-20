@@ -141,7 +141,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
                 return nativeRun(handle, state, ram, ramBase, instructionBudget, schedulerBlock, mmioCallbackTarget);
             }
             return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase,
-                    instructionBudget, schedulerBlock);
+                    instructionBudget, schedulerBlock, mmioCallbackTarget);
         } finally {
             if (startedAtNanos != 0L) {
                 final long finishedAtNanos = System.nanoTime();

@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <cstdint>
 
 namespace {
 constexpr jsize kRegisterCount = 32;
@@ -37,6 +36,8 @@ bool valid_host_range(const void* pointer, std::uint64_t size) {
     const auto start = reinterpret_cast<std::uintptr_t>(pointer);
     return size <= std::numeric_limits<std::uintptr_t>::max() - start;
 }
+
+bool write_state(JNIEnv* env, jlongArray values, const mcrv64_cpu_state& state);
 
 bool read_state(JNIEnv* env, jlongArray values, mcrv64_cpu_state& state) {
     if (!values || env->GetArrayLength(values) < kStateLength) {
@@ -93,17 +94,16 @@ bool prepare_mmio_context(JNIEnv* env, jobject target, JavaMmioContext& context)
     return context.memory_access_exception_class != nullptr;
 }
 
-bool capture_mmio_exception(JavaMmioContext& context) {
+void capture_mmio_exception(JavaMmioContext& context) {
     JNIEnv* env = context.env;
     jthrowable exception = env->ExceptionOccurred();
     env->ExceptionClear();
     if (exception && context.memory_access_exception_class
             && env->IsInstanceOf(exception, context.memory_access_exception_class)) {
         env->DeleteLocalRef(exception);
-        return false; // Let Sedna re-execute the access and deliver its architectural fault.
+        return; // Let Sedna re-execute the access and deliver its architectural fault.
     }
     context.deferred_exception = exception;
-    return false;
 }
 
 int java_mmio_load(void* opaque, std::uint64_t address,
