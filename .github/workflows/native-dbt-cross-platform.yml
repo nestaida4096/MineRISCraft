@@ -685,6 +685,56 @@ jobs:
           done
           unset MINE_RV64_DBT_CODEGEN_OPT_LEVEL MINE_RV64_DBT_REGION_BLOCKS
 
+      - name: Benchmark actual firmware with O3 machine-code generation (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MINE_RV64_DBT_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O3"
+          MINE_RV64_DBT_REGION_BLOCKS: "16"
+        run: |
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          $log = "firmware-native-codegen-o3-region16.log"
+          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Native firmware O3 codegen benchmark failed (exit=$LASTEXITCODE)." }
+
+      - name: Benchmark actual firmware with O3 machine-code generation (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O3"
+          MINE_RV64_DBT_REGION_BLOCKS: "16"
+        run: |
+          set -euo pipefail
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna --no-daemon --console=plain)
+          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-codegen-o3-region16.log
+
+      - name: Benchmark actual firmware with O2 IR optimization and O1 codegen (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MINE_RV64_DBT_OPT_LEVEL: "O2"
+          MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_REGION_BLOCKS: "16"
+        run: |
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
+          $log = "firmware-native-ir-o2-codegen-o1-region16.log"
+          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Native firmware IR O2 benchmark failed (exit=$LASTEXITCODE)." }
+
+      - name: Benchmark actual firmware with O2 IR optimization and O1 codegen (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_OPT_LEVEL: "O2"
+          MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_REGION_BLOCKS: "16"
+        run: |
+          set -euo pipefail
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna --no-daemon --console=plain)
+          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-ir-o2-codegen-o1-region16.log
+
       - name: Upload staged platform runtime
         if: always() && inputs.run_mode != 'test-only'
         uses: actions/upload-artifact@v4
@@ -708,6 +758,9 @@ jobs:
             firmware-interpreter.log
             firmware-native.log
             firmware-native-hot4-region*.log
+            firmware-native-codegen-o2-region*.log
+            firmware-native-codegen-o3-region16.log
+            firmware-native-ir-o2-codegen-o1-region16.log
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
