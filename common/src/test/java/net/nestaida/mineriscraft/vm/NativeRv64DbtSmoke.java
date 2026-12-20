@@ -83,22 +83,24 @@ public final class NativeRv64DbtSmoke {
         handleField.setAccessible(true);
         final long handle = handleField.getLong(dbt);
         final Method runAddress = NativeRv64Dbt.class.getDeclaredMethod("nativeRunAddress",
-                long.class, long[].class, long.class, long.class, long.class, long.class, boolean.class);
+                long.class, long[].class, long.class, long.class, long.class, long.class,
+                boolean.class, Object.class);
         runAddress.setAccessible(true);
         final Method runBuffer = NativeRv64Dbt.class.getDeclaredMethod("nativeRun",
-                long.class, long[].class, ByteBuffer.class, long.class, long.class, boolean.class);
+                long.class, long[].class, ByteBuffer.class, long.class, long.class,
+                boolean.class, Object.class);
         runBuffer.setAccessible(true);
         expectInvocationIllegalArgument(() -> runBuffer.invoke(null, handle, new long[46],
-                ByteBuffer.allocateDirect(16), Long.MAX_VALUE - 7, 0L, false),
+                ByteBuffer.allocateDirect(16), Long.MAX_VALUE - 7, 0L, false, null),
                 "JNI ByteBuffer signed guest range overflow");
         expectInvocationIllegalArgument(() -> runAddress.invoke(null, handle, new long[46],
-                0x1000L, 16L, Long.MAX_VALUE - 7, 0L, false),
+                0x1000L, 16L, Long.MAX_VALUE - 7, 0L, false, null),
                 "JNI native-address signed guest range overflow");
 
         // Unsigned host address UINTPTR_MAX-3 plus eight bytes must be rejected
         // before the bridge attempts to dereference the supplied pointer.
         expectInvocationIllegalArgument(() -> runAddress.invoke(null, handle, new long[46],
-                -4L, 8L, RAM_BASE, 0L, false),
+                -4L, 8L, RAM_BASE, 0L, false, null),
                 "JNI host pointer range overflow");
     }
 
