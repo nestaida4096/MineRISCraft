@@ -47,6 +47,14 @@ std::uint32_t enc_b(std::int32_t offset,unsigned rs2,unsigned rs1,unsigned funct
             | (rs2<<20U) | (rs1<<15U) | (funct3<<12U)
             | (((value>>1U)&0xfU)<<8U) | (((value>>11U)&1U)<<7U) | 0x63U;
 }
+std::uint32_t enc_jal(unsigned rd, std::int32_t offset) {
+    const auto value = static_cast<std::uint32_t>(offset) & 0x1fffffU;
+    return (((value >> 20U) & 1U) << 31U)
+            | (((value >> 1U) & 0x3ffU) << 21U)
+            | (((value >> 11U) & 1U) << 20U)
+            | (((value >> 12U) & 0xffU) << 12U)
+            | (rd << 7U) | 0x6fU;
+}
 }
 int main() try {
     // Existing architectural tests exercise eager compilation; production defaults
@@ -461,6 +469,50 @@ int main() try {
                 &&range_dbt.region_build_count()==builds_before_overlap+1,
                 "indexed lookup retains and reuses the non-overlapping region");
     }
+
+    // The PC index keeps the first candidate for each execution mode. When that
+    // region is invalidated, the next overlapping region must be promoted into
+    // the cached slot; the surviving candidate must remain executable without
+    // rebuilding. This also ensures the cached raw pointer never outlives a region.
+    {
+        std::vector<std::uint8_t> overlap_ram(4096);
+        emit(overlap_ram, 512, 0x0000006fU);   // shared block: JAL x0,0
+        emit(overlap_ram, 1024, 0xe01ff06fU);  // region A: JAL x0,-512 -> shared block
+        emit(overlap_ram, 1536, enc_jal(0, -1024)); // region B: JAL x0,-1024 -> shared block
+        emit(overlap_ram, 2048, 0x0000006fU);  // unrelated region changes the hint
+        Rv64Dbt overlap_dbt;
+        CpuState overlap_state{};
+        overlap_state.ram = overlap_ram.data();
+        overlap_state.ram_base = base;
+        overlap_state.ram_size = overlap_ram.size();
+        overlap_state.pc = base + 1024;
+        require(overlap_dbt.run(overlap_state, 1) == 1,
+                "compile first overlapping region candidate");
+        overlap_state.pc = base + 1536;
+        require(overlap_dbt.run(overlap_state, 1) == 1,
+                "compile second overlapping region candidate");
+        overlap_state.pc = base + 2048;
+        require(overlap_dbt.run(overlap_state, 1) == 1,
+                "move last-region hint away from the shared block");
+
+        const auto builds_before_first_candidate_discard = overlap_dbt.region_build_count();
+        overlap_dbt.invalidate_range(base + 1024, 4);
+        require(overlap_dbt.cached_region_count() == 2,
+                "discard only the first candidate while retaining the overlapping candidate");
+        overlap_state.pc = base + 512;
+        require(overlap_dbt.run(overlap_state, 1) == 1
+                && overlap_dbt.region_build_count() == builds_before_first_candidate_discard
+                && overlap_dbt.cached_region_count() == 2,
+                "promote the next indexed candidate without rebuilding the shared block");
+
+        overlap_dbt.invalidate_range(base + 1536, 4);
+        const auto builds_before_empty_index_rebuild = overlap_dbt.region_build_count();
+        overlap_state.pc = base + 512;
+        require(overlap_dbt.run(overlap_state, 1) == 1
+                && overlap_dbt.region_build_count() == builds_before_empty_index_rebuild + 1,
+                "remove the final indexed candidate before rebuilding the shared block");
+    }
+
     set_environment("MINE_RV64_DBT_TIERED_JIT", "1");
 
     // The RAM contents are being replaced at the same guest addresses. Drop the
