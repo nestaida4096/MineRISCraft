@@ -72,9 +72,9 @@ The O2 full-codegen comparison did not improve the firmware workload. The diagno
 The initial guest-visible multi-hart implementation is now present on the diagnostic branches:
 - Sedna's `R5Board` can construct 1..64 interpreter harts over one shared physical memory map, assigns architectural `mhartid` values, resets all harts, and publishes all CPU nodes and the CPU map in the device tree.
 - CLINT is connected to every hart. PLIC now has an M/S context pair per hart and publishes `interrupts-extended` routes.
-- Interpreter stores invalidate other harts' LR/SC reservations. Shared RAM host/DMA writes are serialized against guest execution batches.
+- Interpreter stores invalidate other harts' LR/SC reservations. Shared RAM host/DMA writes and VM reset/DTB reinitialization are serialized against guest execution batches.
 - MineRISCraft exposes a 1..4 vCPU selection in the VM manager, transports it to the server, and reserves per-VM plus server-wide vCPU capacity.
-- The scheduler distributes one aggregate instruction/cycle budget across harts with rotating remainders. This is a time-sliced interpreter implementation, not parallel host-thread execution.
+- The scheduler distributes one aggregate instruction/cycle budget across harts with rotating remainders. Reset restores all harts and resets scheduler rotation. This is a time-sliced interpreter implementation, not parallel host-thread execution.
 - Native DBT remains available for one vCPU. When Native DBT is opted in but a guest requests multiple vCPUs, MineRISCraft explicitly selects the interpreter and logs the reason; Native multi-hart execution is not enabled.
 
 The following gaps remain before SMP can be considered production-ready:
