@@ -828,6 +828,14 @@ struct Rv64Dbt::Impl {
         std::uint64_t guest_instruction_count{};
     };
 
+    struct RegionCandidates {
+        // Keep insertion order for deterministic candidate selection and removal.
+        std::vector<CompiledRegion*> ordered;
+        // The hot lookup needs only the first candidate for each execution mode.
+        CompiledRegion* regular{};
+        CompiledRegion* scheduler{};
+    };
+
     // Immutable input to one compilation. It owns all decoded guest instructions
     // needed by LLVM code generation and carries the epoch used for publication
     // validation. It intentionally contains no CpuState or guest-RAM references.
@@ -908,8 +916,10 @@ struct Rv64Dbt::Impl {
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
     // Reverse index from guest block PC to compiled regions containing that block.
-    // Candidate vectors preserve regions[] order, including overlapping regions.
-    std::unordered_map<std::uint64_t, std::vector<CompiledRegion*>> regions_by_block;
+    // Keep the ordered candidates for invalidation/reselection, but use cached first
+    // candidates for O(1) regular/scheduler lookup. The selected candidate matches
+    // the prior linear scan's first-insertion semantics.
+    std::unordered_map<std::uint64_t, RegionCandidates> regions_by_block;
     // Most guest control-flow transitions stay inside the same compiled region.
     // Keep the last successful region as a fast path; run_mutex serializes access,
     // and discard_region clears this pointer before releasing the region.
@@ -1188,15 +1198,16 @@ struct Rv64Dbt::Impl {
         }
 
         // Indirect JALR targets frequently move between independently compiled
-        // regions. Use the block-PC index instead of scanning every cached region.
+        // regions. Resolve them through the block-PC index without scanning every
+        // overlapping candidate; the cached pointer preserves first-insertion order.
         const auto indexed = regions_by_block.find(pc);
         if (indexed != regions_by_block.end()) {
-            for (auto* candidate : indexed->second) {
+            auto* candidate = scheduler_block
+                    ? indexed->second.scheduler : indexed->second.regular;
+            if (candidate) {
                 ++scanned;
-                if (candidate->scheduler_block == scheduler_block) {
-                    last_region_hint = candidate;
-                    return record_hit(candidate);
-                }
+                last_region_hint = candidate;
+                return record_hit(candidate);
             }
         }
         record_lookup();
@@ -1214,9 +1225,28 @@ struct Rv64Dbt::Impl {
             const auto indexed = regions_by_block.find(block_pc);
             if (indexed == regions_by_block.end()) continue;
             auto& candidates = indexed->second;
-            candidates.erase(std::remove(candidates.begin(), candidates.end(), discarded),
-                    candidates.end());
-            if (candidates.empty()) regions_by_block.erase(indexed);
+            auto& ordered = candidates.ordered;
+            ordered.erase(std::remove(ordered.begin(), ordered.end(), discarded), ordered.end());
+
+            if (candidates.regular == discarded) {
+                candidates.regular = nullptr;
+                for (auto* candidate : ordered) {
+                    if (!candidate->scheduler_block) {
+                        candidates.regular = candidate;
+                        break;
+                    }
+                }
+            }
+            if (candidates.scheduler == discarded) {
+                candidates.scheduler = nullptr;
+                for (auto* candidate : ordered) {
+                    if (candidate->scheduler_block) {
+                        candidates.scheduler = candidate;
+                        break;
+                    }
+                }
+            }
+            if (ordered.empty()) regions_by_block.erase(indexed);
         }
         if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
             dbt_timing_stats().region_evictions.fetch_add(1, std::memory_order_relaxed);
@@ -2387,7 +2417,11 @@ struct Rv64Dbt::Impl {
         auto* const published_region = compiled.get();
         regions.push_back(std::move(compiled));
         for (const auto block_pc : published_region->block_starts) {
-            regions_by_block[block_pc].push_back(published_region);
+            auto& candidates = regions_by_block[block_pc];
+            candidates.ordered.push_back(published_region);
+            auto*& first = published_region->scheduler_block
+                    ? candidates.scheduler : candidates.regular;
+            if (!first) first = published_region;
         }
         if (trace_regions || published_region->optimization_tier > 1) {
             std::fprintf(stderr,
