@@ -526,11 +526,11 @@ public final class NativeSednaCpuDifferential {
                 require(cpu.isNativeEngineAvailable(),
                         "Native engine initialized before RAM-end data fallback");
                 final NativeRv64Dbt.GuestException fault = cpu.lastNativeGuestException();
-                require(fault != null && fault.cause() == 5,
-                        "Native reports a precise load access fault at the RAM boundary"
+                require(cpu.lastNativeExitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED,
+                        "Native hands the RAM-boundary access to Sedna for platform-specific trap delivery"
                                 + " (exit=" + cpu.lastNativeExitReason() + ", fault=" + fault + ")");
-                require(fault.pc() == RAM_BASE + 0x20 && fault.value() == RAM_BASE + 4096,
-                        "Native retains the original load PC and effective address: " + fault);
+                require(fault == null,
+                        "Native does not pre-empt Sedna's precise load access-fault construction: " + fault);
             } else {
                 board.getCpu().getDebugInterface().step();
             }
