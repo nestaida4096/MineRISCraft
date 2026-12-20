@@ -292,17 +292,15 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRunAddress(
 
     std::uint64_t executed = 0;
     char error[256]{};
-    const int result = scheduler_block
-            ? mcrv64_dbt_run_scheduler_block(reinterpret_cast<mcrv64_dbt*>(handle), &state,
-                    static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error))
-            : mcrv64_dbt_run(reinterpret_cast<mcrv64_dbt*>(handle), &state,
-                    static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error));
+    const int result = run_dbt(env, handle, mmio_target, values, state,
+            instruction_budget, scheduler_block, executed, error, sizeof(error));
     if (result != 0) {
-        throw_java(env, "java/lang/IllegalStateException",
-                error[0] ? error : "native RV64 DBT execution failed");
+        if (!env->ExceptionCheck()) {
+            throw_java(env, "java/lang/IllegalStateException",
+                    error[0] ? error : "native RV64 DBT execution failed");
+        }
         return 0;
     }
-    if (!write_state(env, values, state)) return 0;
     return static_cast<jlong>(executed);
 }
 
