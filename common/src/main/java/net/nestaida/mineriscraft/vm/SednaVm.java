@@ -451,9 +451,11 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public synchronized void resetExecution() {
         ensureOpen();
         try {
-            board.reset();
-            board.initialize(RAM_BASE);
-            board.setRunning(true);
+            synchronized (sharedRamExecutionLock) {
+                board.reset();
+                board.initialize(RAM_BASE);
+                board.setRunning(true);
+            }
             bootStarted = false;
             executionPaused = false;
             executionResetCount = Math.addExact(executionResetCount, 1L);
