@@ -87,4 +87,27 @@ class SednaVmTest {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 16, 16, 100, 4096, 4096);
         assertThrows(IllegalArgumentException.class, () -> new SednaVm(17, limits));
     }
+    @Test
+    void distributesAggregateInstructionBudgetAcrossConfiguredHarts() {
+        VmResourceLimits limits = new VmResourceLimits(
+                1, 1, 64, 64, 100, 4096, 4096, 2, 2);
+        try (SednaVm vm = new SednaVm(16, limits, 2)) {
+            byte[] program = new byte[] {
+                    (byte) 0x93, 0x00, (byte) 0xA0, 0x02, // addi x1,x0,42
+                    (byte) 0x13, 0x01, 0x50, 0x01        // addi x2,x0,21
+            };
+            vm.writePhysicalMemory(SednaVm.RAM_BASE, program);
+            vm.debugInterface(0).setProgramCounter(SednaVm.RAM_BASE);
+            vm.debugInterface(1).setProgramCounter(SednaVm.RAM_BASE);
+
+            var result = vm.executeInstructions(4);
+            assertEquals(4, result.instructionsRetired());
+            assertArrayEquals(new long[]{2, 2}, vm.instructionsRetiredPerHart());
+            assertEquals(42, vm.generalRegisters(0)[1]);
+            assertEquals(42, vm.generalRegisters(1)[1]);
+            assertEquals(2, vm.vcpuCount());
+        }
+    }
+
+
 }
