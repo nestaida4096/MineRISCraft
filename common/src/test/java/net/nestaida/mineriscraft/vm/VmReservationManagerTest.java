@@ -40,23 +40,31 @@ class VmReservationManagerTest {
     @Test
     void reservesAndReleasesPerGuestAndHostWideVcpuCapacity() {
         VmResourceLimits limits = new VmResourceLimits(
-                2, 2, 512, 1024, Long.MAX_VALUE, 4096, 4096, 4, 6);
+                3, 1, 512, 1024, Long.MAX_VALUE, 4096, 4096, 4, 6);
         VmReservationManager manager = new VmReservationManager(limits);
         UUID ownerA = UUID.randomUUID();
         UUID ownerB = UUID.randomUUID();
+        UUID ownerC = UUID.randomUUID();
 
         var first = manager.reserve(ownerA, 512, 4).orElseThrow();
         assertEquals(4, first.vcpuCount());
         assertEquals(4, manager.reservedVcpus());
-        assertTrue(manager.reserve(ownerB, 256, 3).isEmpty(),
-                "host-wide vCPU limit must not be exceeded");
-        assertTrue(manager.reserve(ownerB, 256, 2).isPresent());
         assertTrue(manager.reserve(ownerA, 64, 1).isEmpty(),
-                "per-owner VM and host capacity limits must be enforced");
+                "per-owner VM limit must be enforced");
+        var second = manager.reserve(ownerB, 256, 2).orElseThrow();
+        assertEquals(6, manager.reservedVcpus());
+        assertTrue(manager.reserve(ownerC, 64, 1).isEmpty(),
+                "host-wide vCPU capacity must not be exceeded");
+
         assertTrue(manager.release(first.id()));
         assertEquals(2, manager.reservedVcpus());
-        assertTrue(manager.reserve(ownerB, 64, 4).isEmpty(),
+        assertTrue(manager.reserve(ownerA, 64, 5).isEmpty(),
                 "per-guest vCPU limit must be enforced");
+        var replacement = manager.reserve(ownerA, 64, 4).orElseThrow();
+        assertEquals(6, manager.reservedVcpus());
+        assertTrue(manager.release(second.id()));
+        assertTrue(manager.release(replacement.id()));
+        assertEquals(0, manager.reservedVcpus());
     }
 
 
