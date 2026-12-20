@@ -386,37 +386,51 @@ int main() try {
                 "native execution resumes after concurrent stop");
     }
 
-    // Range invalidation retires only the ORC region that contains changed code.
-    dbt.invalidate_all();
-    std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,0x0000006fU);       // JAL x0,0
-    emit(ram,128,0x0000006fU);     // JAL x0,0
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    require(dbt.run(s,1)==1&&dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
-            "compile first independent region for range invalidation");
-    s.pc=base+128;
-    require(dbt.run(s,1)==1&&dbt.cached_blocks()==2&&dbt.cached_region_count()==2,
-            "compile second independent region for range invalidation");
-    const auto builds_before_unrelated_run=dbt.region_build_count();
-    dbt.invalidate_range(base+2,1);
-    require(dbt.cached_blocks()==1&&dbt.cached_region_count()==1,
-            "overlapping code write removes only its decoded block and compiled region");
-    s.pc=base+128;
-    require(dbt.run(s,1)==1&&dbt.cached_region_count()==1
-            &&dbt.region_build_count()==builds_before_unrelated_run,
-            "unrelated compiled region remains executable without rebuilding");
+    // Range invalidation is tested with synchronous compilation. The enclosing
+    // lifecycle CTest enables tiered JIT globally; asynchronous promotion can
+    // otherwise race this cache-preservation assertion before the second region
+    // has finished compiling, making region_build_count timing-dependent.
+    set_environment("MINE_RV64_DBT_TIERED_JIT", "0");
+    {
+        Rv64Dbt range_dbt;
+        std::vector<std::uint8_t> range_ram(4096);
+        emit(range_ram,0,0x0000006fU);       // JAL x0,0
+        emit(range_ram,128,0x0000006fU);     // JAL x0,0
+        CpuState range_state{};
+        range_state.ram=range_ram.data();
+        range_state.ram_base=base;
+        range_state.ram_size=range_ram.size();
+        range_state.pc=base;
+        require(range_dbt.run(range_state,1)==1&&range_dbt.cached_blocks()==1
+                &&range_dbt.cached_region_count()==1,
+                "compile first independent region for range invalidation");
+        range_state.pc=base+128;
+        require(range_dbt.run(range_state,1)==1&&range_dbt.cached_blocks()==2
+                &&range_dbt.cached_region_count()==2,
+                "compile second independent region for range invalidation");
+        const auto builds_before_unrelated_run=range_dbt.region_build_count();
+        range_dbt.invalidate_range(base+2,1);
+        require(range_dbt.cached_blocks()==1&&range_dbt.cached_region_count()==1,
+                "overlapping code write removes only its decoded block and compiled region");
+        range_state.pc=base+128;
+        require(range_dbt.run(range_state,1)==1&&range_dbt.cached_region_count()==1
+                &&range_dbt.region_build_count()==builds_before_unrelated_run,
+                "unrelated compiled region remains executable without rebuilding");
 
-    // Removing several affected regions in one pass must advance with the
-    // iterator returned by vector::erase rather than reuse an invalid iterator.
-    emit(ram,256,0x0000006fU);
-    s.pc=base;
-    require(dbt.run(s,1)==1,"rebuild first region before multi-region invalidation");
-    s.pc=base+256;
-    require(dbt.run(s,1)==1&&dbt.cached_region_count()==3,
-            "compile third independent region before multi-region invalidation");
-    dbt.invalidate_range(base,260);
-    require(dbt.cached_blocks()==0&&dbt.cached_region_count()==0,
-            "one range invalidation safely removes multiple affected regions");
+        // Removing several affected regions in one pass must advance with the
+        // iterator returned by vector::erase rather than reuse an invalid iterator.
+        emit(range_ram,256,0x0000006fU);
+        range_state.pc=base;
+        require(range_dbt.run(range_state,1)==1,
+                "rebuild first region before multi-region invalidation");
+        range_state.pc=base+256;
+        require(range_dbt.run(range_state,1)==1&&range_dbt.cached_region_count()==3,
+                "compile third independent region before multi-region invalidation");
+        range_dbt.invalidate_range(base,260);
+        require(range_dbt.cached_blocks()==0&&range_dbt.cached_region_count()==0,
+                "one range invalidation safely removes multiple affected regions");
+    }
+    set_environment("MINE_RV64_DBT_TIERED_JIT", "1");
 
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5
