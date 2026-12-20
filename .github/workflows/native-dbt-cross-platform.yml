@@ -670,6 +670,28 @@ jobs:
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee firmware-interpreter.log
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native.log
 
+      - name: Profile actual firmware Native DBT execution (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MINE_RV64_DBT_TIMING: "1"
+          MINE_RV64_DBT_TIMING_INTERVAL: "4096"
+        run: |
+          $base = @("-PworkerBenchmarkDurationMillis=5000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-timing.log
+          if ($LASTEXITCODE -ne 0) { throw "Native firmware timing profile failed (exit=$LASTEXITCODE)." }
+
+      - name: Profile actual firmware Native DBT execution (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          MINE_RV64_DBT_TIMING: "1"
+          MINE_RV64_DBT_TIMING_INTERVAL: "4096"
+        run: |
+          set -euo pipefail
+          base=(-PworkerBenchmarkDurationMillis=5000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          gradle :common:benchmarkVmFirmwareExecutionWorker "\${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-timing.log
+
       - name: Compare actual firmware Native DBT codegen optimization and region size (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
@@ -775,6 +797,7 @@ jobs:
             firmware-native-codegen-o2-region*.log
             firmware-native-codegen-o3-region16.log
             firmware-native-ir-o2-codegen-o1-region16.log
+            firmware-native-timing.log
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
