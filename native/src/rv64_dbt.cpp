@@ -907,6 +907,9 @@ struct Rv64Dbt::Impl {
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
+    // Reverse index from guest block PC to compiled regions containing that block.
+    // Candidate vectors preserve regions[] order, including overlapping regions.
+    std::unordered_map<std::uint64_t, std::vector<CompiledRegion*>> regions_by_block;
     // Most guest control-flow transitions stay inside the same compiled region.
     // Keep the last successful region as a fast path; run_mutex serializes access,
     // and discard_region clears this pointer before releasing the region.
@@ -1177,19 +1180,23 @@ struct Rv64Dbt::Impl {
             return candidate;
         };
 
-        // A hot firmware loop usually remains within one region for many calls.
-        // Avoid scanning the region vector on that common path.
+        // A hot firmware loop usually remains within one compiled region for many calls.
+        // Avoid both the region-index lookup and candidate scan on that common path.
         if (last_region_hint && last_region_hint->scheduler_block == scheduler_block
                 && last_region_hint->block_starts.contains(pc)) {
             return record_hit(last_region_hint);
         }
 
-        for (auto& candidate : regions) {
-            ++scanned;
-            if (candidate->scheduler_block == scheduler_block
-                    && candidate->block_starts.contains(pc)) {
-                last_region_hint = candidate.get();
-                return record_hit(last_region_hint);
+        // Indirect JALR targets frequently move between independently compiled
+        // regions. Use the block-PC index instead of scanning every cached region.
+        const auto indexed = regions_by_block.find(pc);
+        if (indexed != regions_by_block.end()) {
+            for (auto* candidate : indexed->second) {
+                ++scanned;
+                if (candidate->scheduler_block == scheduler_block) {
+                    last_region_hint = candidate;
+                    return record_hit(candidate);
+                }
             }
         }
         record_lookup();
@@ -1199,8 +1206,17 @@ struct Rv64Dbt::Impl {
     std::vector<std::unique_ptr<CompiledRegion>>::iterator discard_region(
             std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
             const char* reason) {
-        if (last_region_hint == item->get()) {
+        auto* const discarded = item->get();
+        if (last_region_hint == discarded) {
             last_region_hint = nullptr;
+        }
+        for (const auto block_pc : discarded->block_starts) {
+            const auto indexed = regions_by_block.find(block_pc);
+            if (indexed == regions_by_block.end()) continue;
+            auto& candidates = indexed->second;
+            candidates.erase(std::remove(candidates.begin(), candidates.end(), discarded),
+                    candidates.end());
+            if (candidates.empty()) regions_by_block.erase(indexed);
         }
         if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
             dbt_timing_stats().region_evictions.fetch_add(1, std::memory_order_relaxed);
@@ -2368,15 +2384,19 @@ struct Rv64Dbt::Impl {
             discard_region(oldest, "lru-eviction");
         }
         compiled->last_used = ++region_use_clock;
-        if (trace_regions || compiled->optimization_tier > 1) {
+        auto* const published_region = compiled.get();
+        regions.push_back(std::move(compiled));
+        for (const auto block_pc : published_region->block_starts) {
+            regions_by_block[block_pc].push_back(published_region);
+        }
+        if (trace_regions || published_region->optimization_tier > 1) {
             std::fprintf(stderr,
                     "[rv64-dbt-tiered] publish tier=%u id=%llu entry=0x%016llx blocks=%zu\n",
-                    static_cast<unsigned>(compiled->optimization_tier),
-                    static_cast<unsigned long long>(compiled->id),
-                    static_cast<unsigned long long>(compiled->entry_pc),
-                    compiled->block_starts.size());
+                    static_cast<unsigned>(published_region->optimization_tier),
+                    static_cast<unsigned long long>(published_region->id),
+                    static_cast<unsigned long long>(published_region->entry_pc),
+                    published_region->block_starts.size());
         }
-        regions.push_back(std::move(compiled));
         return true;
     }
 
