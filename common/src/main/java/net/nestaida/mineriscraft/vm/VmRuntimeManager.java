@@ -418,7 +418,7 @@ public final class VmRuntimeManager implements AutoCloseable {
             return Optional.empty();
         }
         VmReservationManager.Reservation reservation = guest.reservation();
-        return Optional.of(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB()));
+        return Optional.of(new GuestHandle(reservation.id(), reservation.ownerId(), reservation.ramMiB(), reservation.vcpuCount()));
     }
 
     public synchronized Optional<SednaVm> getVm(UUID guestId) {
