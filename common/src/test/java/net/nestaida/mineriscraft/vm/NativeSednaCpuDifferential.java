@@ -1748,7 +1748,7 @@ public final class NativeSednaCpuDifferential {
             }
 
             final long handlerStart = RAM_BASE + 0x800;
-            final long handlerEnd = handlerStart + 20;
+            final long handlerEnd = handlerStart + 16;
             long handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
             require(handlerPc >= handlerStart && handlerPc <= handlerEnd,
                     "in-flight MSIP redirects execution to the machine trap handler: PC=0x"
