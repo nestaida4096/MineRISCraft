@@ -54,13 +54,26 @@ jobs:
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4
+      - name: Restore pinned firmware build cache
+        id: firmware-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .firmware-build
+            run/firmware
+            common/src/main/resources
+          key: mineriscraft-firmware-v1-${{ runner.os }}-opensbi-d0139edf3168bb63df9b2a499e9031a1a8edd65e-edk2-e01949cf6947bec095ccd9816e23768be06e984a-${{ hashFiles('tools/build-riscv-firmware.sh', 'tools/patch-edk2-bds-diagnostics.py', 'tools/patch-edk2-mineriscraft-uefi.py', 'tools/package-riscv-firmware-resources.sh', 'tools/generate-third-party-metadata.py', 'gradle.properties') }}
+
       - name: Install RISC-V firmware build dependencies
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y build-essential git uuid-dev nasm acpica-tools gcc-riscv64-linux-gnu python3 python3-pip
+
       - name: Prepare pinned EDK2 Python build requirements
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -70,7 +83,9 @@ jobs:
           if [[ -f .firmware-build/edk2/pip-requirements.txt ]]; then
             python3 -m pip install --user -r .firmware-build/edk2/pip-requirements.txt
           fi
+
       - name: Build actual OpenSBI and EDK2 images
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           JOBS: "2"
@@ -78,10 +93,27 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/build-riscv-firmware.sh
+
+      - name: Validate cached or freshly built firmware
+        shell: bash
+        run: |
+          set -euo pipefail
           test -s run/firmware/fw_jump.bin
           test "$(stat -c %s run/firmware/RISCV_VIRT_CODE.fd)" -eq 33554432
           test "$(stat -c %s run/firmware/RISCV_VIRT_VARS.fd)" -eq 33554432
+          test -s run/firmware/BUILD-MANIFEST.txt
+          test -s common/src/main/resources/META-INF/mineriscraft-third-party.json
           sha256sum run/firmware/fw_jump.bin run/firmware/RISCV_VIRT_CODE.fd run/firmware/RISCV_VIRT_VARS.fd | tee firmware-sha256.txt
+
+      - name: Save pinned firmware build cache
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .firmware-build
+            run/firmware
+            common/src/main/resources
+          key: ${{ steps.firmware-cache.outputs.cache-primary-key }}
       - name: Upload actual firmware bundle
         uses: actions/upload-artifact@v4
         with:
