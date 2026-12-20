@@ -618,6 +618,20 @@ jobs:
             python3 tools/compare-native-benchmarks.py "$interpreter_log" "$native_log" "$comparison"
           done
 
+      - name: Benchmark multi-hart scaling (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          gradle :common:benchmarkVmMultiHartExecution -PmultiHartWarmupMillis=1000 -PmultiHartMeasurementMillis=3000 -PsednaDir=sedna --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw "1/2/4-vCPU benchmark failed (exit=$LASTEXITCODE)." }
+
+      - name: Benchmark multi-hart scaling (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          gradle :common:benchmarkVmMultiHartExecution -PmultiHartWarmupMillis=1000 -PmultiHartMeasurementMillis=3000 -PsednaDir=sedna --no-daemon --console=plain
+
       - name: Benchmark production ExecutionWorker headlessly (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
