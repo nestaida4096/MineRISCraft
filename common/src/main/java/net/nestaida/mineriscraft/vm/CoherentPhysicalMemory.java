@@ -25,14 +25,21 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
 
     private final PhysicalMemory backing;
     private final List<R5CPU> cpus;
+    private final Object executionLock;
 
     CoherentPhysicalMemory(final PhysicalMemory backing, final R5CPU cpu) {
-        this(backing, List.of(Objects.requireNonNull(cpu, "cpu")));
+        this(backing, List.of(Objects.requireNonNull(cpu, "cpu")), new Object());
     }
 
     CoherentPhysicalMemory(final PhysicalMemory backing, final List<R5CPU> cpus) {
+        this(backing, cpus, new Object());
+    }
+
+    CoherentPhysicalMemory(
+            final PhysicalMemory backing, final List<R5CPU> cpus, final Object executionLock) {
         this.backing = Objects.requireNonNull(backing, "backing");
         this.cpus = List.copyOf(Objects.requireNonNull(cpus, "cpus"));
+        this.executionLock = Objects.requireNonNull(executionLock, "executionLock");
         if (this.cpus.isEmpty() || this.cpus.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("At least one non-null guest CPU is required.");
         }
@@ -104,30 +111,18 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
             return;
         }
 
-        // Lock every hart in stable order. Multi-hart boards currently time-slice
-        // interpreter execution on one worker, but DMA/debug writes may originate
-        // from other host threads and must not race a CPU's memory operation.
-        withCpuLocks(0, () -> {
+        // The same lock encloses a complete VM execution batch. This prevents host/DMA
+        // writes from interleaving with interpreter instructions without acquiring CPU
+        // monitors in a conflicting order (which could deadlock against a running hart).
+        synchronized (executionLock) {
             try {
                 write.run();
             } finally {
                 for (final R5CPU cpu : cpus) {
-                    cpu.invalidateCaches();
                     cpu.invalidateReservation();
                 }
             }
-        });
-    }
-
-    private void withCpuLocks(final int index, final MemoryWrite write) throws MemoryAccessException {
-        if (index >= cpus.size()) {
-            write.run();
-            return;
         }
-        synchronized (cpus.get(index)) {
-            withCpuLocks(index + 1, write);
-        }
-    }
     }
 
     @Override
