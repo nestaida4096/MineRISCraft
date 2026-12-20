@@ -99,3 +99,12 @@ Until those checks pass, multi-vCPU interpreter guests are an experimental diagn
 - [ ] Implement parallel host-thread execution with proven shared-memory and device synchronization.
 - [ ] Add Native DBT multi-hart code/memory coherence before enabling Native DBT on multi-vCPU guests.
 - [ ] Boot and validate a responsive desktop guest under load.
+
+### Cross-platform validation update (2026-12-20)
+
+- Run [#151](https://github.com/nestaida4096/MineRISCraft/actions/runs/50602238721) completed successfully on Linux and Windows. Its O2 machine-code generation variants did not beat the O1 baseline on either platform; O1 remains the production default.
+- Run [#183](https://github.com/nestaida4096/MineRISCraft/actions/runs/50607009090) passed the Linux Native DBT CTest suite, but the Sedna multi-hart composite test task failed on both platforms before MineRISCraft integration tests and the 1/2/4-vCPU benchmark could execute. The four reported cases were shared-RAM/AMO visibility, DTB PLIC interrupt routes, rotating small-budget fairness, and cross-hart LR/SC invalidation.
+- The matching Sedna branch subsequently received test setup/measurement corrections and a physical-address-based LR/SC reservation-tracking fix (latest inspected Sedna commit: `e099e8c196e964f740dd0002a71c620b7cf53cb1`). These changes must be revalidated by a new MineRISCraft cross-platform workflow; Run #183 must not be treated as a successful SMP validation.
+- MineRISCraft currently exposes a 1..4 vCPU creation setting, validates per-guest and host-wide reservations, schedules harts time-sliced under one aggregate instruction budget, and explicitly falls back to the interpreter for multi-vCPU guests when Native DBT is opted in. This is not parallel host-thread execution. Native DBT remains single-vCPU and opt-in.
+- Single-vCPU work continues with O1 retained while separately measuring O3 machine-code generation and O2 IR optimization with O1 codegen. No optimization is promoted without correctness and repeatable Linux/Windows throughput evidence.
+- The 5,000 MIPS/vCPU target (10,000 ideal), real desktop boot/responsiveness, true parallel host execution, and Native DBT multi-vCPU code/memory coherence remain unachieved acceptance items.
