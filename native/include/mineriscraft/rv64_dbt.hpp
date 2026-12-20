@@ -22,6 +22,9 @@ enum class ExitReason : std::uint32_t {
     ColdRegion = 12
 };
 
+using MmioLoadCallback = int (*)(void*, std::uint64_t, std::uint32_t, std::uint64_t*);
+using MmioStoreCallback = int (*)(void*, std::uint64_t, std::uint64_t, std::uint32_t);
+
 struct CpuState {
     std::uint64_t x[32]{};
     std::uint8_t* ram{};
@@ -52,6 +55,10 @@ struct CpuState {
     std::uint64_t translated_code_range_count{};
     std::uint64_t translated_code_range_begin{};
     std::uint64_t translated_code_range_end{};
+    // Per-run callback for the platform's byte-wide UART window. Not part of the JNI state array.
+    void* mmio_context{};
+    MmioLoadCallback mmio_load{};
+    MmioStoreCallback mmio_store{};
 };
 
 class Rv64Dbt final {

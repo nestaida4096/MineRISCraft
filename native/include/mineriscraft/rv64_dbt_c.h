@@ -30,6 +30,17 @@ typedef struct mcrv64_dbt mcrv64_dbt;
  * 0 instruction-address-misaligned, 1 instruction-access-fault, 2 illegal-instruction,
  * 5 load-access-fault, 6 store/AMO-address-misaligned, 7 store/AMO-access-fault. */
 
+typedef int (*mcrv64_mmio_load_callback)(void* context, uint64_t address,
+        uint32_t size_log2, uint64_t* value);
+typedef int (*mcrv64_mmio_store_callback)(void* context, uint64_t address,
+        uint64_t value, uint32_t size_log2);
+
+typedef struct mcrv64_mmio_callbacks {
+    void* context;
+    mcrv64_mmio_load_callback load;
+    mcrv64_mmio_store_callback store;
+} mcrv64_mmio_callbacks;
+
 typedef struct mcrv64_cpu_state {
     uint64_t x[32];
     uint8_t* ram;
@@ -65,6 +76,13 @@ MCRV64_API int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
 /* Sedna scheduler contract: stop after the current decoded guest basic block. */
 MCRV64_API int mcrv64_dbt_run_scheduler_block(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
+        char* error_message, size_t error_capacity);
+
+/* Optional per-run MMIO callbacks. A callback returns non-zero when it handled
+ * the access; zero asks the DBT to return to the architectural interpreter. */
+MCRV64_API int mcrv64_dbt_run_with_mmio(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
+        uint64_t instruction_budget, const mcrv64_mmio_callbacks* callbacks,
+        int scheduler_block, uint64_t* executed,
         char* error_message, size_t error_capacity);
 
 MCRV64_API void mcrv64_dbt_request_stop(mcrv64_dbt* dbt);

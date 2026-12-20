@@ -216,7 +216,8 @@ private:
 
 int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
-        char* error_message, size_t error_capacity, bool scheduler_block) {
+        char* error_message, size_t error_capacity, bool scheduler_block,
+        const mcrv64_mmio_callbacks* callbacks) {
     if (executed) *executed = 0;
     if (!dbt || !state || !executed) {
         write_error(error_message, error_capacity, "null DBT, state, or executed pointer");
@@ -232,6 +233,9 @@ int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
             ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     CApiLockTiming lock_timing(measure_lock, wait_started, acquired, lock);
     copy_in(dbt->active_state, *state);
+    dbt->active_state.mmio_context = callbacks ? callbacks->context : nullptr;
+    dbt->active_state.mmio_load = callbacks ? callbacks->load : nullptr;
+    dbt->active_state.mmio_store = callbacks ? callbacks->store : nullptr;
     const auto starting_retired = dbt->active_state.retired;
     dbt->active.store(&dbt->active_state, std::memory_order_release);
     if (dbt->pending_stop.exchange(false, std::memory_order_acq_rel)) {
@@ -243,6 +247,9 @@ int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
                 ? dbt->engine.run_scheduler_block(dbt->active_state, instruction_budget)
                 : dbt->engine.run(dbt->active_state, instruction_budget);
         copy_out(dbt->active_state, *state);
+        dbt->active_state.mmio_context = nullptr;
+        dbt->active_state.mmio_load = nullptr;
+        dbt->active_state.mmio_store = nullptr;
         // Consume stop requests delivered to this run before publishing idle.
         dbt->pending_stop.store(false, std::memory_order_release);
         dbt->active.store(nullptr, std::memory_order_release);
@@ -251,6 +258,9 @@ int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
     } catch (const std::exception& exception) {
         *executed = dbt->active_state.retired - starting_retired;
         copy_out(dbt->active_state, *state);
+        dbt->active_state.mmio_context = nullptr;
+        dbt->active_state.mmio_load = nullptr;
+        dbt->active_state.mmio_store = nullptr;
         dbt->pending_stop.store(false, std::memory_order_release);
         dbt->active.store(nullptr, std::memory_order_release);
         write_error(error_message, error_capacity, exception.what());
@@ -285,14 +295,22 @@ int mcrv64_dbt_run(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
         char* error_message, size_t error_capacity) {
     return run_common(dbt, state, instruction_budget, executed,
-            error_message, error_capacity, false);
+            error_message, error_capacity, false, nullptr);
 }
 
 int mcrv64_dbt_run_scheduler_block(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
         uint64_t instruction_budget, uint64_t* executed,
         char* error_message, size_t error_capacity) {
     return run_common(dbt, state, instruction_budget, executed,
-            error_message, error_capacity, true);
+            error_message, error_capacity, true, nullptr);
+}
+
+int mcrv64_dbt_run_with_mmio(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
+        uint64_t instruction_budget, const mcrv64_mmio_callbacks* callbacks,
+        int scheduler_block, uint64_t* executed,
+        char* error_message, size_t error_capacity) {
+    return run_common(dbt, state, instruction_budget, executed,
+            error_message, error_capacity, scheduler_block != 0, callbacks);
 }
 
 void mcrv64_dbt_request_stop(mcrv64_dbt* dbt) {

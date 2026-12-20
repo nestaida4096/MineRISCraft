@@ -573,54 +573,6 @@ int main() try {
             &&s.fault_instruction==0x0000b103U,
             "load outside contiguous RAM is delegated to Sedna");
 
-    // Sedna's R5SystemController occupies [0x01000000, 0x01000008)
-    // and AbstractSystemController.load() returns zero for every access size.
-    // The observed firmware access LB x15,0(x15) at 0x01000005 must therefore
-    // execute natively without a one-instruction interpreter handoff.
-    dbt.invalidate_all();
-    std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,enc_i(0,15,0,15,0x03));  // LB x15,0(x15), x15=0x01000005
-    emit(ram,4,enc_i(0,1,4,2,0x03));    // LBU x2,0(x1)
-    emit(ram,8,enc_i(2,1,1,3,0x03));    // LH x3,2(x1)
-    emit(ram,12,enc_i(2,1,5,4,0x03));   // LHU x4,2(x1)
-    emit(ram,16,enc_i(0,1,2,5,0x03));   // LW x5,0(x1)
-    emit(ram,20,enc_i(4,1,6,6,0x03));   // LWU x6,4(x1)
-    emit(ram,24,enc_i(0,1,3,7,0x03));   // LD x7,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    s.x[1]=0x01000000ULL;s.x[15]=0x01000005ULL;
-    require(dbt.run(s,7)==7&&s.retired==7&&s.pc==base+28,
-            "R5 system-controller reads retire natively for byte, halfword, word, and doubleword widths");
-    require(s.x[15]==0&&s.x[2]==0&&s.x[3]==0&&s.x[4]==0
-            &&s.x[5]==0&&s.x[6]==0&&s.x[7]==0
-            &&s.exit_reason==static_cast<std::uint32_t>(mineriscraft::dbt::ExitReason::BudgetExhausted),
-            "R5 system-controller reads preserve the platform's constant-zero result");
-
-    // The optimization must not cover the byte immediately beyond the mapped
-    // eight-byte device window; that address remains a Sedna-owned access.
-    dbt.invalidate_all();
-    std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,enc_i(0,1,4,2,0x03)); // LBU x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    s.x[1]=0x01000008ULL;s.x[2]=0x55;
-    require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base
-            &&s.x[2]==0x55&&s.fault_value==0x01000008ULL
-            &&s.exit_reason==static_cast<std::uint32_t>(
-                    mineriscraft::dbt::ExitReason::InterpreterRequired),
-            "MMIO fast path does not extend beyond the exact R5 system-controller range");
-
-    // Stores remain delegated even within the R5 system-controller window because
-    // offset zero may request reset or power-off through Sedna's device semantics.
-    dbt.invalidate_all();
-    std::fill(ram.begin(),ram.end(),0);
-    emit(ram,0,enc_s(0,1,2,3)); // SD x2,0(x1)
-    s={};s.ram=ram.data();s.ram_base=base;s.ram_size=ram.size();s.pc=base;
-    s.x[1]=0x01000000ULL;s.x[2]=1;
-    require(dbt.run(s,1)==0&&s.retired==0&&s.pc==base
-            &&s.fault_value==0x01000000ULL
-            &&s.exit_reason==static_cast<std::uint32_t>(
-                    mineriscraft::dbt::ExitReason::InterpreterRequired),
-            "R5 system-controller writes remain delegated to Sedna");
-
     dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00100113U); // ADDI x2,x0,1

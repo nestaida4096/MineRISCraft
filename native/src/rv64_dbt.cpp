@@ -55,12 +55,11 @@ namespace mineriscraft::dbt {
 namespace {
 using RegionFn = std::uint64_t (*)(CpuState*, std::uint64_t);
 
-// Sedna's R5Board maps an eight-byte R5SystemController at this physical
-// address. AbstractSystemController.load() is a side-effect-free constant-zero
-// read for every supported access size. Keep this platform-specific exception
-// narrow; all other non-RAM accesses still return to Sedna's memory map.
-constexpr std::uint64_t r5_syscon_base = 0x01000000ULL;
-constexpr std::uint64_t r5_syscon_size = 8ULL;
+// MineRISCraft's SednaVm maps a 16550A UART at this address. It supports
+// byte accesses only and has stateful read/write semantics, so JIT code calls
+// back into the existing MemoryMap rather than approximating register values.
+constexpr std::uint64_t uart_mmio_base = 0x10000000ULL;
+constexpr std::uint64_t uart_mmio_size = 0x100ULL;
 
 std::string error_text(llvm::Error error) {
     return llvm::toString(std::move(error));
@@ -1677,23 +1676,32 @@ struct Rv64Dbt::Impl {
                     auto* valid_ram_address = builder.CreateAnd(at_or_above_base,
                             builder.CreateAnd(enough_ram,
                                 builder.CreateAnd(within_ram, pointer_valid)));
-                    // R5SystemController is mapped by Sedna at 0x01000000 for
-                    // exactly eight bytes, and its load() implementation always
-                    // returns zero. Emulate only aligned reads wholly within that
-                    // window; all other MMIO, unmapped, and store accesses still
-                    // use the ordinary interpreter handoff.
-                    llvm::Value* valid_syscon_read = llvm::ConstantInt::getFalse(context);
-                    if (is_load) {
-                        auto* syscon_at_or_above_base = builder.CreateICmpUGE(
-                                address, llvm::ConstantInt::get(i64, r5_syscon_base));
-                        auto* syscon_offset = builder.CreateSub(
-                                address, llvm::ConstantInt::get(i64, r5_syscon_base));
-                        auto* syscon_access_fits = builder.CreateICmpULE(
-                                syscon_offset, llvm::ConstantInt::get(i64, r5_syscon_size - width));
-                        valid_syscon_read = builder.CreateAnd(
-                                syscon_at_or_above_base, syscon_access_fits);
+                    // Only byte-wide accesses wholly inside MineRISCraft's mapped
+                    // 16550A UART window may use the host callback. The callback calls
+                    // the same MemoryMap.load/store implementation as Sedna, preserving
+                    // FIFO, LSR clear-on-read, interrupt, and transmit semantics.
+                    llvm::Value* mmio_context = nullptr;
+                    llvm::Value* mmio_callback = nullptr;
+                    llvm::Value* valid_uart_mmio = llvm::ConstantInt::getFalse(context);
+                    if (width == 1U) {
+                        auto* uart_at_or_above_base = builder.CreateICmpUGE(
+                                address, llvm::ConstantInt::get(i64, uart_mmio_base));
+                        auto* uart_offset = builder.CreateSub(
+                                address, llvm::ConstantInt::get(i64, uart_mmio_base));
+                        auto* uart_access_fits = builder.CreateICmpULE(
+                                uart_offset, llvm::ConstantInt::get(i64, uart_mmio_size - width));
+                        mmio_context = load_integer(builder, state, i8, pointer,
+                                offsetof(CpuState, mmio_context));
+                        mmio_callback = load_integer(builder, state, i8, pointer,
+                                is_load ? offsetof(CpuState, mmio_load)
+                                        : offsetof(CpuState, mmio_store));
+                        auto* callback_valid = builder.CreateICmpNE(
+                                mmio_callback, llvm::ConstantPointerNull::get(pointer));
+                        valid_uart_mmio = builder.CreateAnd(
+                                callback_valid, builder.CreateAnd(
+                                        uart_at_or_above_base, uart_access_fits));
                     }
-                    auto* valid_address = builder.CreateOr(valid_ram_address, valid_syscon_read);
+                    auto* valid_address = builder.CreateOr(valid_ram_address, valid_uart_mmio);
                     auto* access = llvm::BasicBlock::Create(context,
                             "memory.access." + std::to_string(guest_pc), function);
                     auto* fault = llvm::BasicBlock::Create(context,
@@ -1706,18 +1714,39 @@ struct Rv64Dbt::Impl {
                     const unsigned bits = width * 8U;
                     auto* memory_type = llvm::IntegerType::get(context, bits);
                     if (is_load) {
-                        auto* syscon_read = llvm::BasicBlock::Create(context,
-                                "memory.r5_syscon_read." + std::to_string(guest_pc), function);
+                        auto* mmio_read = llvm::BasicBlock::Create(context,
+                                "memory.uart_mmio_read." + std::to_string(guest_pc), function);
                         auto* ram_read = llvm::BasicBlock::Create(context,
                                 "memory.ram_read." + std::to_string(guest_pc), function);
+                        auto* mmio_success = llvm::BasicBlock::Create(context,
+                                "memory.uart_mmio_success." + std::to_string(guest_pc), function);
+                        auto* mmio_fallback = llvm::BasicBlock::Create(context,
+                                "memory.uart_mmio_fallback." + std::to_string(guest_pc), function);
                         auto* memory_continue = llvm::BasicBlock::Create(context,
                                 "memory.load_continue." + std::to_string(guest_pc), function);
-                        builder.CreateCondBr(valid_syscon_read, syscon_read, ram_read);
+                        builder.CreateCondBr(valid_ram_address, ram_read, mmio_read);
 
-                        // Match AbstractSystemController.load(): reads return zero
-                        // and have no side effects. No host pointer is formed for MMIO.
-                        builder.SetInsertPoint(syscon_read);
-                        store_register(builder, rd, llvm::ConstantInt::get(i64, 0));
+                        builder.SetInsertPoint(mmio_read);
+                        auto* mmio_result = builder.CreateAlloca(i64, nullptr, "uart.mmio.value");
+                        auto* mmio_type = llvm::FunctionType::get(i32, {pointer, i64, i32, pointer}, false);
+                        auto* typed_callback = builder.CreateBitCast(
+                                mmio_callback, llvm::PointerType::getUnqual(mmio_type));
+                        auto* callback_result = builder.CreateCall(mmio_type, typed_callback,
+                                {mmio_context, address, llvm::ConstantInt::get(i32, 0), mmio_result});
+                        builder.CreateCondBr(
+                                builder.CreateICmpNE(callback_result, llvm::ConstantInt::get(i32, 0)),
+                                mmio_success, mmio_fallback);
+
+                        builder.SetInsertPoint(mmio_fallback);
+                        emit_memory_fallback(builder, address, guest_pc, raw_instruction);
+
+                        builder.SetInsertPoint(mmio_success);
+                        auto* callback_value = builder.CreateLoad(i64, mmio_result);
+                        auto* narrow_value = builder.CreateTrunc(callback_value, memory_type);
+                        llvm::Value* extended_value = sign_extend
+                                ? static_cast<llvm::Value*>(builder.CreateSExt(narrow_value, i64))
+                                : static_cast<llvm::Value*>(builder.CreateZExt(narrow_value, i64));
+                        store_register(builder, rd, extended_value);
                         builder.CreateBr(memory_continue);
 
                         builder.SetInsertPoint(ram_read);
@@ -1734,6 +1763,33 @@ struct Rv64Dbt::Impl {
                         builder.CreateBr(memory_continue);
                         builder.SetInsertPoint(memory_continue);
                     } else {
+                        auto* mmio_write = llvm::BasicBlock::Create(context,
+                                "memory.uart_mmio_write." + std::to_string(guest_pc), function);
+                        auto* ram_write = llvm::BasicBlock::Create(context,
+                                "memory.ram_write." + std::to_string(guest_pc), function);
+                        auto* store_continue = llvm::BasicBlock::Create(context,
+                                "memory.store_continue." + std::to_string(guest_pc), function);
+                        builder.CreateCondBr(valid_ram_address, ram_write, mmio_write);
+
+                        builder.SetInsertPoint(mmio_write);
+                        auto* mmio_type = llvm::FunctionType::get(i32, {pointer, i64, i64, i32}, false);
+                        auto* typed_callback = builder.CreateBitCast(
+                                mmio_callback, llvm::PointerType::getUnqual(mmio_type));
+                        auto* callback_result = builder.CreateCall(mmio_type, typed_callback,
+                                {mmio_context, address, rhs, llvm::ConstantInt::get(i32, 0)});
+                        auto* mmio_success = llvm::BasicBlock::Create(context,
+                                "memory.uart_mmio_store_success." + std::to_string(guest_pc), function);
+                        auto* mmio_fallback = llvm::BasicBlock::Create(context,
+                                "memory.uart_mmio_store_fallback." + std::to_string(guest_pc), function);
+                        builder.CreateCondBr(
+                                builder.CreateICmpNE(callback_result, llvm::ConstantInt::get(i32, 0)),
+                                mmio_success, mmio_fallback);
+                        builder.SetInsertPoint(mmio_fallback);
+                        emit_memory_fallback(builder, address, guest_pc, raw_instruction);
+                        builder.SetInsertPoint(mmio_success);
+                        builder.CreateBr(store_continue);
+
+                        builder.SetInsertPoint(ram_write);
                         auto* memory_address = builder.CreateInBoundsGEP(i8, ram_pointer, offset);
                         llvm::Value* stored = rhs;
                         if (bits < 64U) stored = builder.CreateTrunc(rhs, memory_type);
@@ -1765,8 +1821,7 @@ struct Rv64Dbt::Impl {
                                 "memory.code_range_check." + std::to_string(guest_pc), function);
                         auto* code_write = llvm::BasicBlock::Create(context,
                                 "memory.code_write." + std::to_string(guest_pc), function);
-                        auto* ordinary_store = llvm::BasicBlock::Create(context,
-                                "memory.store_continue." + std::to_string(guest_pc), function);
+                        auto* ordinary_store = store_continue;
                         builder.CreateCondBr(may_overlap_envelope,
                                 range_check_block, ordinary_store);
 

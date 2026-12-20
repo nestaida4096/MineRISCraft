@@ -11,6 +11,34 @@ namespace {
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+
+struct MmioState {
+    unsigned loads{};
+    unsigned stores{};
+    std::uint64_t last_address{};
+    std::uint64_t last_store_value{};
+};
+
+int mmio_load(void* opaque, std::uint64_t address, std::uint32_t size_log2,
+        std::uint64_t* value) {
+    auto& state = *static_cast<MmioState*>(opaque);
+    if (address < 0x10000000ULL || address >= 0x10000100ULL || size_log2 != 0) return 0;
+    ++state.loads;
+    state.last_address = address;
+    *value = 0x80; // Model the UART LSR's dynamic byte value for this test.
+    return 1;
+}
+
+int mmio_store(void* opaque, std::uint64_t address, std::uint64_t value,
+        std::uint32_t size_log2) {
+    auto& state = *static_cast<MmioState*>(opaque);
+    if (address < 0x10000000ULL || address >= 0x10000100ULL || size_log2 != 0) return 0;
+    ++state.stores;
+    state.last_address = address;
+    state.last_store_value = value & 0xffU;
+    return 1;
+}
+}
 }
 
 int main() try {
@@ -103,6 +131,32 @@ int main() try {
     require(status==0&&executed==0&&state.retired==0&&state.pc==base
             &&state.exit_reason==10&&state.exception_cause==0,
             "C ABI legal SYSTEM instruction yields to interpreter without false trap");
+
+    // The optional callback handles the real UART MMIO window in-JIT while
+    // preserving dynamic load values and the store callback's side effects.
+    {
+        const std::uint32_t mmio_code[] = {
+            0x00008103U, // LB x2,0(x1)
+            0x00308023U, // SB x3,0(x1)
+            0x00100213U  // ADDI x4,x0,1
+        };
+        for (unsigned n=0;n<3;++n) {
+            for (unsigned i=0;i<4;++i) ram[n*4+i]=static_cast<std::uint8_t>(mmio_code[n]>>(i*8));
+        }
+        state.pc=base;state.retired=0;state.x[1]=0x10000005ULL;state.x[3]=0x5a;
+        mcrv64_dbt_invalidate_all(dbt);
+        MmioState mmio_state{};
+        const mcrv64_mmio_callbacks callbacks{&mmio_state, mmio_load, mmio_store};
+        status=mcrv64_dbt_run_with_mmio(dbt,&state,3,&callbacks,0,&executed,error,sizeof(error));
+        require(status==0&&executed==3&&state.retired==3&&state.pc==base+12,
+                "UART MMIO callback executes within one native run");
+        require(state.x[2]==UINT64_C(0xffffffffffffff80)&&state.x[4]==1,
+                "UART MMIO callback result uses the guest LB sign-extension semantics");
+        require(mmio_state.loads==1&&mmio_state.stores==1
+                &&mmio_state.last_address==0x10000005ULL
+                &&mmio_state.last_store_value==0x5a,
+                "UART callbacks preserve the addressed load and write values");
+    }
 
     // LR/SC reservation state survives the C ABI copy-in/copy-out boundary.
     const std::uint32_t lr_word = 0x1000a12fU; // LR.W x2,(x1)
