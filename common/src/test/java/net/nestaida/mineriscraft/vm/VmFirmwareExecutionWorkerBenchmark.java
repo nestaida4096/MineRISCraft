@@ -32,11 +32,20 @@ public final class VmFirmwareExecutionWorkerBenchmark {
             }
         }
 
+        long firmwareBytes = 0L;
+        for (String image : new String[] {
+                "fw_jump.bin", "RISCV_VIRT_CODE.fd", "RISCV_VIRT_VARS.fd"
+        }) {
+            firmwareBytes += Files.size(firmwareDirectory.resolve(image));
+        }
+
         VmResourceLimits limits = VmResourceLimits.multiplayerDefaults();
         try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
             UUID owner = UUID.randomUUID();
+            long preparationStarted = System.nanoTime();
             Optional<VmRuntimeManager.GuestHandle> created = manager.createPrepared(
                     owner, 512, "default", firmwareDirectory, null, 0L);
+            long preparationNanos = System.nanoTime() - preparationStarted;
             if (created.isEmpty()) {
                 throw new IllegalStateException("Could not reserve 512 MiB firmware benchmark guest.");
             }
@@ -48,6 +57,19 @@ public final class VmFirmwareExecutionWorkerBenchmark {
             }
 
             try (VmExecutionWorker worker = new VmExecutionWorker(manager, limits)) {
+                long workerStarted = System.nanoTime();
+                long firstInstructionNanos = -1L;
+                long firstInstructionDeadline = workerStarted + 30_000_000_000L;
+                while (System.nanoTime() < firstInstructionDeadline) {
+                    if (vm.instructionsRetired() > 0L) {
+                        firstInstructionNanos = System.nanoTime() - workerStarted;
+                        break;
+                    }
+                    if (vm.isHalted()) {
+                        break;
+                    }
+                    Thread.sleep(1L);
+                }
                 long initialInstructions = vm.instructionsRetired();
                 Thread.sleep(10_000L);
                 long warmupRetired = Math.max(0L, vm.instructionsRetired() - initialInstructions);
@@ -74,6 +96,12 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "guestProgram=OpenSBI-fw_jump+EDK2-RISCV_VIRT%n"
                                 + "firmwareInstalled=%s%n"
                                 + "firmwareDirectory=%s%n"
+                                + "firmwareInputBytes=%d%n"
+                                + "vmPreparationNanos=%d%n"
+                                + "vmPreparationMillis=%.3f%n"
+                                + "vmPreparationMiBPerSecond=%.3f%n"
+                                + "workerToFirstInstructionNanos=%d%n"
+                                + "workerToFirstInstructionMillis=%.3f%n"
                                 + "programCounterBefore=0x%x%n"
                                 + "programCounterAfter=0x%x%n"
                                 + "halted=%s%n"
@@ -100,6 +128,12 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "lastInterpreterRequiredInstruction=0x%08x%n"
                                 + "validation=%s%n",
                         vm.hasFirmwareInstalled(), firmwareDirectory,
+                        firmwareBytes, preparationNanos, preparationNanos / 1_000_000.0,
+                        preparationNanos > 0L
+                                ? firmwareBytes * 1_000_000_000.0 / preparationNanos / (1024.0 * 1024.0)
+                                : 0.0,
+                        firstInstructionNanos,
+                        firstInstructionNanos >= 0L ? firstInstructionNanos / 1_000_000.0 : -1.0,
                         beforePc, afterPc, vm.isHalted(),
                         warmupRetired, durationMillis, elapsedNanos, retired,
                         VmExecutionWorker.calculateMips(retired, elapsedNanos),
