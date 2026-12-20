@@ -907,6 +907,10 @@ struct Rv64Dbt::Impl {
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
+    // Most guest control-flow transitions stay inside the same compiled region.
+    // Keep the last successful region as a fast path; run_mutex serializes access,
+    // and discard_region clears this pointer before releasing the region.
+    CompiledRegion* last_region_hint{};
     // Sorted, merged [begin, end) pairs for every decoded block currently in cache.
     // Generated code reads this live table through CpuState, so later cache growth
     // cannot leave older regions with stale self-modifying-code guards.
@@ -1157,23 +1161,35 @@ struct Rv64Dbt::Impl {
                             std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
             stats.region_candidates_scanned.fetch_add(scanned, std::memory_order_relaxed);
         };
+        const auto record_hit = [&](CompiledRegion* candidate) {
+            record_lookup();
+            candidate->last_used = ++region_use_clock;
+            if (measure_lookup) {
+                dbt_timing_stats().region_hits.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (trace_regions) {
+                std::fprintf(stderr,
+                        "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\\n",
+                        static_cast<unsigned long long>(candidate->id),
+                        static_cast<unsigned long long>(pc),
+                        candidate->block_starts.size(), regions.size());
+            }
+            return candidate;
+        };
+
+        // A hot firmware loop usually remains within one region for many calls.
+        // Avoid scanning the region vector on that common path.
+        if (last_region_hint && last_region_hint->scheduler_block == scheduler_block
+                && last_region_hint->block_starts.contains(pc)) {
+            return record_hit(last_region_hint);
+        }
+
         for (auto& candidate : regions) {
             ++scanned;
             if (candidate->scheduler_block == scheduler_block
                     && candidate->block_starts.contains(pc)) {
-                record_lookup();
-                candidate->last_used = ++region_use_clock;
-                if (dbt_timing_enabled()) {
-                    dbt_timing_stats().region_hits.fetch_add(1, std::memory_order_relaxed);
-                }
-                if (trace_regions) {
-                    std::fprintf(stderr,
-                            "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\n",
-                            static_cast<unsigned long long>(candidate->id),
-                            static_cast<unsigned long long>(pc),
-                            candidate->block_starts.size(), regions.size());
-                }
-                return candidate.get();
+                last_region_hint = candidate.get();
+                return record_hit(last_region_hint);
             }
         }
         record_lookup();
@@ -1183,6 +1199,9 @@ struct Rv64Dbt::Impl {
     std::vector<std::unique_ptr<CompiledRegion>>::iterator discard_region(
             std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
             const char* reason) {
+        if (last_region_hint == item->get()) {
+            last_region_hint = nullptr;
+        }
         if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
             dbt_timing_stats().region_evictions.fetch_add(1, std::memory_order_relaxed);
         }
