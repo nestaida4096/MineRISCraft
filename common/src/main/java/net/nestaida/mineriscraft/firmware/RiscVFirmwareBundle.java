@@ -20,11 +20,20 @@ public final class RiscVFirmwareBundle {
     private final byte[] opensbi;
     private final byte[] edk2Code;
     private final byte[] edk2Variables;
+    private final LoadMetrics loadMetrics;
 
     private RiscVFirmwareBundle(byte[] opensbi, byte[] edk2Code, byte[] edk2Variables) {
+        this(opensbi, edk2Code, edk2Variables, new LoadMetrics(
+                "UNKNOWN", 0L, 0L, 0L,
+                opensbi.length, edk2Code.length, edk2Variables.length));
+    }
+
+    private RiscVFirmwareBundle(
+            byte[] opensbi, byte[] edk2Code, byte[] edk2Variables, LoadMetrics loadMetrics) {
         this.opensbi = opensbi;
         this.edk2Code = edk2Code;
         this.edk2Variables = edk2Variables;
+        this.loadMetrics = Objects.requireNonNull(loadMetrics, "loadMetrics");
     }
 
     public static RiscVFirmwareBundle load(Path firmwareDirectory) throws IOException {
@@ -42,10 +51,20 @@ public final class RiscVFirmwareBundle {
         }
         requireFlashImage(codePath);
         requireFlashImage(variablesPath);
-        return new RiscVFirmwareBundle(
-                Files.readAllBytes(opensbiPath),
-                Files.readAllBytes(codePath),
-                Files.readAllBytes(variablesPath));
+
+        long started = System.nanoTime();
+        byte[] opensbi = Files.readAllBytes(opensbiPath);
+        long opensbiNanos = System.nanoTime() - started;
+        started = System.nanoTime();
+        byte[] code = Files.readAllBytes(codePath);
+        long codeNanos = System.nanoTime() - started;
+        started = System.nanoTime();
+        byte[] variables = Files.readAllBytes(variablesPath);
+        long variablesNanos = System.nanoTime() - started;
+        LoadMetrics metrics = new LoadMetrics("FILESYSTEM",
+                opensbiNanos, codeNanos, variablesNanos,
+                opensbi.length, code.length, variables.length);
+        return new RiscVFirmwareBundle(opensbi, code, variables, metrics);
     }
 
     /**
@@ -68,12 +87,21 @@ public final class RiscVFirmwareBundle {
      * Every call returns an independent writable UEFI variable-store template.
      */
     public static RiscVFirmwareBundle loadEmbedded() throws IOException {
+        long started = System.nanoTime();
         byte[] opensbi = readEmbeddedGzip(OPENSBI_FILE + ".gz", 4096, (int) MAX_OPENSBI_BYTES);
+        long opensbiNanos = System.nanoTime() - started;
+        started = System.nanoTime();
         byte[] code = readEmbeddedGzip(EDK2_CODE_FILE + ".gz",
                 FirmwareFlashDevice.IMAGE_SIZE, FirmwareFlashDevice.IMAGE_SIZE);
+        long codeNanos = System.nanoTime() - started;
+        started = System.nanoTime();
         byte[] variables = readEmbeddedGzip(EDK2_VARS_FILE + ".gz",
                 FirmwareFlashDevice.IMAGE_SIZE, FirmwareFlashDevice.IMAGE_SIZE);
-        return new RiscVFirmwareBundle(opensbi, code, variables);
+        long variablesNanos = System.nanoTime() - started;
+        LoadMetrics metrics = new LoadMetrics("EMBEDDED_GZIP",
+                opensbiNanos, codeNanos, variablesNanos,
+                opensbi.length, code.length, variables.length);
+        return new RiscVFirmwareBundle(opensbi, code, variables, metrics);
     }
 
     private static byte[] readEmbeddedGzip(String name, int minimum, int maximum) throws IOException {
@@ -117,11 +145,36 @@ public final class RiscVFirmwareBundle {
         if (variableImage.length != FirmwareFlashDevice.IMAGE_SIZE) {
             throw new IllegalArgumentException("UEFI variable store must be exactly 32 MiB.");
         }
-        return new RiscVFirmwareBundle(opensbi.clone(), edk2Code.clone(), variableImage.clone());
+        return new RiscVFirmwareBundle(opensbi.clone(), edk2Code.clone(), variableImage.clone(),
+                new LoadMetrics(loadMetrics.source(),
+                        loadMetrics.opensbiLoadNanos(), loadMetrics.edk2CodeLoadNanos(),
+                        loadMetrics.edk2VariablesLoadNanos(),
+                        opensbi.length, edk2Code.length, variableImage.length));
+    }
+
+    public LoadMetrics loadMetrics() {
+        return loadMetrics;
     }
 
     public byte[] opensbiImage() {
         return opensbi.clone();
+    }
+
+    /** Timings for each image load; embedded timings include GZIP decompression. */
+    public record LoadMetrics(String source,
+                              long opensbiLoadNanos,
+                              long edk2CodeLoadNanos,
+                              long edk2VariablesLoadNanos,
+                              long opensbiBytes,
+                              long edk2CodeBytes,
+                              long edk2VariablesBytes) {
+        public long totalLoadNanos() {
+            return opensbiLoadNanos + edk2CodeLoadNanos + edk2VariablesLoadNanos;
+        }
+
+        public long totalBytes() {
+            return opensbiBytes + edk2CodeBytes + edk2VariablesBytes;
+        }
     }
 
     public ByteBuffer edk2CodeImageBuffer() {
