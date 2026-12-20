@@ -1,6 +1,7 @@
 package net.nestaida.mineriscraft.vm;
 
 import li.cil.sedna.api.device.PhysicalMemory;
+import li.cil.sedna.device.serial.UART16550A;
 import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.api.memory.MemoryMap;
 import li.cil.sedna.api.memory.MemoryAccessException;
@@ -33,6 +34,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     }
 
     private final MemoryMap physicalMemory;
+    // Optional live UART reference used by the JNI LSR fast path.
+    private volatile UART16550A nativeUart;
     private final long[] nativeRegisters = new long[32];
 
     private volatile NativeRv64Dbt dbt;
@@ -233,6 +236,13 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             return false;
         }
         externalWritesCoherent = range.device instanceof CoherentPhysicalMemory;
+
+        // Resolve lazily because R5Board callers may map devices after CPU construction.
+        final MappedMemoryRange uartRange = physicalMemory.getMemoryRange(0x10000000L);
+        if (uartRange != null && uartRange.start == 0x10000000L
+                && uartRange.device instanceof UART16550A uart && uart.getLength() > 5) {
+            nativeUart = uart;
+        }
         if (ram.getHostAddress() == 0 || ram.getLength() <= 0 || range.size() < ram.getLength()) {
             MineRISCraft.LOGGER.warn("Native DBT unavailable: guest RAM cannot be exposed as a valid contiguous host buffer (hostAddress=0x{}, length={}, mappedSize={}).", Long.toUnsignedString(ram.getHostAddress(), 16), ram.getLength(), range.size());
             nativeUnavailable = true;

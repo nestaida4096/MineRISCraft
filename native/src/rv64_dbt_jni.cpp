@@ -70,6 +70,8 @@ bool read_state(JNIEnv* env, jlongArray values, mcrv64_cpu_state& state) {
 struct JavaMmioContext {
     JNIEnv* env{};
     jobject target{};
+    jobject uart_target{};
+    jfieldID uart_lsr_field{};
     jmethodID load_method{};
     jmethodID store_method{};
     jclass memory_access_exception_class{};
@@ -87,8 +89,38 @@ bool prepare_mmio_context(JNIEnv* env, jobject target, JavaMmioContext& context)
         return false;
     }
     context.store_method = env->GetMethodID(callback_class, "nativeMmioStore", "(JJI)V");
+    if (!context.store_method) {
+        env->DeleteLocalRef(callback_class);
+        return false;
+    }
+
+    // NativeR5Cpu exposes the mapped Sedna UART optionally. Other callback targets
+    // continue to use the normal Java MemoryMap callback without this optimization.
+    const jfieldID uart_field = env->GetFieldID(callback_class, "nativeUart",
+            "Lli/cil/sedna/device/serial/UART16550A;");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (uart_field) {
+        context.uart_target = env->GetObjectField(target, uart_field);
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(callback_class);
+            return false;
+        }
+        if (context.uart_target) {
+            jclass uart_class = env->GetObjectClass(context.uart_target);
+            if (!uart_class) {
+                env->DeleteLocalRef(callback_class);
+                return false;
+            }
+            context.uart_lsr_field = env->GetFieldID(uart_class, "lsr", "B");
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                context.uart_lsr_field = nullptr;
+            }
+            env->DeleteLocalRef(uart_class);
+        }
+    }
     env->DeleteLocalRef(callback_class);
-    if (!context.store_method) return false;
     context.memory_access_exception_class =
             env->FindClass("li/cil/sedna/api/memory/MemoryAccessException");
     return context.memory_access_exception_class != nullptr;
@@ -113,6 +145,25 @@ int java_mmio_load(void* opaque, std::uint64_t address,
             || !value || context.deferred_exception || context.env->ExceptionCheck()) {
         return 0;
     }
+    // UART16550A.load(LSR) only has read side effects when BI or OE is set.
+    // For ordinary status reads, a volatile field read is equivalent but avoids
+    // a Java callback and MemoryMap/device monitor acquisition in the firmware poll loop.
+    if (address == 0x10000005ULL && size_log2 == 0
+            && context.uart_target && context.uart_lsr_field) {
+        const jbyte status = context.env->GetByteField(
+                context.uart_target, context.uart_lsr_field);
+        if (context.env->ExceptionCheck()) {
+            capture_mmio_exception(context);
+            return 0;
+        }
+        const auto unsigned_status = static_cast<std::uint8_t>(status);
+        if ((unsigned_status & 0x12U) == 0U) { // BI | OE are clear-on-read bits
+            *value = unsigned_status;
+            return 1;
+        }
+        // Sticky BI/OE must use Sedna's synchronized clear-on-read implementation.
+    }
+
     const jlong result = context.env->CallLongMethod(context.target, context.load_method,
             static_cast<jlong>(address), static_cast<jint>(size_log2));
     if (context.env->ExceptionCheck()) {
@@ -173,6 +224,9 @@ int run_dbt(JNIEnv* env, jlong handle, jobject mmio_target, jlongArray values,
     }
     if (context.memory_access_exception_class) {
         env->DeleteLocalRef(context.memory_access_exception_class);
+    }
+    if (context.uart_target) {
+        env->DeleteLocalRef(context.uart_target);
     }
     return result;
 }

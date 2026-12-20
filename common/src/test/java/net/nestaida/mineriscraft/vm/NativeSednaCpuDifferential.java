@@ -614,23 +614,27 @@ public final class NativeSednaCpuDifferential {
             require(board.addDevice(RAM_BASE, ram), "map UART callback test RAM");
             require(board.addDevice(0x10000000L, uart), "map 16550A UART at the platform address");
 
-            final ByteBuffer code = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
+            final ByteBuffer code = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0x100000b7); // LUI x1,0x10000 -> UART base
             code.putInt(0x00508293); // ADDI x5,x1,5 -> LSR
-            code.putInt(0x00028103); // LB x2,0(x5) -> LSR
+            code.putInt(0x00028103); // LB x2,0(x5) -> LSR (sticky BI clear-on-read)
+            code.putInt(0x00028203); // LB x4,0(x5) -> LSR (volatile direct fast path)
             code.putInt(0x04100193); // ADDI x3,x0,0x41
             code.putInt(0x00308023); // SB x3,0(x1) -> THR
             code.flip();
             ram.store(0, code);
+            uart.putBreak();
 
             board.getCpu().setXLEN(R5.XLEN_64);
             board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
             board.setRunning(true);
-            board.step(5);
+            board.step(6);
 
             final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
-            require(registers[2] == 0x60,
-                    "Native UART LSR read returns the live THRE/TEMT status bits");
+            require(registers[2] == 0x71,
+                    "Native UART LSR read preserves BI clear-on-read semantics");
+            require(registers[4] == 0x61,
+                    "Native UART LSR subsequent read sees the live status after BI clears");
             require(uart.read() == 0x41,
                     "Native UART THR write reaches the real Sedna UART transmit register");
 
