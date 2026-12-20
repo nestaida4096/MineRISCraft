@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
 
+import net.nestaida.mineriscraft.firmware.RiscVFirmwareBundle;
+
 /**
  * Headless boot-path benchmark using the exact OpenSBI/EDK2 images built for
  * the mod. The guest is created through VmRuntimeManager.createPrepared and
