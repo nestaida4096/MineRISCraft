@@ -1787,6 +1787,8 @@ struct Rv64Dbt::Impl {
                         builder.SetInsertPoint(mmio_fallback);
                         emit_memory_fallback(builder, address, guest_pc, raw_instruction);
                         builder.SetInsertPoint(mmio_success);
+                        store_integer(builder, state, i8, i8,
+                                offsetof(CpuState, reservation_valid), llvm::ConstantInt::get(i8, 0));
                         builder.CreateBr(store_continue);
 
                         builder.SetInsertPoint(ram_write);

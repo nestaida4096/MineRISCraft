@@ -38,7 +38,9 @@ int mmio_store(void* opaque, std::uint64_t address, std::uint64_t value,
     state.last_store_value = value & 0xffU;
     return 1;
 }
-}
+
+int mmio_unhandled(void*, std::uint64_t, std::uint32_t, std::uint64_t*) { return 0; }
+int mmio_unhandled_store(void*, std::uint64_t, std::uint64_t, std::uint32_t) { return 0; }
 }
 
 int main() try {
@@ -144,6 +146,8 @@ int main() try {
             for (unsigned i=0;i<4;++i) ram[n*4+i]=static_cast<std::uint8_t>(mmio_code[n]>>(i*8));
         }
         state.pc=base;state.retired=0;state.x[1]=0x10000005ULL;state.x[3]=0x5a;
+        state.reservation_valid=1;state.reservation_width=8;
+        state.reservation_address=base+32;state.reservation_ram=ram.data();
         mcrv64_dbt_invalidate_all(dbt);
         MmioState mmio_state{};
         const mcrv64_mmio_callbacks callbacks{&mmio_state, mmio_load, mmio_store};
@@ -156,6 +160,30 @@ int main() try {
                 &&mmio_state.last_address==0x10000005ULL
                 &&mmio_state.last_store_value==0x5a,
                 "UART callbacks preserve the addressed load and write values");
+        require(state.reservation_valid==0,
+                "successful MMIO store invalidates the outstanding LR/SC reservation");
+    }
+
+    // If a callback declines the access after native progress, the C ABI must
+    // preserve the retired prefix and return the exact pending instruction PC.
+    {
+        const std::uint32_t fallback_code[] = {
+            0x00100393U, // ADDI x7,x0,1
+            0x00008103U  // LB x2,0(x1)
+        };
+        for (unsigned n=0;n<2;++n) {
+            for (unsigned i=0;i<4;++i) {
+                ram[n*4+i]=static_cast<std::uint8_t>(fallback_code[n]>>(i*8));
+            }
+        }
+        state.pc=base;state.retired=0;state.x[1]=0x10000005ULL;state.x[7]=0;
+        mcrv64_dbt_invalidate_all(dbt);
+        const mcrv64_mmio_callbacks callbacks{nullptr,mmio_unhandled,mmio_unhandled_store};
+        status=mcrv64_dbt_run_with_mmio(dbt,&state,2,&callbacks,0,&executed,error,sizeof(error));
+        require(status==0&&executed==1&&state.retired==1&&state.pc==base+4
+                &&state.x[7]==1&&state.exit_reason==10&&state.fault_pc==base+4
+                &&state.fault_value==0x10000005ULL,
+                "declined MMIO callback hands off after preserving the already-retired native prefix");
     }
 
     // LR/SC reservation state survives the C ABI copy-in/copy-out boundary.

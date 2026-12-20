@@ -5,6 +5,7 @@ import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.device.MemoryMappedDevice;
 import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.device.memory.Memory;
+import li.cil.sedna.device.serial.UART16550A;
 import li.cil.sedna.memory.MemoryMaps;
 import li.cil.sedna.riscv.R5;
 import li.cil.sedna.riscv.R5Board;
@@ -76,6 +77,7 @@ public final class NativeSednaCpuDifferential {
         runCheck("misaligned RAM fallback", NativeSednaCpuDifferential::verifyMisalignedRamAccessFallsBackToInterpreter, failures);
         runCheck("out-of-range RAM load fallback", NativeSednaCpuDifferential::verifyOutOfRangeRamLoadFallsBackToInterpreter, failures);
         runCheck("non-contiguous memory fallback", NativeSednaCpuDifferential::verifyNonContiguousMemoryFallback, failures);
+        runCheck("UART MMIO in-JIT callback", NativeSednaCpuDifferential::verifyNativeUartMmioCallback, failures);
         runCheck("Sedna VM opt-in diagnostics", NativeSednaCpuDifferential::verifySednaVmOptInDiagnostics, failures);
         runCheck("MineRISCraft runtime workload parity", NativeSednaCpuDifferential::verifyMineRiscraftRuntimeWorkloadParity, failures);
         runCheck("native runtime lifecycle", NativeSednaCpuDifferential::verifyNativeRuntimeLifecycle, failures);
@@ -604,6 +606,48 @@ public final class NativeSednaCpuDifferential {
         }
     }
 
+    private static void verifyNativeUartMmioCallback() throws Exception {
+        final PhysicalMemory ram = Memory.create(4096);
+        final R5Board board = new R5Board(NativeR5Cpu::new);
+        final UART16550A uart = new UART16550A();
+        try {
+            require(board.addDevice(RAM_BASE, ram), "map UART callback test RAM");
+            require(board.addDevice(0x10000000L, uart), "map 16550A UART at the platform address");
+
+            final ByteBuffer code = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
+            code.putInt(0x100000b7); // LUI x1,0x10000 -> UART base
+            code.putInt(0x00508293); // ADDI x5,x1,5 -> LSR
+            code.putInt(0x00028103); // LB x2,0(x5) -> LSR
+            code.putInt(0x04100193); // ADDI x3,x0,0x41
+            code.putInt(0x00308023); // SB x3,0(x1) -> THR
+            code.flip();
+            ram.store(0, code);
+
+            board.getCpu().setXLEN(R5.XLEN_64);
+            board.getCpu().getDebugInterface().setProgramCounter(RAM_BASE);
+            board.setRunning(true);
+            board.step(5);
+
+            final long[] registers = board.getCpu().getDebugInterface().getGeneralRegisters();
+            require(registers[2] == 0x60,
+                    "Native UART LSR read returns the live THRE/TEMT status bits");
+            require(uart.read() == 0x41,
+                    "Native UART THR write reaches the real Sedna UART transmit register");
+
+            final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
+            require(cpu.isNativeEngineAvailable(), "Native engine initializes for the UART callback test");
+            require(cpu.executionMetrics().nativeInstructionsRetired() >= 5,
+                    "Native JIT retires the program across live UART load/store callbacks");
+            require(cpu.executionMetrics().interpreterRequiredCount() == 0,
+                    "handled UART byte accesses do not fall back one instruction at a time");
+        } finally {
+            if (board.getCpu() instanceof NativeR5Cpu cpu) {
+                cpu.close();
+            }
+            ram.close();
+        }
+    }
+
     private static void verifySednaVmOptInDiagnostics() throws Exception {
         final String previous = System.getProperty("mineriscraft.nativeDbt");
         final VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64,
@@ -622,7 +666,7 @@ public final class NativeSednaCpuDifferential {
 
             System.setProperty("mineriscraft.nativeDbt", "true");
             try (SednaVm vm = new SednaVm(16, limits)) {
-                // The UART load is outside contiguous guest RAM and must return to Sedna.
+                // The UART RBR load is serviced through the live Sedna MemoryMap callback.
                 vm.writePhysicalMemory(RAM_BASE,
                         wordsForVm(0x100000b7, 0x00008103, 0x00700193, 0x0000006f));
                 vm.debugInterface().setProgramCounter(RAM_BASE);
@@ -634,9 +678,8 @@ public final class NativeSednaCpuDifferential {
                 require(metrics.nativeHookCount() > 0 && metrics.nativeRunCount() > 0
                                 && metrics.nativeInstructionsRetired() > 0,
                         "MineRISCraft VM reports Native hook, run, and retired-instruction counters");
-                require(metrics.interpreterFallbackCount() > 0
-                                && metrics.fallbackRate() > 0.0 && metrics.fallbackRate() <= 1.0,
-                        "MineRISCraft VM reports MMIO interpreter fallback rate");
+                require(metrics.interpreterRequiredCount() == 0,
+                        "UART byte loads are handled through the in-JIT Sedna MemoryMap callback");
                 require(metrics.peakCachedBlockCount() > 0
                                 && metrics.peakCachedBlockCount() >= metrics.cachedBlockCount(),
                         "Native translation cache growth and peak size are observable");
@@ -656,8 +699,8 @@ public final class NativeSednaCpuDifferential {
                 final VmRuntimeManager.GuestInfo info = manager.getGuestInfo(guestId).orElseThrow();
                 require(info.nativeExecutionMetrics().optInEnabled()
                                 && info.nativeExecutionMetrics().nativeRunCount() > 0
-                                && info.nativeExecutionMetrics().interpreterFallbackCount() > 0,
-                        "runtime-manager GuestInfo exposes Native and fallback diagnostics");
+                                && info.nativeExecutionMetrics().interpreterRequiredCount() == 0,
+                        "runtime-manager GuestInfo confirms UART accesses stay in the Native path");
                 require(vm.generalRegisters()[3] == 7,
                         "Native runtime-manager scheduler resumes after MMIO fallback");
             }
@@ -673,8 +716,7 @@ public final class NativeSednaCpuDifferential {
     /**
      * Compares a platform-facing guest workload through the real MineRISCraft
      * runtime-manager scheduler with Native disabled and enabled. The program
-     * performs RAM stores/loads and an MMIO UART read, forcing a precise
-     * Native-to-Interpreter handoff before reaching WFI.
+     * performs RAM stores/loads and an MMIO UART read through the live callback.
      */
 
     /**

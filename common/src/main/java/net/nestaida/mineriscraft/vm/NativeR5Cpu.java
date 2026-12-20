@@ -262,6 +262,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private void nativeMmioStore(final long address, final long value, final int sizeLog2)
             throws MemoryAccessException {
         physicalMemory.store(address, value, sizeLog2);
+        // Match Sedna's post-store hook: device writes also conservatively discard
+        // the architectural LR/SC reservation, even though they do not touch RAM code.
+        super.invalidateReservation();
     }
 
     @Override
