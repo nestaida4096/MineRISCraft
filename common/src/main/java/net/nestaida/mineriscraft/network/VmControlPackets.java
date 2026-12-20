@@ -57,10 +57,12 @@ public final class VmControlPackets {
             StreamCodec.of(
                     (buffer, payload) -> {
                         buffer.writeVarInt(payload.ramMiB());
+                        buffer.writeVarInt(payload.vcpuCount());
                         buffer.writeUtf(payload.profileName(), 32);
                         buffer.writeUtf(payload.isoFileName(), 128);
                     },
-                    buffer -> new CreateVmPayload(buffer.readVarInt(), buffer.readUtf(32), buffer.readUtf(128)));
+                    buffer -> new CreateVmPayload(
+                            buffer.readVarInt(), buffer.readVarInt(), buffer.readUtf(32), buffer.readUtf(128)));
 
     private static final StreamCodec<RegistryFriendlyByteBuf, CloseVmPayload> CLOSE_VM_CODEC =
             StreamCodec.of(
@@ -200,7 +202,8 @@ public final class VmControlPackets {
 
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CREATE_VM, CREATE_VM_CODEC, (payload, context) -> {
             net.minecraft.world.entity.player.Player player = context.getPlayer();
-            context.queue(() -> createVm(player, payload.ramMiB(), payload.profileName(), payload.isoFileName()));
+            context.queue(() -> createVm(player, payload.ramMiB(), payload.vcpuCount(),
+                    payload.profileName(), payload.isoFileName()));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, CLOSE_VM, CLOSE_VM_CODEC, (payload, context) -> {
@@ -320,15 +323,23 @@ public final class VmControlPackets {
 
     /** Client entry point for the create-VM control packet. */
     public static void requestCreate(int ramMiB, String isoFileName) {
-        requestCreate(ramMiB, "default", isoFileName);
+        requestCreate(ramMiB, 1, "default", isoFileName);
     }
 
     public static void requestCreate(int ramMiB, String profileName, String isoFileName) {
+        requestCreate(ramMiB, 1, profileName, isoFileName);
+    }
+
+    public static void requestCreate(int ramMiB, int vcpuCount, String profileName, String isoFileName) {
+        if (vcpuCount < 1 || vcpuCount > 4) {
+            lastStatus = "Guest vCPU count must be between 1 and 4.";
+            return;
+        }
         if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
             lastStatus = "VM profile name must be 1-32 ASCII letters, digits, dots, underscores or hyphens.";
             return;
         }
-        NetworkManager.sendToServer(new CreateVmPayload(ramMiB, profileName, isoFileName));
+        NetworkManager.sendToServer(new CreateVmPayload(ramMiB, vcpuCount, profileName, isoFileName));
     }
 
     /** Client entry point for the close-VM control packet. */
@@ -374,7 +385,8 @@ public final class VmControlPackets {
                     .append(info.firmwareInstalled() ? "PFLASH@0x20000000+0x02000000" : "NO-PFLASH").append('|')
                     .append(info.keyboardAttached() ? "VIRTIO-KEYBOARD@0x10003000/IRQ3" : "NO-KEYBOARD").append('|')
                     .append(info.framebufferAttached() ? "FRAMEBUFFER@0x30000000/640x480/XRGB8888" : "NO-FRAMEBUFFER").append('|')
-                    .append(info.audioAttached() ? "PCM@0x10005000/S16LE/48kHz/stereo" : "NO-AUDIO");
+                    .append(info.audioAttached() ? "PCM@0x10005000/S16LE/48kHz/stereo" : "NO-AUDIO").append('|')
+                    .append(handle.vcpuCount());
         }
         String value = entries.length() == 0 ? "No virtual machines are registered." : entries.toString();
         NetworkManager.sendToPlayer(serverPlayer,
@@ -507,7 +519,7 @@ public final class VmControlPackets {
     }
 
     private static void createVm(net.minecraft.world.entity.player.Player player,
-                                 int ramMiB, String profileName, String isoFileName) {
+                                 int ramMiB, int vcpuCount, String profileName, String isoFileName) {
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return;
         }
@@ -524,6 +536,11 @@ public final class VmControlPackets {
         int maxRamMiB = state.config().limits().maxGuestRamMiB();
         if (ramMiB < 64 || ramMiB > maxRamMiB || ramMiB % 64 != 0) {
             report(serverPlayer, "MineRISCraft: RAM must be 64–" + maxRamMiB + " MiB in 64 MiB increments.");
+            return;
+        }
+        int maxGuestVcpus = state.config().limits().maxGuestVcpus();
+        if (vcpuCount < 1 || vcpuCount > maxGuestVcpus) {
+            report(serverPlayer, "MineRISCraft: vCPU count must be 1–" + maxGuestVcpus + ".");
             return;
         }
         if (state.config().requireOperator()
@@ -558,7 +575,8 @@ public final class VmControlPackets {
                     profileName,
                     state.firmwareDirectory(),
                     isoPath,
-                    state.config().maxIsoBytes());
+                    state.config().maxIsoBytes(),
+                    vcpuCount);
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.warn("Could not create MineRISCraft VM profile '{}' for {}.",
                     profileName, serverPlayer.getGameProfile().getName(), exception);
@@ -566,13 +584,14 @@ public final class VmControlPackets {
             return;
         }
         if (created.isEmpty()) {
-            report(serverPlayer, "MineRISCraft: VM quota or RAM limit reached.");
+            report(serverPlayer, "MineRISCraft: VM, RAM or vCPU quota reached.");
             return;
         }
 
         VmRuntimeManager.GuestHandle guest = created.get();
         report(serverPlayer,
-                "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB() + " MiB RAM).");
+                "MineRISCraft VM created: " + guest.id() + " (" + guest.ramMiB()
+                        + " MiB RAM, " + guest.vcpuCount() + " vCPUs).");
     }
 
     private static Path resolveIso(Path isoDirectory, String fileName) throws IOException {
@@ -698,7 +717,8 @@ public final class VmControlPackets {
         }
     }
 
-    private record CreateVmPayload(int ramMiB, String profileName, String isoFileName) implements CustomPacketPayload {
+    private record CreateVmPayload(int ramMiB, int vcpuCount,
+                                   String profileName, String isoFileName) implements CustomPacketPayload {
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return CREATE_VM;
