@@ -684,7 +684,7 @@ public final class NativeSednaCpuDifferential {
                                 && metrics.peakCachedBlockCount() >= metrics.cachedBlockCount(),
                         "Native translation cache growth and peak size are observable");
                 require(vm.generalRegisters()[3] == 7,
-                        "Native execution resumes after MMIO interpreter fallback");
+                        "Native execution continues after the callback-handled UART read");
             }
 
             try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
@@ -702,7 +702,7 @@ public final class NativeSednaCpuDifferential {
                                 && info.nativeExecutionMetrics().interpreterRequiredCount() == 0,
                         "runtime-manager GuestInfo confirms UART accesses stay in the Native path");
                 require(vm.generalRegisters()[3] == 7,
-                        "Native runtime-manager scheduler resumes after MMIO fallback");
+                        "Native runtime-manager scheduler continues after the callback-handled UART read");
             }
         } finally {
             if (previous == null) {
@@ -975,7 +975,7 @@ public final class NativeSednaCpuDifferential {
         require(accelerated.nativeMetrics().optInEnabled()
                         && accelerated.nativeMetrics().nativeRunCount() > 0
                         && accelerated.nativeMetrics().interpreterFallbackCount() > 0,
-                "Native runtime workload records execution and MMIO fallback");
+                "Native runtime workload records execution and remaining interpreter handoff activity");
         require(accelerated.nativeMetrics().peakCachedBlockCount() > 0,
                 "Native runtime workload records translated-block cache growth");
         require(!"NONE".equals(accelerated.nativeMetrics().lastExitReason())
@@ -999,7 +999,7 @@ public final class NativeSednaCpuDifferential {
                         0x0412b023, // sd x1, 64(x5)
                         0x0402b103, // ld x2, 64(x5)
                         0x10000337, // lui x6, 0x10000 (16550A UART)
-                        0x00030183, // lb x3, 0(x6), MMIO fallback in Native mode
+                        0x00030183, // lb x3, 0(x6), handled by the Native UART MemoryMap callback
                         0x00710213, // addi x4, x2, 7
                         0x10500073  // wfi
                 ));
