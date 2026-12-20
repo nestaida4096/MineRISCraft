@@ -1274,7 +1274,7 @@ public final class NativeSednaCpuDifferential {
         final R5Board board = nativeCpu ? new R5Board(NativeR5Cpu::new) : new R5Board();
         try {
             require(board.addDevice(RAM_BASE, ram), "map guest-exception differential test RAM");
-            final ByteBuffer code = ByteBuffer.allocate(0x114).order(ByteOrder.LITTLE_ENDIAN);
+            final ByteBuffer code = ByteBuffer.allocate(0x118).order(ByteOrder.LITTLE_ENDIAN);
             code.putInt(0, encodeCsrrw(0x305, 5)); // csrrw x0, mtvec, x5
             code.putInt(0x20, 0x02a00093); // addi x1, x0, 42
             code.putInt(0x24, 0x0040006f); // jal x0, +4: end the ADDI block
@@ -1283,7 +1283,8 @@ public final class NativeSednaCpuDifferential {
             code.putInt(0x104, encodeCsrrs(11, 0x343)); // csrrs x11, mtval, x0
             code.putInt(0x108, encodeCsrrs(12, 0x341)); // csrrs x12, mepc, x0
             code.putInt(0x10c, 0x00100693); // addi x13, x0, 1
-            code.putInt(0x110, 0x0000006f); // jal x0, 0: keep the trap handler in valid code.
+            code.putInt(0x110, 0x0040006f); // jal x0, +4: expose the completed-handler boundary.
+            code.putInt(0x114, 0x0000006f); // jal x0, 0: stable sentinel after the handler.
             code.position(0);
             code.limit(code.capacity());
             ram.store(0, code);
@@ -1322,9 +1323,26 @@ public final class NativeSednaCpuDifferential {
                 require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x28,
                         "interpreter reference reaches the same C.EBREAK instruction boundary");
             }
-            // Both engines are now at the same faulting PC. Advance one cycle (plus any
-            // genuine debt, if a future implementation introduces a precise batch boundary).
+            // Deliver EBREAK through Sedna, then synchronize both engines at a visible
+            // post-handler PC. The final JAL goes to a distinct sentinel instead of looping
+            // at its own address, so an extra retired instruction cannot be hidden by an
+            // unchanged PC in the differential snapshot.
             board.step(Math.max(1, readIntField("cycleDebt", board.getCpu()) + 1));
+            final long handlerStart = RAM_BASE + 0x100;
+            final long handlerEnd = RAM_BASE + 0x114;
+            long handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
+            require(handlerPc >= handlerStart && handlerPc <= handlerEnd,
+                    "EBREAK redirects to the expected trap-handler range: PC=0x"
+                            + Long.toHexString(handlerPc));
+            int handlerSteps = 0;
+            while (handlerPc != handlerEnd && handlerSteps < 5) {
+                board.getCpu().getDebugInterface().step();
+                handlerSteps++;
+                handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
+            }
+            require(handlerPc == handlerEnd,
+                    "trap handler reaches its visible completion boundary: PC=0x"
+                            + Long.toHexString(handlerPc) + ", steps=" + handlerSteps);
             final long finalRetired = board.getCpu().getInstructionsRetired();
 
             NativeRv64Dbt.GuestException nativeFault = null;
@@ -1340,8 +1358,8 @@ public final class NativeSednaCpuDifferential {
                         "native guest exception retains the original 16-bit C.EBREAK instruction");
             }
 
-            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x110,
-                    "Sedna interpreter delivers the breakpoint and reaches the valid handler loop");
+            require(board.getCpu().getDebugInterface().getProgramCounter() == RAM_BASE + 0x114,
+                    "Sedna interpreter delivers the breakpoint and reaches the handler completion sentinel");
             if (nativeCpu) {
                 final NativeR5Cpu cpu = (NativeR5Cpu) board.getCpu();
                 require(cpu.executionMetrics().cachedBlockCount() > 0,
@@ -1623,7 +1641,8 @@ public final class NativeSednaCpuDifferential {
             code.putInt(0x800, encodeCsrrs(11, 0x342)); // mcause
             code.putInt(0x804, encodeCsrrs(12, 0x341)); // mepc
             code.putInt(0x808, 0x00100513); // addi x10, x0, 1
-            code.putInt(0x80c, 0x0000006f); // jal x0, 0
+            code.putInt(0x80c, 0x0040006f); // jal x0, +4: visible handler completion boundary.
+            code.putInt(0x810, 0x0000006f); // jal x0, 0: stable sentinel after the handler.
             code.position(0);
             code.limit(code.capacity());
             ram.store(0, code);
@@ -1729,14 +1748,24 @@ public final class NativeSednaCpuDifferential {
             }
 
             final long handlerStart = RAM_BASE + 0x800;
-            final long handlerEnd = handlerStart + 16;
+            final long handlerEnd = handlerStart + 20;
             long handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
-            require(handlerPc >= handlerStart && handlerPc < handlerEnd,
+            require(handlerPc >= handlerStart && handlerPc <= handlerEnd,
                     "in-flight MSIP redirects execution to the machine trap handler: PC=0x"
                             + Long.toHexString(handlerPc));
-            for (int i = 0; i < 4 && registers[10] != 1; i++) {
+            int handlerSteps = 0;
+            // The original self-loop left PC unchanged whether or not the loop JAL
+            // retired, allowing a one-instruction accounting difference to pass as
+            // an apparently identical architectural snapshot. Step to the distinct
+            // sentinel so both paths retire the same visible handler sequence.
+            while (handlerPc != handlerEnd && handlerSteps < 4) {
                 board.getCpu().getDebugInterface().step();
+                handlerSteps++;
+                handlerPc = board.getCpu().getDebugInterface().getProgramCounter();
             }
+            require(handlerPc == handlerEnd,
+                    "in-flight MSIP handler reaches its visible completion boundary: PC=0x"
+                            + Long.toHexString(handlerPc) + ", steps=" + handlerSteps);
             require(registers[10] == 1, "in-flight MSIP trap handler completes");
             if (nativeCpu) {
                 // The trap handler reads mepc into x12. Capture it after trap delivery:
