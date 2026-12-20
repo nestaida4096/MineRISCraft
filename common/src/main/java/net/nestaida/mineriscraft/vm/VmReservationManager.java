@@ -7,22 +7,30 @@ import java.util.UUID;
 
 /**
  * Server-side reservation ledger. It prevents VM creation from exceeding the
- * configured count and memory ceilings before a VM engine is allocated.
+ * configured count, memory and vCPU ceilings before a VM engine is allocated.
  */
 public final class VmReservationManager {
     private final VmResourceLimits limits;
     private final Map<UUID, Reservation> reservations = new HashMap<>();
     private int reservedRamMiB;
+    private int reservedVcpus;
 
     public VmReservationManager(VmResourceLimits limits) {
         this.limits = limits;
     }
 
     public synchronized Optional<Reservation> reserve(UUID ownerId, int requestedRamMiB) {
+        return reserve(ownerId, requestedRamMiB, 1);
+    }
+
+    public synchronized Optional<Reservation> reserve(
+            UUID ownerId, int requestedRamMiB, int requestedVcpus) {
         if (ownerId == null || requestedRamMiB < 1
                 || requestedRamMiB > limits.maxGuestRamMiB()
+                || requestedVcpus < 1 || requestedVcpus > limits.maxGuestVcpus()
                 || reservations.size() >= limits.maxActiveVms()
-                || requestedRamMiB > limits.maxTotalGuestRamMiB() - reservedRamMiB) {
+                || requestedRamMiB > limits.maxTotalGuestRamMiB() - reservedRamMiB
+                || requestedVcpus > limits.maxTotalGuestVcpus() - reservedVcpus) {
             return Optional.empty();
         }
 
@@ -33,9 +41,11 @@ public final class VmReservationManager {
             return Optional.empty();
         }
 
-        Reservation reservation = new Reservation(UUID.randomUUID(), ownerId, requestedRamMiB);
+        Reservation reservation = new Reservation(
+                UUID.randomUUID(), ownerId, requestedRamMiB, requestedVcpus);
         reservations.put(reservation.id(), reservation);
         reservedRamMiB += requestedRamMiB;
+        reservedVcpus += requestedVcpus;
         return Optional.of(reservation);
     }
 
@@ -45,6 +55,7 @@ public final class VmReservationManager {
             return false;
         }
         reservedRamMiB -= removed.ramMiB();
+        reservedVcpus -= removed.vcpuCount();
         return true;
     }
 
@@ -56,6 +67,13 @@ public final class VmReservationManager {
         return reservedRamMiB;
     }
 
-    public record Reservation(UUID id, UUID ownerId, int ramMiB) {
+    public synchronized int reservedVcpus() {
+        return reservedVcpus;
+    }
+
+    public record Reservation(UUID id, UUID ownerId, int ramMiB, int vcpuCount) {
+        public Reservation(UUID id, UUID ownerId, int ramMiB) {
+            this(id, ownerId, ramMiB, 1);
+        }
     }
 }
