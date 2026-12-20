@@ -3,6 +3,7 @@ package net.nestaida.mineriscraft.firmware;
 import li.cil.sedna.api.Sizes;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,6 +55,25 @@ class FirmwareFlashDeviceTest {
         assertEquals(0x7fL, snapshot.lastWriteValue());
         assertTrue(snapshot.readOnly());
         assertEquals(0, device.load(0x2345, Sizes.SIZE_8_LOG2));
+    }
+
+    @Test
+    void measuresFlashReadTimingOnlyWhenExplicitlyEnabled() {
+        FirmwareFlashDevice device = new FirmwareFlashDevice(
+                ByteBuffer.wrap(new byte[FirmwareFlashDevice.IMAGE_SIZE]), true, true);
+
+        assertEquals(0L, device.accessTimingSnapshot().timedReads());
+        device.load(0, Sizes.SIZE_32_LOG2);
+
+        FirmwareFlashDevice.AccessTimingSnapshot enabled = device.accessTimingSnapshot();
+        assertEquals(1L, enabled.timedReads());
+        assertTrue(enabled.readNanos() > 0L);
+
+        device.setReadTimingEnabled(false);
+        device.load(4, Sizes.SIZE_32_LOG2);
+        FirmwareFlashDevice.AccessTimingSnapshot disabled = device.accessTimingSnapshot();
+        assertEquals(enabled.timedReads(), disabled.timedReads());
+        assertEquals(enabled.readNanos(), disabled.readNanos());
     }
 
     @Test
