@@ -213,6 +213,32 @@ public final class NativeRv64Dbt implements AutoCloseable {
         destination[0] = 0;
     }
 
+    /** Sets the integer registers and PC atomically at one Java synchronization boundary. */
+    public synchronized void setCpuState(long[] registers, long programCounter) {
+        ensureOpen();
+        Objects.requireNonNull(registers, "registers");
+        if (registers.length < 32) {
+            throw new IllegalArgumentException("Register array must contain at least 32 longs.");
+        }
+        System.arraycopy(registers, 1, state, 1, 31);
+        state[0] = 0;
+        state[PC] = programCounter;
+    }
+
+    /**
+     * Copies the integer registers and returns the PC at one Java synchronization boundary.
+     */
+    public synchronized long copyCpuStateTo(long[] destination) {
+        ensureOpen();
+        Objects.requireNonNull(destination, "destination");
+        if (destination.length < 32) {
+            throw new IllegalArgumentException("Register array must contain at least 32 longs.");
+        }
+        System.arraycopy(state, 0, destination, 0, 32);
+        destination[0] = 0;
+        return state[PC];
+    }
+
     public synchronized long instructionsRetired() {
         ensureOpen();
         return state[RETIRED];
