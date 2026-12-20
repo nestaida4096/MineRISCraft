@@ -26,6 +26,7 @@ import li.cil.sedna.riscv.R5Board;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * RV64GC Sedna virtual platform with a configurable number of guest harts.
@@ -34,6 +35,22 @@ import java.util.Objects;
  * interpreter CPUs until Native DBT cross-hart memory coherence is validated.</p>
  */
 public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, AutoCloseable {
+    public record FirmwareInstallMetrics(long opensbiRamPlacementNanos,
+                                         long flashDeviceRegistrationNanos,
+                                         long boardInitializationNanos) {
+    }
+
+    public record FirmwareFlashTimingSnapshot(long codeTimedReads, long codeReadNanos,
+                                              long variablesTimedReads, long variablesReadNanos) {
+        public long totalTimedReads() {
+            return codeTimedReads + variablesTimedReads;
+        }
+
+        public long totalReadNanos() {
+            return codeReadNanos + variablesReadNanos;
+        }
+    }
+
     public static final long RAM_BASE = 0x80000000L;
     public static final long UART_BASE = 0x10000000L;
     public static final int UART_INTERRUPT = 10;
@@ -62,6 +79,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private GuestPcmAudioDevice audioDevice;
     private FirmwareFlashDevice firmwareCode;
     private FirmwareFlashDevice firmwareVariables;
+    private RiscVFirmwareBundle.LoadMetrics firmwareLoadMetrics;
+    private FirmwareInstallMetrics firmwareInstallMetrics;
     private boolean firmwareInstalled;
     private boolean bootStarted;
     private volatile boolean executionPaused;
@@ -235,11 +254,17 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             throw new IllegalStateException("Firmware can only be installed once, before guest execution.");
         }
 
+        long ramPlacementStarted = System.nanoTime();
         byte[] opensbiImage = bundle.opensbiImage();
         writePhysicalMemory(RAM_BASE, opensbiImage);
+        long opensbiRamPlacementNanos = System.nanoTime() - ramPlacementStarted;
 
-        FirmwareFlashDevice code = new FirmwareFlashDevice(bundle.edk2CodeImageBuffer(), true);
-        FirmwareFlashDevice variables = new FirmwareFlashDevice(bundle.edk2VariablesImageBuffer(), false);
+        boolean measureFlashReads = Boolean.getBoolean("mineriscraft.benchmark.firmwareFlashReadTiming");
+        long flashRegistrationStarted = System.nanoTime();
+        FirmwareFlashDevice code = new FirmwareFlashDevice(
+                bundle.edk2CodeImageBuffer(), true, measureFlashReads);
+        FirmwareFlashDevice variables = new FirmwareFlashDevice(
+                bundle.edk2VariablesImageBuffer(), false, measureFlashReads);
         if (!board.addDevice(FIRMWARE_CODE_BASE, code)) {
             throw new IllegalStateException("Could not map EDK2 code flash at 0x20000000.");
         }
@@ -248,10 +273,16 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             throw new IllegalStateException("Could not map EDK2 variable flash at 0x22000000.");
         }
 
+        long flashDeviceRegistrationNanos = System.nanoTime() - flashRegistrationStarted;
+        long boardInitializationStarted = System.nanoTime();
         try {
             board.initialize(RAM_BASE);
+            long boardInitializationNanos = System.nanoTime() - boardInitializationStarted;
             firmwareCode = code;
             firmwareVariables = variables;
+            firmwareLoadMetrics = bundle.loadMetrics();
+            firmwareInstallMetrics = new FirmwareInstallMetrics(
+                    opensbiRamPlacementNanos, flashDeviceRegistrationNanos, boardInitializationNanos);
             firmwareInstalled = true;
         } catch (MemoryAccessException | RuntimeException exception) {
             board.removeDevice(variables);
@@ -264,6 +295,41 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public synchronized byte[] captureFirmwareVariablesImage() {
         ensureOpen();
         return firmwareVariables == null ? new byte[0] : firmwareVariables.snapshotImage();
+    }
+
+    public synchronized Optional<RiscVFirmwareBundle.LoadMetrics> firmwareLoadMetrics() {
+        ensureOpen();
+        return Optional.ofNullable(firmwareLoadMetrics);
+    }
+
+    public synchronized Optional<FirmwareInstallMetrics> firmwareInstallMetrics() {
+        ensureOpen();
+        return Optional.ofNullable(firmwareInstallMetrics);
+    }
+
+    /** Snapshot of flash reads timed by the explicit benchmark-only switch. */
+    public synchronized FirmwareFlashTimingSnapshot firmwareFlashTimingSnapshot() {
+        ensureOpen();
+        FirmwareFlashDevice.AccessTimingSnapshot code = firmwareCode == null
+                ? new FirmwareFlashDevice.AccessTimingSnapshot(0L, 0L)
+                : firmwareCode.accessTimingSnapshot();
+        FirmwareFlashDevice.AccessTimingSnapshot variables = firmwareVariables == null
+                ? new FirmwareFlashDevice.AccessTimingSnapshot(0L, 0L)
+                : firmwareVariables.accessTimingSnapshot();
+        return new FirmwareFlashTimingSnapshot(
+                code.timedReads(), code.readNanos(),
+                variables.timedReads(), variables.readNanos());
+    }
+
+    /** Stops or resumes benchmark-only timers without changing flash behavior. */
+    public synchronized void setFirmwareFlashReadTimingEnabled(boolean enabled) {
+        ensureOpen();
+        if (firmwareCode != null) {
+            firmwareCode.setReadTimingEnabled(enabled);
+        }
+        if (firmwareVariables != null) {
+            firmwareVariables.setReadTimingEnabled(enabled);
+        }
     }
 
     public synchronized boolean hasFirmwareInstalled() {
