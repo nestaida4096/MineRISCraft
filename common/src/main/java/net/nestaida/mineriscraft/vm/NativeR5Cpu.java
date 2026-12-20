@@ -37,6 +37,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private volatile NativeRv64Dbt dbt;
     private boolean nativeUnavailable;
     private boolean invalidateBeforeNextRun;
+    private boolean nativeFallbackNeedsSingleStep;
     private volatile boolean nativeExecutionActive;
     private long lastCycleLimit = Long.MIN_VALUE;
     private boolean externalWritesCoherent;
@@ -58,6 +59,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     @Override
     protected synchronized boolean tryStepNative() {
+        nativeFallbackNeedsSingleStep = false;
         nativeHookCount++;
         if (hasNativeExecutionBreakpoints()) {
             lastFallbackReason = "BREAKPOINT_PRESENT";
@@ -151,6 +153,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         minstret += executed;
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.COLD_REGION) {
+            nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_COLD_REGION";
             interpreterFallbackCount++;
             // This is a deliberate temporary interpreter path, not stale code.
@@ -159,6 +162,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.GUEST_EXCEPTION) {
+            nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_GUEST_EXCEPTION";
             interpreterFallbackCount++;
             // Do not synthesize traps here. Re-execute the faulting instruction through Sedna,
@@ -173,6 +177,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED) {
+            nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_INTERPRETER_REQUIRED";
             interpreterFallbackCount++;
             // This is a deliberate instruction handoff, not a code mutation.
@@ -197,6 +202,13 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         interpreterFallbackCount++;
         invalidateBeforeNextRun = true;
         return false;
+    }
+
+    @Override
+    protected synchronized boolean shouldInterpretSingleStepAfterNativeFallback() {
+        final boolean singleStep = nativeFallbackNeedsSingleStep;
+        nativeFallbackNeedsSingleStep = false;
+        return singleStep;
     }
 
     private boolean ensureNativeEngine() {
