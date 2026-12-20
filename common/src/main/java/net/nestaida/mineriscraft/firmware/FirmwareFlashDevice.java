@@ -56,18 +56,26 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     private long lastWriteOffset = -1L;
     private long lastWriteValue;
     private int lastWriteSizeLog2 = -1;
+    private boolean readTimingEnabled;
+    private long timedReadCount;
+    private long timedReadNanos;
 
     public FirmwareFlashDevice(byte[] image, boolean readOnly) {
         this(ByteBuffer.wrap(Objects.requireNonNull(image, "image")), readOnly);
     }
 
     public FirmwareFlashDevice(ByteBuffer image, boolean readOnly) {
+        this(image, readOnly, false);
+    }
+
+    public FirmwareFlashDevice(ByteBuffer image, boolean readOnly, boolean measureReadTiming) {
         Objects.requireNonNull(image, "image");
         if (image.remaining() != IMAGE_SIZE) {
             throw new IllegalArgumentException("RISC-V virt flash images must be exactly 32 MiB.");
         }
         this.data = image.slice().order(ByteOrder.LITTLE_ENDIAN);
         this.readOnly = readOnly;
+        this.readTimingEnabled = measureReadTiming;
     }
 
     @Override
@@ -88,26 +96,35 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
 
     @Override
     public synchronized long load(int offset, int sizeLog2) {
-        readCount++;
-        lastReadOffset = offset;
-        lastReadSizeLog2 = sizeLog2;
-        if (!isValidRange(offset, sizeLog2)) {
-            lastReadValue = 0L;
-            return 0L;
-        }
+        boolean measure = readTimingEnabled;
+        long started = measure ? System.nanoTime() : 0L;
+        try {
+            readCount++;
+            lastReadOffset = offset;
+            lastReadSizeLog2 = sizeLog2;
+            if (!isValidRange(offset, sizeLog2)) {
+                lastReadValue = 0L;
+                return 0L;
+            }
 
-        long value;
-        if (!readOnly && statusReadMode) {
-            value = replicatedStatus(sizeLog2);
-        } else if (!readOnly && deviceIdReadMode) {
-            value = readDeviceId(offset, sizeLog2);
-        } else if (!readOnly && cfiQueryMode) {
-            value = readCfiQuery(offset, sizeLog2);
-        } else {
-            value = readArray(offset, sizeLog2);
+            long value;
+            if (!readOnly && statusReadMode) {
+                value = replicatedStatus(sizeLog2);
+            } else if (!readOnly && deviceIdReadMode) {
+                value = readDeviceId(offset, sizeLog2);
+            } else if (!readOnly && cfiQueryMode) {
+                value = readCfiQuery(offset, sizeLog2);
+            } else {
+                value = readArray(offset, sizeLog2);
+            }
+            lastReadValue = value;
+            return value;
+        } finally {
+            if (measure) {
+                timedReadCount++;
+                timedReadNanos += System.nanoTime() - started;
+            }
         }
-        lastReadValue = value;
-        return value;
     }
 
     @Override
@@ -418,6 +435,18 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
                 lastWriteOffset, lastWriteSizeLog2, lastWriteValue, readOnly,
                 statusRegister, pendingOperation.name(), bufferTargetOffset,
                 bufferWordCount, bufferWordsWritten);
+    }
+
+    /** Enables or disables benchmark-only timing around subsequent flash reads. */
+    public synchronized void setReadTimingEnabled(boolean enabled) {
+        readTimingEnabled = enabled;
+    }
+
+    public synchronized AccessTimingSnapshot accessTimingSnapshot() {
+        return new AccessTimingSnapshot(timedReadCount, timedReadNanos);
+    }
+
+    public record AccessTimingSnapshot(long timedReads, long readNanos) {
     }
 
     public record AccessSnapshot(long reads, long writeAttempts, long writes,
