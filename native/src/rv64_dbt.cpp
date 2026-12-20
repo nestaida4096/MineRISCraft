@@ -1680,8 +1680,8 @@ struct Rv64Dbt::Impl {
                     // 16550A UART window may use the host callback. The callback calls
                     // the same MemoryMap.load/store implementation as Sedna, preserving
                     // FIFO, LSR clear-on-read, interrupt, and transmit semantics.
-                    llvm::Value* mmio_context = nullptr;
-                    llvm::Value* mmio_callback = nullptr;
+                    llvm::Value* mmio_context = llvm::ConstantPointerNull::get(pointer);
+                    llvm::Value* mmio_callback = llvm::ConstantPointerNull::get(pointer);
                     llvm::Value* valid_uart_mmio = llvm::ConstantInt::getFalse(context);
                     if (width == 1U) {
                         auto* uart_at_or_above_base = builder.CreateICmpUGE(
