@@ -52,6 +52,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private final PhysicalMemory ram;
     private final R5Board board;
     private final int vcpuCount;
+    private final Object sharedRamExecutionLock = new Object();
     private final UART16550A uart;
     private VirtIOBlockDevice virtioBlock;
     private VirtIONetworkDevice virtioNetwork;
@@ -120,7 +121,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
                 vcpuCount,
                 nativeDbtOverride,
                 NativeRuntimeLoader.isBundledRuntimeAvailable());
-        ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpus());
+        ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpus(), sharedRamExecutionLock);
         uart = new UART16550A();
 
         if (!board.addDevice(RAM_BASE, ram)) {
@@ -496,7 +497,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         // Sedna distributes the aggregate cycle budget across the harts,
         // preventing vCPU count from multiplying the server-wide instruction quota.
         long boardStepStarted = System.nanoTime();
-        board.stepHarts(maximumInstructions);
+        synchronized (sharedRamExecutionLock) {
+            board.stepHarts(maximumInstructions);
+        }
         long boardStepElapsed = Math.max(0L, System.nanoTime() - boardStepStarted);
 
         long retired = Math.max(0L, instructionsRetiredUnsafe() - before);
