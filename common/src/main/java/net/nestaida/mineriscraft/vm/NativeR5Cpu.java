@@ -20,13 +20,14 @@ import java.util.Objects;
  */
 public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoCloseable {
     static final long RAM_BASE = 0x80000000L;
-    // Bound JNI occupancy and stop/interrupt latency independently of Sedna's
-    // larger scheduler window. Cold regions are interpreted until they become hot,
-    // so this batch bound now applies to execution rather than synchronous JIT builds.
+    // Amortize JNI/state handoff overhead while remaining inside Sedna's scheduler window.
+    // Generated code still checks both the instruction budget and stop request at every
+    // guest-instruction boundary, so a larger batch does not defer interrupt observation.
+    // Cold regions are interpreted until hot; this limit bounds native execution, not JIT builds.
     private static final long MAX_NATIVE_BATCH = nativeBatchLimit();
 
     private static long nativeBatchLimit() {
-        final long configured = Long.getLong("mineriscraft.nativeBatch", 4_096L);
+        final long configured = Long.getLong("mineriscraft.nativeBatch", 65_536L);
         if (configured <= 0 || configured > 1_048_576L) {
             throw new IllegalArgumentException("mineriscraft.nativeBatch must be in 1..1048576");
         }
