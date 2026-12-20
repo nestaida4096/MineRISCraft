@@ -1169,7 +1169,7 @@ struct Rv64Dbt::Impl {
             }
             if (trace_regions) {
                 std::fprintf(stderr,
-                        "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\\n",
+                        "[rv64-dbt] region-hit id=%llu pc=0x%016llx blocks=%zu cached=%zu\n",
                         static_cast<unsigned long long>(candidate->id),
                         static_cast<unsigned long long>(pc),
                         candidate->block_starts.size(), regions.size());
