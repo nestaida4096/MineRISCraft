@@ -248,6 +248,10 @@ int main() try {
     // Restore the arithmetic program after the LR/SC fixture overwrote RAM.
     // This is an external guest-memory update, so invalidate translations as well.
     dbt.invalidate_all();
+    // The RAM contents are being replaced at the same guest addresses. Drop the
+    // original DBT instance's translations before executing the new program;
+    // changing the backing vector alone does not invalidate compiled code.
+    dbt.invalidate_all();
     std::fill(ram.begin(),ram.end(),0);
     emit(ram,0,0x00500093U);  // ADDI x1,x0,5
     emit(ram,4,0x00700113U);  // ADDI x2,x0,7
