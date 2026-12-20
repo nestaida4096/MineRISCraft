@@ -142,9 +142,6 @@ jobs:
     timeout-minutes: 90
     env:
       MINE_RV64_DBT_CODEGEN_OPT_LEVEL: ${{ inputs.codegen_opt_level }}
-      MINE_RV64_DBT_TIMING: "1"
-      MINE_RV64_DBT_TIMING_INTERVAL: "64"
-      JAVA_TOOL_OPTIONS: "-Dmineriscraft.nativeDbt.lockDiagnostics=true"
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4
@@ -364,7 +361,7 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          ctest --test-dir native/build -C Release --output-on-failure --verbose
+          ctest --test-dir native/build -C Release --output-on-failure
 
       - name: Run CTest (Windows)
         if: runner.os == 'Windows'
@@ -437,7 +434,7 @@ jobs:
           $log = "native-tuning-benchmarks.log"
           Remove-Item $log -ErrorAction SilentlyContinue
           $env:MINE_RV64_DBT_TIMING = "1"
-          $env:MINE_RV64_DBT_TIMING_INTERVAL = "1"
+          $env:MINE_RV64_DBT_TIMING_INTERVAL = "256"
           foreach ($opt in @("O1", "O2")) {
             foreach ($blocks in @(1, 4, 16)) {
               foreach ($capacity in @(1, 16)) {
@@ -476,7 +473,7 @@ jobs:
           test -x "$benchmark"
           : > native-tuning-benchmarks.log
           export MINE_RV64_DBT_TIMING=1
-          export MINE_RV64_DBT_TIMING_INTERVAL=1
+          export MINE_RV64_DBT_TIMING_INTERVAL=256
           for opt in O1 O2; do
             for blocks in 1 4 16; do
               for capacity in 1 16; do

@@ -35,6 +35,8 @@ public final class VmExecutionWorker implements AutoCloseable {
     private static final long MAX_INSTRUCTIONS_PER_SLICE = 1_000_000L;
     private static final long IDLE_POLL_DELAY_NANOS = 1_000_000L;
     private static final long DIAGNOSTIC_INTERVAL_NANOS = 5_000_000_000L;
+    private static final boolean VERBOSE_DIAGNOSTICS =
+            Boolean.getBoolean("mineriscraft.vm.diagnostics.verbose");
     private static final long AUDIO_INTERVAL_NANOS = 10_000_000L;
     private static final long FRAME_INTERVAL_NANOS = 100_000_000L;
     private static final long FIRMWARE_SAVE_INTERVAL_NANOS = 60_000_000_000L;
@@ -271,7 +273,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                 lastNativeRetired.put(handle.id(), nativeMetrics.nativeInstructionsRetired());
                 lastNativeFallbacks.put(handle.id(), nativeMetrics.interpreterFallbackCount());
 
-                MineRISCraft.LOGGER.info(
+                if (VERBOSE_DIAGNOSTICS) {
+                    MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta={}, " +
                                 "mips={}, execMips={}, sampleMs={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
                                 "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, disasm={}, " +
@@ -341,6 +344,22 @@ public final class VmExecutionWorker implements AutoCloseable {
                         nativeMetrics.lastFaultCause(),
                         manager.maxInstructionsPerInterval(), manager.remainingInstructionBudget(),
                         gcCollectionMillis, slices);
+                } else {
+                    MineRISCraft.LOGGER.info(
+                            "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta={}, "
+                                    + "mips={}, execMips={}, sampleMs={}, batches={}, execMs={}, "
+                                    + "nativeEngine={}, nativeRunsDelta={}, nativeRetiredDelta={}, "
+                                    + "nativeFallbackDelta={}, nativeLastExit={}, nativeLastFallbackReason={}, "
+                                    + "instructionBudgetRemaining={}, gcCollectionMs={}, slices={}",
+                            handle.id(), Long.toUnsignedString(info.programCounter(), 16),
+                            info.instructionsRetired(), delta, measuredMips, executionMips,
+                            sampleElapsedNanos / 1_000_000.0, info.executionMetrics().batches(),
+                            info.executionMetrics().totalNanos() / 1_000_000.0,
+                            nativeMetrics.engineAvailable(), nativeRunDelta, nativeRetiredDelta,
+                            nativeFallbackDelta, nativeMetrics.lastExitReason(),
+                            nativeMetrics.lastFallbackReason(), manager.remainingInstructionBudget(),
+                            gcCollectionMillis, slices);
+                }
             });
         }
         lastRetiredInstructions.keySet().removeIf(id -> manager.getHandle(id).isEmpty());

@@ -397,7 +397,7 @@ tasks.register("testNativeDbtLockDiagnostics", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "net.nestaida.mineriscraft.vm.NativeDbtLockDiagnosticsSmoke"
     environment "MINE_RV64_DBT_TIMING", "1"
-    environment "MINE_RV64_DBT_TIMING_INTERVAL", "1"
+    environment "MINE_RV64_DBT_TIMING_INTERVAL", "4096"
     jvmArgs "-Dmineriscraft.nativeDbt=true",
             "-Dmineriscraft.nativeDbt.lockDiagnostics=true",
             "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativePackagingDirectory.absolutePath}"
