@@ -1238,6 +1238,8 @@ struct Rv64Dbt::Impl {
             if ((ins & 0x7fU) == 0x73U && ins != 0x00100073U) {
                 block.interpreter_required = true;
                 block.fault_pc = pc;
+                block.fault_value = 0;
+                block.fault_instruction = ins;
                 break;
             }
             if(!valid_encoding(ins)) {
