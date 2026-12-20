@@ -118,8 +118,14 @@ final class CoherentPhysicalMemory extends PhysicalMemory {
             try {
                 write.run();
             } finally {
+                final long guestAddress =
+                        NativeR5Cpu.RAM_BASE + Integer.toUnsignedLong(offset);
                 for (final R5CPU cpu : cpus) {
-                    cpu.invalidateReservation();
+                    if (cpu instanceof li.cil.sedna.riscv.R5CPUBase base) {
+                        base.invalidateReservation(guestAddress, size);
+                    } else {
+                        cpu.invalidateReservation();
+                    }
                 }
             }
         }
