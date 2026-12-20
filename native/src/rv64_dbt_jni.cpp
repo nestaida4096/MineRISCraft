@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <cstdint>
 
 namespace {
 constexpr jsize kRegisterCount = 32;
@@ -65,6 +66,117 @@ bool read_state(JNIEnv* env, jlongArray values, mcrv64_cpu_state& state) {
     return true;
 }
 
+struct JavaMmioContext {
+    JNIEnv* env{};
+    jobject target{};
+    jmethodID load_method{};
+    jmethodID store_method{};
+    jclass memory_access_exception_class{};
+    jthrowable deferred_exception{};
+};
+
+bool prepare_mmio_context(JNIEnv* env, jobject target, JavaMmioContext& context) {
+    context.env = env;
+    context.target = target;
+    jclass callback_class = env->GetObjectClass(target);
+    if (!callback_class) return false;
+    context.load_method = env->GetMethodID(callback_class, "nativeMmioLoad", "(JI)J");
+    if (!context.load_method) {
+        env->DeleteLocalRef(callback_class);
+        return false;
+    }
+    context.store_method = env->GetMethodID(callback_class, "nativeMmioStore", "(JJI)V");
+    env->DeleteLocalRef(callback_class);
+    if (!context.store_method) return false;
+    context.memory_access_exception_class =
+            env->FindClass("li/cil/sedna/api/memory/MemoryAccessException");
+    return context.memory_access_exception_class != nullptr;
+}
+
+bool capture_mmio_exception(JavaMmioContext& context) {
+    JNIEnv* env = context.env;
+    jthrowable exception = env->ExceptionOccurred();
+    env->ExceptionClear();
+    if (exception && context.memory_access_exception_class
+            && env->IsInstanceOf(exception, context.memory_access_exception_class)) {
+        env->DeleteLocalRef(exception);
+        return false; // Let Sedna re-execute the access and deliver its architectural fault.
+    }
+    context.deferred_exception = exception;
+    return false;
+}
+
+int java_mmio_load(void* opaque, std::uint64_t address,
+        std::uint32_t size_log2, std::uint64_t* value) {
+    auto& context = *static_cast<JavaMmioContext*>(opaque);
+    if (!context.env || !context.target || !context.load_method
+            || !value || context.deferred_exception || context.env->ExceptionCheck()) {
+        return 0;
+    }
+    const jlong result = context.env->CallLongMethod(context.target, context.load_method,
+            static_cast<jlong>(address), static_cast<jint>(size_log2));
+    if (context.env->ExceptionCheck()) {
+        capture_mmio_exception(context);
+        return 0;
+    }
+    *value = static_cast<std::uint64_t>(result);
+    return 1;
+}
+
+int java_mmio_store(void* opaque, std::uint64_t address,
+        std::uint64_t value, std::uint32_t size_log2) {
+    auto& context = *static_cast<JavaMmioContext*>(opaque);
+    if (!context.env || !context.target || !context.store_method
+            || context.deferred_exception || context.env->ExceptionCheck()) {
+        return 0;
+    }
+    context.env->CallVoidMethod(context.target, context.store_method,
+            static_cast<jlong>(address), static_cast<jlong>(value),
+            static_cast<jint>(size_log2));
+    if (context.env->ExceptionCheck()) {
+        capture_mmio_exception(context);
+        return 0;
+    }
+    return 1;
+}
+
+int run_dbt(JNIEnv* env, jlong handle, jobject mmio_target, jlongArray values,
+        mcrv64_cpu_state& state, jlong instruction_budget, jboolean scheduler_block,
+        std::uint64_t& executed, char* error, std::size_t error_capacity) {
+    JavaMmioContext context{};
+    mcrv64_mmio_callbacks callbacks{};
+    const mcrv64_mmio_callbacks* callback_pointer = nullptr;
+    if (mmio_target) {
+        if (!prepare_mmio_context(env, mmio_target, context)) {
+            if (context.memory_access_exception_class) {
+                env->DeleteLocalRef(context.memory_access_exception_class);
+            }
+            return -1;
+        }
+        callbacks = {&context, java_mmio_load, java_mmio_store};
+        callback_pointer = &callbacks;
+    }
+
+    const int result = mcrv64_dbt_run_with_mmio(reinterpret_cast<mcrv64_dbt*>(handle),
+            &state, static_cast<std::uint64_t>(instruction_budget), callback_pointer,
+            scheduler_block ? 1 : 0, &executed, error, error_capacity);
+    if (result == 0 && !write_state(env, values, state)) {
+        if (context.deferred_exception) env->DeleteLocalRef(context.deferred_exception);
+        if (context.memory_access_exception_class) env->DeleteLocalRef(context.memory_access_exception_class);
+        return -1;
+    }
+    if (context.deferred_exception) {
+        if (!env->ExceptionCheck()) {
+            env->Throw(context.deferred_exception);
+        }
+        env->DeleteLocalRef(context.deferred_exception);
+    }
+    if (context.memory_access_exception_class) {
+        env->DeleteLocalRef(context.memory_access_exception_class);
+    }
+    return result;
+}
+
 bool write_state(JNIEnv* env, jlongArray values, const mcrv64_cpu_state& state) {
     jlong* data = env->GetLongArrayElements(values, nullptr);
     if (!data) return false;
@@ -104,7 +216,8 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeDestroy(JNIEnv*, jclass, j
 JNIEXPORT jlong JNICALL
 Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
         JNIEnv* env, jclass, jlong handle, jlongArray values, jobject ram_buffer,
-        jlong ram_base, jlong instruction_budget, jboolean scheduler_block) {
+        jlong ram_base, jlong instruction_budget, jboolean scheduler_block,
+        jobject mmio_target) {
     if (!handle || !ram_buffer || instruction_budget < 0) {
         throw_java(env, "java/lang/IllegalArgumentException", "invalid DBT handle, RAM buffer, or instruction budget");
         return 0;
@@ -128,24 +241,23 @@ Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRun(
 
     std::uint64_t executed = 0;
     char error[256]{};
-    const int result = scheduler_block
-            ? mcrv64_dbt_run_scheduler_block(reinterpret_cast<mcrv64_dbt*>(handle), &state,
-                    static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error))
-            : mcrv64_dbt_run(reinterpret_cast<mcrv64_dbt*>(handle), &state,
-                    static_cast<std::uint64_t>(instruction_budget), &executed, error, sizeof(error));
+    const int result = run_dbt(env, handle, mmio_target, values, state,
+            instruction_budget, scheduler_block, executed, error, sizeof(error));
     if (result != 0) {
-        throw_java(env, "java/lang/IllegalStateException",
-                error[0] ? error : "native RV64 DBT execution failed");
+        if (!env->ExceptionCheck()) {
+            throw_java(env, "java/lang/IllegalStateException",
+                    error[0] ? error : "native RV64 DBT execution failed");
+        }
         return 0;
     }
-    if (!write_state(env, values, state)) return 0;
     return static_cast<jlong>(executed);
 }
 
 JNIEXPORT jlong JNICALL
 Java_net_nestaida_mineriscraft_vm_NativeRv64Dbt_nativeRunAddress(
         JNIEnv* env, jclass, jlong handle, jlongArray values, jlong ram_address,
-        jlong ram_size, jlong ram_base, jlong instruction_budget, jboolean scheduler_block) {
+        jlong ram_size, jlong ram_base, jlong instruction_budget, jboolean scheduler_block,
+        jobject mmio_target) {
     if (!handle || ram_address == 0 || ram_size <= 0 || instruction_budget < 0) {
         throw_java(env, "java/lang/IllegalArgumentException",
                 "invalid DBT handle, native RAM address, RAM size, or instruction budget");

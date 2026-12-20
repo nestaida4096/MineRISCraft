@@ -44,6 +44,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private final long ramAddress;
     private final long ramSize;
     private final long ramBase;
+    private final Object mmioCallbackTarget;
     private final long[] state = new long[STATE_LENGTH];
     private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
     private final AtomicLong activeNativeRunStartedAtNanos = new AtomicLong();
@@ -51,6 +52,10 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private volatile long handle;
 
     public NativeRv64Dbt(ByteBuffer guestRam, long guestRamBase) {
+        this(guestRam, guestRamBase, null);
+    }
+
+    public NativeRv64Dbt(ByteBuffer guestRam, long guestRamBase, Object mmioCallbackTarget) {
         Objects.requireNonNull(guestRam, "guestRam");
         if (!guestRam.isDirect() || guestRam.isReadOnly() || !guestRam.hasRemaining()) {
             throw new IllegalArgumentException("Guest RAM must be a non-empty, writable direct ByteBuffer.");
@@ -60,6 +65,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
         this.ramAddress = 0;
         this.ramSize = this.ram.capacity();
         this.ramBase = guestRamBase;
+        this.mmioCallbackTarget = mmioCallbackTarget;
         validateGuestRange(guestRamBase, ramSize);
         long created = nativeCreate();
         if (created == 0) {
@@ -74,6 +80,10 @@ public final class NativeRv64Dbt implements AutoCloseable {
      * or unmapping the memory.
      */
     public NativeRv64Dbt(PhysicalMemory guestRam, long guestRamBase) {
+        this(guestRam, guestRamBase, null);
+    }
+
+    public NativeRv64Dbt(PhysicalMemory guestRam, long guestRamBase, Object mmioCallbackTarget) {
         Objects.requireNonNull(guestRam, "guestRam");
         long address = guestRam.getHostAddress();
         int size = guestRam.getLength();
@@ -85,6 +95,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
         this.ramAddress = address;
         this.ramSize = size;
         this.ramBase = guestRamBase;
+        this.mmioCallbackTarget = mmioCallbackTarget;
         validateGuestRange(guestRamBase, ramSize);
         long created = nativeCreate();
         if (created == 0) {
@@ -127,7 +138,7 @@ public final class NativeRv64Dbt implements AutoCloseable {
         }
         try {
             if (ram != null) {
-                return nativeRun(handle, state, ram, ramBase, instructionBudget, schedulerBlock);
+                return nativeRun(handle, state, ram, ramBase, instructionBudget, schedulerBlock, mmioCallbackTarget);
             }
             return nativeRunAddress(handle, state, ramAddress, ramSize, ramBase,
                     instructionBudget, schedulerBlock);
@@ -303,9 +314,11 @@ public final class NativeRv64Dbt implements AutoCloseable {
     private static native long nativeCreate();
     private static native void nativeDestroy(long handle);
     private static native long nativeRun(long handle, long[] state, ByteBuffer ram,
-                                         long ramBase, long instructionBudget, boolean schedulerBlock);
+                                         long ramBase, long instructionBudget, boolean schedulerBlock,
+                                         Object mmioCallbackTarget);
     private static native long nativeRunAddress(long handle, long[] state, long ramAddress,
-                                                 long ramSize, long ramBase, long instructionBudget, boolean schedulerBlock);
+                                                 long ramSize, long ramBase, long instructionBudget,
+                                                 boolean schedulerBlock, Object mmioCallbackTarget);
     private static native void nativeRequestStop(long handle);
     private static native void nativeClearStop(long handle);
     private static native void nativeInvalidateRange(long handle, long address, long size);

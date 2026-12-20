@@ -3,6 +3,7 @@ package net.nestaida.mineriscraft.vm;
 import li.cil.sedna.api.device.PhysicalMemory;
 import li.cil.sedna.api.memory.MappedMemoryRange;
 import li.cil.sedna.api.memory.MemoryMap;
+import li.cil.sedna.api.memory.MemoryAccessException;
 import li.cil.sedna.riscv.R5CPUWithNativeExecution;
 import net.nestaida.mineriscraft.MineRISCraft;
 
@@ -179,19 +180,18 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             return false;
         }
 
-        if (executed != 0) {
-            return true;
-        }
-
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED) {
             nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_INTERPRETER_REQUIRED";
             interpreterFallbackCount++;
-            // This is a deliberate instruction handoff, not a code mutation.
-            // decode_at excludes the unsupported SYSTEM instruction from native
-            // regions; Sedna executes it at this PC and valid compiled regions
-            // remain coherent. Do not flush every translation on CSR/MRET/SRET.
+            // A translated region may retire earlier instructions before reaching
+            // a host-owned MMIO operation. Retire that prefix, then let Sedna execute
+            // exactly the still-pending access before Native resumes.
             return false;
+        }
+
+        if (executed != 0) {
+            return true;
         }
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
@@ -240,7 +240,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         }
 
         try {
-            dbt = new NativeRv64Dbt(ram, RAM_BASE);
+            dbt = new NativeRv64Dbt(ram, RAM_BASE, this);
             return true;
         } catch (final LinkageError | IllegalArgumentException | IllegalStateException
                        | SecurityException error) {
@@ -250,6 +250,18 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             MineRISCraft.LOGGER.error("Native DBT JNI initialization failed; this VM will continue with Sedna Interpreter.", error);
             return false;
         }
+    }
+
+    // Called synchronously by JNI-generated MMIO bridges on the current CPU thread.
+    // Use the same physical MemoryMap path as Sedna so UART register side effects remain exact.
+    private long nativeMmioLoad(final long address, final int sizeLog2)
+            throws MemoryAccessException {
+        return physicalMemory.load(address, sizeLog2);
+    }
+
+    private void nativeMmioStore(final long address, final long value, final int sizeLog2)
+            throws MemoryAccessException {
+        physicalMemory.store(address, value, sizeLog2);
     }
 
     @Override

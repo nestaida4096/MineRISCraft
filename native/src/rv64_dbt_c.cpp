@@ -268,6 +268,9 @@ int run_common(mcrv64_dbt* dbt, mcrv64_cpu_state* state,
     } catch (...) {
         *executed = dbt->active_state.retired - starting_retired;
         copy_out(dbt->active_state, *state);
+        dbt->active_state.mmio_context = nullptr;
+        dbt->active_state.mmio_load = nullptr;
+        dbt->active_state.mmio_store = nullptr;
         dbt->pending_stop.store(false, std::memory_order_release);
         dbt->active.store(nullptr, std::memory_order_release);
         write_error(error_message, error_capacity, "unknown native DBT failure");
