@@ -439,6 +439,27 @@ int main() try {
                 &&range_dbt.cached_region_count()==1
                 &&range_dbt.region_build_count()==builds_before_hint_rebuild+1,
                 "range invalidation clears the last-region hint before a new region is compiled");
+
+        // Two compiled regions can contain the same guest block PC. The reverse
+        // index must preserve vector order and remove only the discarded candidate.
+        emit(range_ram,1024,0xe01ff06fU); // JAL x0,-512 -> base+512
+        range_state.pc=base+1024;
+        const auto builds_before_overlap=range_dbt.region_build_count();
+        require(range_dbt.run(range_state,1)==1
+                &&range_dbt.cached_region_count()==2
+                &&range_dbt.region_build_count()==builds_before_overlap+1,
+                "compile a second region which overlaps the surviving block");
+        range_state.pc=base+512;
+        require(range_dbt.run(range_state,1)==1&&range_dbt.cached_region_count()==2,
+                "indexed lookup resolves a block shared by two compiled regions");
+        range_dbt.invalidate_range(base+1024,4);
+        require(range_dbt.cached_region_count()==1&&range_dbt.cached_blocks()==1,
+                "range invalidation removes only the overlapping region candidate");
+        range_state.pc=base+512;
+        require(range_dbt.run(range_state,1)==1
+                &&range_dbt.cached_region_count()==1
+                &&range_dbt.region_build_count()==builds_before_overlap+1,
+                "indexed lookup retains and reuses the non-overlapping region");
     }
     set_environment("MINE_RV64_DBT_TIERED_JIT", "1");
 
