@@ -493,13 +493,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         long startPc = board.getCpu().getDebugInterface().getProgramCounter();
         long before = instructionsRetiredUnsafe();
 
-        // The board time-slices the same cycle allowance across each hart. This
-        // preserves the VM scheduler's aggregate instruction budget instead of
-        // accidentally granting maximumInstructions to every vCPU.
-        final int cyclesPerHart = (int) Math.max(1L,
-                (maximumInstructions + (long) vcpuCount - 1L) / vcpuCount);
+        // Sedna distributes the aggregate cycle budget across the harts,
+        // preventing vCPU count from multiplying the server-wide instruction quota.
         long boardStepStarted = System.nanoTime();
-        board.step(cyclesPerHart);
+        board.stepHarts(maximumInstructions);
         long boardStepElapsed = Math.max(0L, System.nanoTime() - boardStepStarted);
 
         long retired = Math.max(0L, instructionsRetiredUnsafe() - before);
@@ -699,6 +696,22 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         if (index != 0) {
             board.getCpu().getDebugInterface().getGeneralRegisters()[index] = value;
         }
+    }
+
+    public synchronized CPUDebugInterface debugInterface(final int hartId) {
+        ensureOpen();
+        if (hartId < 0 || hartId >= vcpuCount) {
+            throw new IllegalArgumentException("Hart ID is outside the configured vCPU range.");
+        }
+        return board.getCpus().get(hartId).getDebugInterface();
+    }
+
+    public synchronized long programCounter(final int hartId) {
+        return debugInterface(hartId).getProgramCounter();
+    }
+
+    public synchronized long[] generalRegisters(final int hartId) {
+        return debugInterface(hartId).getGeneralRegisters();
     }
 
     public synchronized CPUDebugInterface debugInterface() {
