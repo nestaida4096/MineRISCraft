@@ -102,7 +102,7 @@ jobs:
           test "$(stat -c %s run/firmware/RISCV_VIRT_CODE.fd)" -eq 33554432
           test "$(stat -c %s run/firmware/RISCV_VIRT_VARS.fd)" -eq 33554432
           test -s run/firmware/BUILD-MANIFEST.txt
-          test -s common/src/main/resources/META-INF/mineriscraft-third-party.json
+          test -s common/src/main/resources/META-INF/mineriscraft/third-party.json
           sha256sum run/firmware/fw_jump.bin run/firmware/RISCV_VIRT_CODE.fd run/firmware/RISCV_VIRT_VARS.fd | tee firmware-sha256.txt
 
       - name: Save pinned firmware build cache
