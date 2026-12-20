@@ -54,6 +54,10 @@ O2 did not improve this workload. Keep O1 as the default until a repeatable, wor
 
 Synthetic worker benchmarks have reached higher throughput than the firmware workload, but they are not interchangeable with firmware or desktop measurements. Do not use synthetic results as proof that the per-vCPU target has been met.
 
+### Next single-vCPU optimization comparison
+
+The O2 full-codegen comparison did not improve the firmware workload. The diagnostic workflow now separately compares O3 machine-code generation with O1 IR optimization, and O2 IR optimization with O1 machine-code generation, keeping region size at 16. O1 remains the default until both platforms show a repeatable improvement.
+
 ## Workstreams
 
 ### 1. Single-vCPU Native DBT throughput
@@ -65,19 +69,22 @@ Synthetic worker benchmarks have reached higher throughput than the firmware wor
 
 ### 2. Configurable vCPU allocation and SMP correctness
 
-The current MineRISCraft/Sedna platform is single-hart:
-- Sedna's R5Board currently owns one CPU and publishes one CPU node in its device tree.
-- CLINT already has per-hart state, but the PLIC currently exposes only one hart's M/S interrupt contexts.
-- MineRISCraft's guest resource limits and reservation accounting currently reserve one CPU per guest.
-- Shared-memory LR/SC/AMO behavior and cross-hart reservation invalidation are not yet proven for multiple CPUs. Sedna also documents limitations around memory fences.
+The initial guest-visible multi-hart implementation is now present on the diagnostic branches:
+- Sedna's `R5Board` can construct 1..64 interpreter harts over one shared physical memory map, assigns architectural `mhartid` values, resets all harts, and publishes all CPU nodes and the CPU map in the device tree.
+- CLINT is connected to every hart. PLIC now has an M/S context pair per hart and publishes `interrupts-extended` routes.
+- Interpreter stores invalidate other harts' LR/SC reservations. Shared RAM host/DMA writes are serialized against guest execution batches.
+- MineRISCraft exposes a 1..4 vCPU selection in the VM manager, transports it to the server, and reserves per-VM plus server-wide vCPU capacity.
+- The scheduler distributes one aggregate instruction/cycle budget across harts with rotating remainders. This is a time-sliced interpreter implementation, not parallel host-thread execution.
+- Native DBT remains available for one vCPU. When Native DBT is opted in but a guest requests multiple vCPUs, MineRISCraft explicitly selects the interpreter and logs the reason; Native multi-hart execution is not enabled.
 
-Implement SMP in dependency order:
-1. Add multi-hart CPU ownership, scheduling, reset, and device-tree topology in Sedna.
-2. Add per-hart PLIC contexts and verify CLINT timer/software interrupt routing.
-3. Make reservation accounting and VM creation APIs accept configurable vCPU counts with per-guest and host-wide ceilings.
-4. Establish shared-RAM atomicity and ordering, including cross-hart LR/SC invalidation and Native DBT code/memory coherence.
-5. Add 1/2/4-vCPU guest tests and per-vCPU/aggregate throughput benchmarks on Linux and Windows.
-6. Enable multi-vCPU configurations only after those tests pass. Until then, keep the production default at one vCPU and reject unsupported counts rather than presenting a single-hart guest as SMP.
+The following gaps remain before SMP can be considered production-ready:
+1. Confirm the Sedna multi-hart regression suite on Windows and Linux, including PLIC M/S routing, CLINT MSIP/MTIP, shared RAM, AMO, LR/SC invalidation, reset, DTB topology, and cycle-budget fairness.
+2. Confirm MineRISCraft reservation, UI/network, aggregate instruction-budget and per-hart benchmark tests on both platforms.
+3. Implement true parallel host-thread execution only after shared-memory, atomic, interrupt and device synchronization can be proven under concurrent harts.
+4. Add Native DBT multi-hart code/memory-coherence support before allowing Native execution with more than one vCPU.
+5. Boot real multi-hart firmware and guest operating systems, then validate the 1/2/4-vCPU configurations and desktop responsiveness.
+
+Until those checks pass, multi-vCPU interpreter guests are an experimental diagnostic feature. Do not claim parallel scaling or the per-vCPU MIPS target from the time-sliced benchmark alone.
 
 ## Current status
 
@@ -85,7 +92,10 @@ Implement SMP in dependency order:
 - [x] Native DBT batch increased to 65,536 instructions; stop requests remain checked at guest instruction boundaries.
 - [x] Linux and Windows packaged-runtime smoke tests passed in Run #150.
 - [x] O1/O2 firmware comparison completed in Run #151; O1 retained.
-- [ ] Reach 5,000 MIPS per vCPU on representative sustained workloads.
-- [ ] Implement and validate configurable multi-hart guests, including shared-memory atomicity and interrupt routing.
-- [ ] Validate 1/2/4-vCPU scaling and per-vCPU fairness on Linux and Windows.
+- [ ] Reach 5,000 MIPS per vCPU on representative sustained workloads (10,000 MIPS ideal); current firmware Native DBT is far below target.
+- [x] Add guest-visible 1..4 vCPU selection, vCPU reservation ceilings, and a time-sliced interpreter multi-hart foundation on diagnostic branches (CI validation pending).
+- [x] Add per-hart PLIC/CLINT routing, CPU topology, LR/SC invalidation, and a per-hart 1/2/4-vCPU interpreter benchmark (CI validation pending).
+- [ ] Validate the new multi-hart regression suite and benchmark on Linux and Windows.
+- [ ] Implement parallel host-thread execution with proven shared-memory and device synchronization.
+- [ ] Add Native DBT multi-hart code/memory coherence before enabling Native DBT on multi-vCPU guests.
 - [ ] Boot and validate a responsive desktop guest under load.

@@ -525,7 +525,7 @@ jobs:
         run: |
           Push-Location sedna
           try {
-            .\gradlew.bat generateDecoder test --tests li.cil.sedna.riscv.R5CPUExecutionHookTests jar --no-daemon --stacktrace --console=plain
+            .\gradlew.bat generateDecoder test --tests li.cil.sedna.riscv.R5CPUExecutionHookTests --tests li.cil.sedna.riscv.R5BoardMultiHartTests jar --no-daemon --stacktrace --console=plain
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
 
@@ -534,7 +534,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd sedna && ./gradlew generateDecoder test --tests li.cil.sedna.riscv.R5CPUExecutionHookTests jar --no-daemon --stacktrace --console=plain)
+          (cd sedna && ./gradlew generateDecoder test --tests li.cil.sedna.riscv.R5CPUExecutionHookTests --tests li.cil.sedna.riscv.R5BoardMultiHartTests jar --no-daemon --stacktrace --console=plain)
 
       - name: Verify Sedna fallback without a bundled runtime (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
