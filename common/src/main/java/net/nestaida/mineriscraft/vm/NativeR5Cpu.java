@@ -12,9 +12,9 @@ import java.util.Objects;
  * Sedna CPU adapter that accelerates the supported physical-RAM subset with MineRISCraft's
  * native RV64 DBT when a bundled runtime is available, and falls back to Sedna at precise boundaries.
  *
- * <p>Native execution is restricted to RV64 M-mode with MPRV clear. S/U mode (including Sv39),
- * firmware/MMIO fetches, unsupported instructions and memory accesses outside the contiguous
- * guest RAM region remain on Sedna's interpreter.</p>
+ * <p>Native execution supports RV64 M-mode with MPRV clear and S-mode with SATP.MODE=Bare.
+ * U-mode, translated S-mode (including Sv39), firmware/MMIO fetches, unsupported instructions
+ * and memory accesses outside contiguous guest RAM remain on Sedna's interpreter.</p>
  */
 public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoCloseable {
     static final long RAM_BASE = 0x80000000L;
@@ -68,9 +68,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             return false;
         }
         if (!isNativePhysicalExecutionAllowed()) {
-            // Sedna owns privilege/MPRV and architectural trap semantics. Keep this
-            // fallback explicit: it is a likely reason guest OS workloads do not use DBT.
-            lastFallbackReason = "PHYSICAL_EXECUTION_GATE (privilege_or_MPRV)";
+            // Sedna owns translated S/U accesses and MPRV semantics. S-mode Bare is
+            // accepted by the base gate because its fetch/data addresses are physical.
+            lastFallbackReason = "PHYSICAL_EXECUTION_GATE (privilege_MPRV_or_SATP)";
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
