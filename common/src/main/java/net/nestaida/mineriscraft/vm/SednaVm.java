@@ -108,18 +108,20 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         final String nativeDbtOverride = System.getProperty("mineriscraft.nativeDbt");
         final boolean nativeDbtRequested = nativeDbtOverride != null
                 && Boolean.parseBoolean(nativeDbtOverride);
+        final boolean nativeDbtSelected = nativeDbtRequested && vcpuCount == 1;
         if (nativeDbtRequested && vcpuCount > 1) {
-            throw new IllegalArgumentException(
-                    "Native DBT currently supports one vCPU; use interpreter mode for multi-hart guests.");
+            MineRISCraft.LOGGER.warn(
+                    "Native DBT is single-hart only; using the Sedna interpreter for this {}-vCPU guest.",
+                    vcpuCount);
         }
-        board = nativeDbtRequested
+        board = nativeDbtSelected
                 ? new R5Board(NativeR5Cpu::new)
                 : new R5Board(R5CPU::create, vcpuCount);
         MineRISCraft.LOGGER.info(
-                "MineRISCraft VM CPU selected: mode={}, vcpus={}, nativeDbtOverride={}, bundledRuntime={}",
-                nativeDbtRequested ? "NativeR5Cpu" : "SednaInterpreter",
+                "MineRISCraft VM CPU selected: mode={}, vcpus={}, nativeDbtRequested={}, bundledRuntime={}",
+                nativeDbtSelected ? "NativeR5Cpu" : "SednaInterpreter",
                 vcpuCount,
-                nativeDbtOverride,
+                nativeDbtRequested,
                 NativeRuntimeLoader.isBundledRuntimeAvailable());
         ram = new CoherentPhysicalMemory(Memory.create((int) bytes), board.getCpus(), sharedRamExecutionLock);
         uart = new UART16550A();
