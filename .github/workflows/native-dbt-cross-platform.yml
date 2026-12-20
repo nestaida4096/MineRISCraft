@@ -656,34 +656,34 @@ jobs:
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee firmware-interpreter.log
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native.log
 
-      - name: Compare actual firmware Native DBT hotness and region size (Windows)
+      - name: Compare actual firmware Native DBT codegen optimization and region size (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "--no-daemon", "--console=plain")
-          $env:MINE_RV64_DBT_JIT_COMPILE_THRESHOLD = "4"
+          $env:MINE_RV64_DBT_CODEGEN_OPT_LEVEL = "O2"
           foreach ($blocks in @(16, 64)) {
             $env:MINE_RV64_DBT_REGION_BLOCKS = "$blocks"
-            $log = "firmware-native-hot4-region$blocks.log"
+            $log = "firmware-native-codegen-o2-region$blocks.log"
             gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object $log
-            if ($LASTEXITCODE -ne 0) { throw "Native firmware benchmark failed (hot threshold=4, region blocks=$blocks, exit=$LASTEXITCODE)." }
+            if ($LASTEXITCODE -ne 0) { throw "Native firmware O2 benchmark failed (region blocks=$blocks, exit=$LASTEXITCODE)." }
           }
-          Remove-Item Env:MINE_RV64_DBT_JIT_COMPILE_THRESHOLD -ErrorAction SilentlyContinue
+          Remove-Item Env:MINE_RV64_DBT_CODEGEN_OPT_LEVEL -ErrorAction SilentlyContinue
           Remove-Item Env:MINE_RV64_DBT_REGION_BLOCKS -ErrorAction SilentlyContinue
 
-      - name: Compare actual firmware Native DBT hotness and region size (Linux)
+      - name: Compare actual firmware Native DBT codegen optimization and region size (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
         run: |
           set -euo pipefail
           base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna --no-daemon --console=plain)
-          export MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=4
+          export MINE_RV64_DBT_CODEGEN_OPT_LEVEL=O2
           for blocks in 16 64; do
             export MINE_RV64_DBT_REGION_BLOCKS="$blocks"
-            log="firmware-native-hot4-region$blocks.log"
+            log="firmware-native-codegen-o2-region$blocks.log"
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$log"
           done
-          unset MINE_RV64_DBT_JIT_COMPILE_THRESHOLD MINE_RV64_DBT_REGION_BLOCKS
+          unset MINE_RV64_DBT_CODEGEN_OPT_LEVEL MINE_RV64_DBT_REGION_BLOCKS
 
       - name: Upload staged platform runtime
         if: always() && inputs.run_mode != 'test-only'
