@@ -50,6 +50,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private long peakCachedBlockCount;
     private NativeRv64Dbt.ExitReason lastNativeExitReason = NativeRv64Dbt.ExitReason.NONE;
     private NativeRv64Dbt.GuestException lastNativeGuestException;
+    private NativeRv64Dbt.InterpreterRequired lastInterpreterRequired;
+    private long interpreterRequiredCount;
     private volatile String lastFallbackReason = "NONE";
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
@@ -137,6 +139,12 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             final NativeRv64Dbt.GuestException observedGuestException = dbt.guestException();
             if (observedGuestException != null) {
                 lastNativeGuestException = observedGuestException;
+            }
+            final NativeRv64Dbt.InterpreterRequired observedInterpreterRequired =
+                    dbt.interpreterRequired();
+            if (observedInterpreterRequired != null) {
+                lastInterpreterRequired = observedInterpreterRequired;
+                interpreterRequiredCount++;
             }
         } finally {
             nativeExecutionActive = false;
@@ -354,13 +362,16 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     public synchronized NativeExecutionMetrics executionMetrics() {
         final NativeRv64Dbt engine = dbt;
         final NativeRv64Dbt.GuestException fault = lastNativeGuestException;
+        final NativeRv64Dbt.InterpreterRequired handoff = lastInterpreterRequired;
         return new NativeExecutionMetrics(true, engine != null, nativeHookCount, nativeRunCount,
                 nativeInstructionsRetired, interpreterFallbackCount,
                 externalRamWriteCount, externalRamWriteBytes,
                 engine == null ? 0 : engine.cachedBlockCount(), peakCachedBlockCount,
                 lastNativeExitReason.name(), lastFallbackReason, fault == null ? -1L : fault.pc(),
                 fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause(),
-                fault == null ? -1 : fault.instruction());
+                fault == null ? -1 : fault.instruction(), interpreterRequiredCount,
+                handoff == null ? -1L : handoff.pc(), handoff == null ? -1L : handoff.value(),
+                handoff == null ? -1 : handoff.instruction());
     }
 
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
@@ -369,7 +380,9 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                                          long externalRamWriteCount, long externalRamWriteBytes,
                                          long cachedBlockCount, long peakCachedBlockCount,
                                          String lastExitReason, String lastFallbackReason, long lastFaultPc,
-                                         long lastFaultValue, long lastFaultCause, int lastFaultInstruction) {
+                                         long lastFaultValue, long lastFaultCause, int lastFaultInstruction,
+                                         long interpreterRequiredCount, long lastInterpreterRequiredPc,
+                                         long lastInterpreterRequiredValue, int lastInterpreterRequiredInstruction) {
         public double fallbackRate() {
             return nativeHookCount == 0 ? 0.0
                     : (double) interpreterFallbackCount / (double) nativeHookCount;
