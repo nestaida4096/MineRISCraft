@@ -94,7 +94,11 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                  + "nativeLastFaultValue=0x%016x%n"
                                  + "nativeLastFaultCause=%d%n"
                                  + "nativeLastFaultInstruction=0x%08x%n"
-                                 + "validation=%s%n",
+                                + "interpreterRequiredCount=%d%n"
+                                + "lastInterpreterRequiredPc=0x%016x%n"
+                                + "lastInterpreterRequiredValue=0x%016x%n"
+                                + "lastInterpreterRequiredInstruction=0x%08x%n"
+                                + "validation=%s%n",
                         vm.hasFirmwareInstalled(), firmwareDirectory,
                         beforePc, afterPc, vm.isHalted(),
                         warmupRetired, durationMillis, elapsedNanos, retired,
@@ -104,8 +108,11 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         delta(afterNative.nativeInstructionsRetired(), beforeNative.nativeInstructionsRetired()),
                         delta(afterNative.interpreterFallbackCount(), beforeNative.interpreterFallbackCount()),
                         afterNative.lastExitReason(), afterNative.lastFallbackReason(),
-                         afterNative.lastFaultPc(), afterNative.lastFaultValue(), afterNative.lastFaultCause(),
-                         afterNative.lastFaultInstruction(), validation);
+                        afterNative.lastFaultPc(), afterNative.lastFaultValue(), afterNative.lastFaultCause(),
+                        afterNative.lastFaultInstruction(),
+                        delta(afterNative.interpreterRequiredCount(), beforeNative.interpreterRequiredCount()),
+                        afterNative.lastInterpreterRequiredPc(), afterNative.lastInterpreterRequiredValue(),
+                        afterNative.lastInterpreterRequiredInstruction(), validation);
                 if (!bootProgress || !pcObserved) {
                     SednaVm.ExecutionSnapshot snapshot = vm.executionSnapshot();
                     throw new IllegalStateException("Actual firmware did not make measurable progress: "
