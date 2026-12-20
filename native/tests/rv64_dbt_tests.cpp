@@ -429,6 +429,16 @@ int main() try {
         range_dbt.invalidate_range(base,260);
         require(range_dbt.cached_blocks()==0&&range_dbt.cached_region_count()==0,
                 "one range invalidation safely removes multiple affected regions");
+
+        // The most recently used region above was discarded by range invalidation.
+        // A later lookup must not dereference the cached hint after its owner is freed.
+        emit(range_ram,512,0x0000006fU); // JAL x0,0
+        range_state.pc=base+512;
+        const auto builds_before_hint_rebuild=range_dbt.region_build_count();
+        require(range_dbt.run(range_state,1)==1
+                &&range_dbt.cached_region_count()==1
+                &&range_dbt.region_build_count()==builds_before_hint_rebuild+1,
+                "range invalidation clears the last-region hint before a new region is compiled");
     }
     set_environment("MINE_RV64_DBT_TIERED_JIT", "1");
 
