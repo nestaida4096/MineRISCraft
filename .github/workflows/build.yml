@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: nestaida4096/sedna
-          ref: feature/mineriscraft-cpu-factory-2.1.0
+          ref: feature/multihart-smp-foundation
           path: sedna
 
       - uses: actions/setup-java@v4
