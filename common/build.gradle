@@ -123,8 +123,11 @@ tasks.register("benchmarkVmFirmwareExecutionWorker", JavaExec) {
     def nativeRuntimeDir = providers.gradleProperty("nativeRuntimeDir")
             .map { rootProject.file(it) }
             .getOrElse(rootProject.file("native-dbt-runtimes"))
+    def verboseDiagnostics = providers.gradleProperty("workerBenchmarkVerboseDiagnostics")
+            .map { it.toBoolean() }.getOrElse(false)
     jvmArgs "-Dmineriscraft.nativeDbt=${nativeEnabled}",
-            "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativeRuntimeDir.absolutePath}"
+            "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativeRuntimeDir.absolutePath}",
+            "-Dmineriscraft.vm.diagnostics.verbose=${verboseDiagnostics}"
 }
 
 tasks.register("benchmarkVmTraces", JavaExec) {
