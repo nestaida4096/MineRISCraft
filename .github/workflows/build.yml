@@ -69,7 +69,7 @@ jobs:
           )
           if [[ ${#jars[@]} -ne 2 ]]; then
             echo "::error::Expected one distributable Fabric JAR and one NeoForge JAR."
-            printf '%s\\n' "${jars[@]}"
+            printf '%s\n' "${jars[@]}"
             exit 1
           fi
           for jar_file in "${jars[@]}"; do
@@ -78,7 +78,7 @@ jobs:
               exit 1
             fi
             jar tf "$jar_file" > jar-contents.txt
-            if ! grep -Eq '\\.class$' jar-contents.txt; then
+            if ! grep -Eq '\.class$' jar-contents.txt; then
               echo "::error::No compiled class files found in distributable JAR: $jar_file"
               exit 1
             fi
