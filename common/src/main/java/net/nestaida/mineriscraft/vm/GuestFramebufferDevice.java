@@ -56,13 +56,16 @@ public final class GuestFramebufferDevice implements MemoryMappedDevice {
      * write overlaps the copy, the changed version causes a retry.
      */
     public byte[] snapshot() {
+        // Reuse one destination buffer if an in-flight guest write invalidates
+        // the optimistic copy; retries must not create additional 1.2 MiB arrays.
+        byte[] copy = new byte[LENGTH];
         while (true) {
             long before = writeVersion;
             if ((before & 1L) != 0L) {
                 Thread.onSpinWait();
                 continue;
             }
-            byte[] copy = pixels.clone();
+            System.arraycopy(pixels, 0, copy, 0, LENGTH);
             if (before == writeVersion) return copy;
         }
     }
