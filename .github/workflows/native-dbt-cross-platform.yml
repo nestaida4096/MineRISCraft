@@ -657,7 +657,7 @@ jobs:
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=false" 2>&1 | Tee-Object firmware-interpreter.log
           if ($LASTEXITCODE -ne 0) { throw "Interpreter actual-firmware worker benchmark failed (exit=$LASTEXITCODE)." }
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native.log
