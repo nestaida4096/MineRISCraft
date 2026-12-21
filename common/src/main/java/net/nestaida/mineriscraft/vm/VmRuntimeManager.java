@@ -525,16 +525,21 @@ public final class VmRuntimeManager implements AutoCloseable {
 
     private void persistGuestVariables(RunningGuest guest) throws IOException {
         if (firmwareVariableStore == null) return;
-        byte[] image;
-        try {
-            image = guest.vm().captureFirmwareVariablesImage();
-        } catch (IllegalStateException exception) {
-            if ("Guest VM is closed.".equals(exception.getMessage())) return;
-            throw exception;
-        }
-        if (image.length == FirmwareFlashDevice.IMAGE_SIZE) {
-            firmwareVariableStore.save(
-                    guest.reservation().ownerId(), guest.firmwareProfileName(), image);
+
+        // Serialize snapshot + save per guest. An older periodic checkpoint
+        // must not finish after closeGuest's final checkpoint and overwrite it.
+        synchronized (guest) {
+            byte[] image;
+            try {
+                image = guest.vm().captureFirmwareVariablesImage();
+            } catch (IllegalStateException exception) {
+                if ("Guest VM is closed.".equals(exception.getMessage())) return;
+                throw exception;
+            }
+            if (image.length == FirmwareFlashDevice.IMAGE_SIZE) {
+                firmwareVariableStore.save(
+                        guest.reservation().ownerId(), guest.firmwareProfileName(), image);
+            }
         }
     }
 
