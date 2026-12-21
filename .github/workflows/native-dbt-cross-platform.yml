@@ -6,6 +6,7 @@ on:
       - perf/native-dbt-hqemu-tiered-jit
       - diagnostics/gameplay-mips-headless
       - diagnostics/firmware-load-startup-benchmark
+      - perf/native-register-sync-batching
   workflow_dispatch:
     inputs:
       clean_build:
@@ -142,7 +143,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
-      MINE_RV64_DBT_CODEGEN_OPT_LEVEL: ${{ inputs.codegen_opt_level }}
+      MINE_RV64_DBT_CODEGEN_OPT_LEVEL: ${{ inputs.codegen_opt_level || 'O1' }}
     steps:
       - name: Checkout MineRISCraft
         uses: actions/checkout@v4
@@ -376,7 +377,7 @@ jobs:
         shell: pwsh
         env:
           MINE_RV64_DBT_TIERED_JIT: "1"
-          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
           MINE_RV64_DBT_OPT_LEVEL: "O1"
           MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
@@ -396,7 +397,7 @@ jobs:
         shell: bash -el {0}
         env:
           MINE_RV64_DBT_TIERED_JIT: "1"
-          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
           MINE_RV64_DBT_OPT_LEVEL: "O1"
           MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
@@ -426,7 +427,7 @@ jobs:
         shell: pwsh
         env:
           MINE_RV64_DBT_TIERED_JIT: "0"
-          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
           MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
@@ -465,7 +466,7 @@ jobs:
         shell: bash -el {0}
         env:
           MINE_RV64_DBT_TIERED_JIT: "0"
-          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
           MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
@@ -577,7 +578,7 @@ jobs:
         shell: pwsh
         env:
           MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
-          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           $base = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWarmup=99999840", "-PbenchmarkInstructions=99999840", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
@@ -600,7 +601,7 @@ jobs:
         shell: bash -el {0}
         env:
           MINE_RV64_DBT_TIERED_JIT: ${{ inputs.tiered_jit && '1' || '0' }}
-          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold }}
+          MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
           set -euo pipefail
