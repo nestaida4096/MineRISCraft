@@ -75,8 +75,8 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private VirtIONetworkDevice virtioNetwork;
     private VirtIOKeyboardDevice virtioKeyboard;
     private GuestPointerDevice pointer;
-    private GuestFramebufferDevice framebuffer;
-    private GuestPcmAudioDevice audioDevice;
+    private volatile GuestFramebufferDevice framebuffer;
+    private volatile GuestPcmAudioDevice audioDevice;
     private FirmwareFlashDevice firmwareCode;
     private FirmwareFlashDevice firmwareVariables;
     private RiscVFirmwareBundle.LoadMetrics firmwareLoadMetrics;
@@ -426,14 +426,14 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return audioDevice != null;
     }
 
-    public synchronized int queuedAudioBytes() {
-        ensureOpen();
-        return audioDevice == null ? 0 : audioDevice.queuedBytes();
+    public int queuedAudioBytes() {
+        GuestPcmAudioDevice device = audioDevice;
+        return device == null ? 0 : device.queuedBytes();
     }
 
-    public synchronized byte[] drainAudio(int maximumBytes) {
-        ensureOpen();
-        return audioDevice == null ? new byte[0] : audioDevice.drain(maximumBytes);
+    public byte[] drainAudio(int maximumBytes) {
+        GuestPcmAudioDevice device = audioDevice;
+        return device == null ? new byte[0] : device.drain(maximumBytes);
     }
 
     public synchronized boolean hasFramebufferDevice() {
@@ -441,9 +441,9 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return framebuffer != null;
     }
 
-    public synchronized byte[] captureFramebuffer() {
-        ensureOpen();
-        return framebuffer == null ? new byte[0] : framebuffer.snapshot();
+    public byte[] captureFramebuffer() {
+        GuestFramebufferDevice device = framebuffer;
+        return device == null ? new byte[0] : device.snapshot();
     }
 
     public synchronized boolean hasKeyboardDevice() {

@@ -48,8 +48,13 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final long maximumInstructionsPerSlice;
     private final long startedAtNanos = System.nanoTime();
     private final ScheduledExecutorService executor;
+    private final ExecutorService ioExecutor;
+    private final ExecutorService persistenceExecutor;
     private final ExecutorService framebufferExecutor;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean ioSamplePending = new AtomicBoolean();
+    private final AtomicBoolean diagnosticsPending = new AtomicBoolean();
+    private final AtomicBoolean firmwareSavePending = new AtomicBoolean();
     private final Map<UUID, IoMailbox> mailboxes = new ConcurrentHashMap<>();
     private volatile long nextAudioSampleNanos;
     private volatile long nextSerialSampleNanos;
@@ -89,6 +94,18 @@ public final class VmExecutionWorker implements AutoCloseable {
             return thread;
         };
         executor = Executors.newSingleThreadScheduledExecutor(factory);
+        ioExecutor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "MineRISCraft-VM-IO");
+            thread.setDaemon(true);
+            thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+            return thread;
+        });
+        persistenceExecutor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "MineRISCraft-UEFI-Persistence");
+            thread.setDaemon(true);
+            thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
+            return thread;
+        });
         ThreadFactory framebufferFactory = task -> {
             Thread thread = new Thread(task, "MineRISCraft-Framebuffer");
             thread.setDaemon(true);
@@ -130,22 +147,16 @@ public final class VmExecutionWorker implements AutoCloseable {
             manager.tick(interval, maximumInstructionsPerSlice);
             windowManagerTickNanos.addAndGet(Math.max(0L, System.nanoTime() - tickStarted));
 
-            long ioStarted = System.nanoTime();
-            sampleGuestIo(System.nanoTime());
-            windowGuestIoNanos.addAndGet(Math.max(0L, System.nanoTime() - ioStarted));
+            scheduleGuestIoSample();
 
             long now = System.nanoTime();
             if (now >= nextFirmwareSaveNanos) {
                 nextFirmwareSaveNanos = now + FIRMWARE_SAVE_INTERVAL_NANOS;
-                try {
-                    manager.persistFirmwareVariables();
-                } catch (IOException exception) {
-                    MineRISCraft.LOGGER.error("Could not checkpoint MineRISCraft UEFI variables.", exception);
-                }
+                scheduleFirmwarePersistence();
             }
             if (now >= nextDiagnosticNanos) {
                 nextDiagnosticNanos = now + DIAGNOSTIC_INTERVAL_NANOS;
-                logGuestProgress(now);
+                scheduleDiagnostics(now);
             }
         } catch (RuntimeException exception) {
             MineRISCraft.LOGGER.error("MineRISCraft background VM execution slice failed.", exception);
@@ -156,6 +167,64 @@ public final class VmExecutionWorker implements AutoCloseable {
             lastSliceEndNanos = ended;
         }
         waitForNextInstructionInterval(interval);
+    }
+
+    private void scheduleGuestIoSample() {
+        if (closed.get() || !ioSamplePending.compareAndSet(false, true)) return;
+        try {
+            ioExecutor.execute(() -> {
+                long started = System.nanoTime();
+                try {
+                    sampleGuestIo(System.nanoTime());
+                } catch (RuntimeException exception) {
+                    if (!closed.get()) MineRISCraft.LOGGER.error("MineRISCraft guest-I/O sampling failed.", exception);
+                } finally {
+                    windowGuestIoNanos.addAndGet(Math.max(0L, System.nanoTime() - started));
+                    ioSamplePending.set(false);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            ioSamplePending.set(false);
+            if (!closed.get()) MineRISCraft.LOGGER.warn("Could not queue MineRISCraft guest-I/O sampling.");
+        }
+    }
+
+    private void scheduleDiagnostics(long now) {
+        if (closed.get() || !diagnosticsPending.compareAndSet(false, true)) return;
+        try {
+            ioExecutor.execute(() -> {
+                try {
+                    logGuestProgress(now);
+                } catch (RuntimeException exception) {
+                    if (!closed.get()) MineRISCraft.LOGGER.error("MineRISCraft VM diagnostics failed.", exception);
+                } finally {
+                    diagnosticsPending.set(false);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            diagnosticsPending.set(false);
+            if (!closed.get()) MineRISCraft.LOGGER.warn("Could not queue MineRISCraft VM diagnostics.");
+        }
+    }
+
+    private void scheduleFirmwarePersistence() {
+        if (closed.get() || !firmwareSavePending.compareAndSet(false, true)) return;
+        try {
+            persistenceExecutor.execute(() -> {
+                try {
+                    manager.persistFirmwareVariables();
+                } catch (IOException exception) {
+                    MineRISCraft.LOGGER.error("Could not checkpoint MineRISCraft UEFI variables.", exception);
+                } catch (RuntimeException exception) {
+                    if (!closed.get()) MineRISCraft.LOGGER.error("UEFI variable checkpoint task failed.", exception);
+                } finally {
+                    firmwareSavePending.set(false);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            firmwareSavePending.set(false);
+            if (!closed.get()) MineRISCraft.LOGGER.warn("Could not queue MineRISCraft UEFI variable checkpoint.");
+        }
     }
 
     /**
@@ -601,13 +670,22 @@ public final class VmExecutionWorker implements AutoCloseable {
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
         executor.shutdownNow();
+        ioExecutor.shutdownNow();
         framebufferExecutor.shutdownNow();
+        persistenceExecutor.shutdown();
         try {
             if (!executor.awaitTermination(2L, TimeUnit.SECONDS)) {
                 MineRISCraft.LOGGER.warn("MineRISCraft VM worker did not stop within two seconds.");
             }
+            if (!ioExecutor.awaitTermination(2L, TimeUnit.SECONDS)) {
+                MineRISCraft.LOGGER.warn("MineRISCraft guest-I/O worker did not stop within two seconds.");
+            }
             if (!framebufferExecutor.awaitTermination(2L, TimeUnit.SECONDS)) {
                 MineRISCraft.LOGGER.warn("MineRISCraft framebuffer worker did not stop within two seconds.");
+            }
+            if (!persistenceExecutor.awaitTermination(10L, TimeUnit.SECONDS)) {
+                persistenceExecutor.shutdownNow();
+                MineRISCraft.LOGGER.warn("MineRISCraft UEFI persistence worker did not stop within ten seconds.");
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();

@@ -270,7 +270,7 @@ public final class Iso9660Image implements AutoCloseable {
      * Reads whole ISO sectors into the supplied buffer. The image is read-only.
      * The caller must separately enforce its per-tick byte budget.
      */
-    public synchronized int readBlocks(long firstLba, int blockCount, ByteBuffer destination) throws IOException {
+    public int readBlocks(long firstLba, int blockCount, ByteBuffer destination) throws IOException {
         if (blockCount < 0 || firstLba < 0 || firstLba > sectorCount
                 || blockCount > sectorCount - firstLba) {
             throw new IllegalArgumentException("ISO block range is outside the image.");

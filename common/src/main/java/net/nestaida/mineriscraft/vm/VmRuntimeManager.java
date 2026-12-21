@@ -297,9 +297,8 @@ public final class VmRuntimeManager implements AutoCloseable {
         return true;
     }
 
-    public synchronized Optional<GuestInfo> getGuestInfo(UUID guestId) {
-        ensureOpen();
-        RunningGuest guest = guests.get(guestId);
+    public Optional<GuestInfo> getGuestInfo(UUID guestId) {
+        RunningGuest guest = findGuest(guestId);
         if (guest == null) {
             return Optional.empty();
         }
@@ -324,15 +323,13 @@ public final class VmRuntimeManager implements AutoCloseable {
                 vm.nativeExecutionMetrics()));
     }
 
-    public synchronized Optional<SednaVm.ExecutionSnapshot> getExecutionSnapshot(UUID guestId) {
-        ensureOpen();
-        RunningGuest guest = guests.get(guestId);
+    public Optional<SednaVm.ExecutionSnapshot> getExecutionSnapshot(UUID guestId) {
+        RunningGuest guest = findGuest(guestId);
         return guest == null ? Optional.empty() : Optional.of(guest.vm().executionSnapshot());
     }
 
-    public synchronized int queuedAudioBytes(UUID guestId) {
-        ensureOpen();
-        RunningGuest guest = guests.get(guestId);
+    public int queuedAudioBytes(UUID guestId) {
+        RunningGuest guest = findGuest(guestId);
         return guest == null ? 0 : guest.vm().queuedAudioBytes();
     }
 
@@ -341,15 +338,13 @@ public final class VmRuntimeManager implements AutoCloseable {
         return scheduler.budget().tryConsumeNetworkBytes(amount);
     }
 
-    public synchronized byte[] drainAudio(UUID guestId, int maximumBytes) {
-        ensureOpen();
-        RunningGuest guest = guests.get(guestId);
+    public byte[] drainAudio(UUID guestId, int maximumBytes) {
+        RunningGuest guest = findGuest(guestId);
         return guest == null ? new byte[0] : guest.vm().drainAudio(maximumBytes);
     }
 
-    public synchronized byte[] captureFramebuffer(UUID guestId) {
-        ensureOpen();
-        RunningGuest guest = guests.get(guestId);
+    public byte[] captureFramebuffer(UUID guestId) {
+        RunningGuest guest = findGuest(guestId);
         return guest == null ? new byte[0] : guest.vm().captureFramebuffer();
     }
 
@@ -377,26 +372,25 @@ public final class VmRuntimeManager implements AutoCloseable {
      * Periodic checkpoint of UEFI variables. The worker invokes this from its
      * bounded background thread; images are compressed and atomically replaced.
      */
-    public synchronized void persistFirmwareVariables() throws IOException {
-        ensureOpen();
-        if (firmwareVariableStore == null) {
-            return;
+    public void persistFirmwareVariables() throws IOException {
+        if (firmwareVariableStore == null) return;
+        // Registry snapshot only: flash copy, compression and file I/O run
+        // without holding the manager monitor.
+        List<RunningGuest> snapshot;
+        synchronized (this) {
+            ensureOpen();
+            snapshot = List.copyOf(guests.values());
         }
         IOException failure = null;
-        for (RunningGuest guest : guests.values()) {
+        for (RunningGuest guest : snapshot) {
             try {
                 persistGuestVariables(guest);
             } catch (IOException exception) {
-                if (failure == null) {
-                    failure = exception;
-                } else {
-                    failure.addSuppressed(exception);
-                }
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
             }
         }
-        if (failure != null) {
-            throw failure;
-        }
+        if (failure != null) throw failure;
     }
 
     public synchronized boolean writeSerialInput(UUID guestId, byte[] input) {
@@ -405,9 +399,8 @@ public final class VmRuntimeManager implements AutoCloseable {
         return guest != null && guest.vm().writeSerialInput(input);
     }
 
-    public synchronized byte[] readSerialOutput(UUID guestId, int maximumBytes) {
-        ensureOpen();
-        RunningGuest guest = guests.get(guestId);
+    public byte[] readSerialOutput(UUID guestId, int maximumBytes) {
+        RunningGuest guest = findGuest(guestId);
         return guest == null ? new byte[0] : guest.vm().readSerialOutput(maximumBytes);
     }
 
@@ -473,12 +466,10 @@ public final class VmRuntimeManager implements AutoCloseable {
         synchronized (schedulerLock) {
             result = scheduler.tick(interval, maximumInstructions);
         }
-        synchronized (this) {
-            for (UUID haltedId : result.haltedGuests()) {
-                closeGuest(haltedId);
-            }
-            for (VmExecutionScheduler.GuestFailure failure : result.failures()) {
-                closeGuest(failure.guestId());
+        if (!result.haltedGuests().isEmpty() || !result.failures().isEmpty()) {
+            synchronized (this) {
+                for (UUID haltedId : result.haltedGuests()) closeGuest(haltedId);
+                for (VmExecutionScheduler.GuestFailure failure : result.failures()) closeGuest(failure.guestId());
             }
         }
         return result;
@@ -510,6 +501,11 @@ public final class VmRuntimeManager implements AutoCloseable {
         return reservations.reservedVcpus();
     }
 
+    private synchronized RunningGuest findGuest(UUID guestId) {
+        ensureOpen();
+        return guests.get(guestId);
+    }
+
     private static String normalizeFirmwareProfileName(String profileName) {
         if (profileName == null || !profileName.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) {
             throw new IllegalArgumentException(
@@ -528,10 +524,14 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     private void persistGuestVariables(RunningGuest guest) throws IOException {
-        if (firmwareVariableStore == null || !guest.vm().hasFirmwareInstalled()) {
-            return;
+        if (firmwareVariableStore == null) return;
+        byte[] image;
+        try {
+            image = guest.vm().captureFirmwareVariablesImage();
+        } catch (IllegalStateException exception) {
+            if ("Guest VM is closed.".equals(exception.getMessage())) return;
+            throw exception;
         }
-        byte[] image = guest.vm().captureFirmwareVariablesImage();
         if (image.length == FirmwareFlashDevice.IMAGE_SIZE) {
             firmwareVariableStore.save(
                     guest.reservation().ownerId(), guest.firmwareProfileName(), image);

@@ -18,6 +18,8 @@ public final class GuestFramebufferDevice implements MemoryMappedDevice {
     public static final int LENGTH = STRIDE * HEIGHT;
 
     private final byte[] pixels = new byte[LENGTH];
+    // Odd versions indicate an in-progress guest write; even versions are stable.
+    private volatile long writeVersion;
 
     @Override
     public int getLength() {
@@ -39,13 +41,30 @@ public final class GuestFramebufferDevice implements MemoryMappedDevice {
     public synchronized void store(int offset, long value, int sizeLog2) throws MemoryAccessException {
         int size = 1 << sizeLog2;
         checkRange(offset, size);
-        for (int i = 0; i < size; i++) {
-            pixels[offset + i] = (byte) (value >>> (i * 8));
+        writeVersion++;
+        try {
+            for (int i = 0; i < size; i++) {
+                pixels[offset + i] = (byte) (value >>> (i * 8));
+            }
+        } finally {
+            writeVersion++;
         }
     }
 
-    public synchronized byte[] snapshot() {
-        return pixels.clone();
+    /**
+     * Copies a coherent snapshot without holding the device monitor. If a guest
+     * write overlaps the copy, the changed version causes a retry.
+     */
+    public byte[] snapshot() {
+        while (true) {
+            long before = writeVersion;
+            if ((before & 1L) != 0L) {
+                Thread.onSpinWait();
+                continue;
+            }
+            byte[] copy = pixels.clone();
+            if (before == writeVersion) return copy;
+        }
     }
 
     private static void checkRange(int offset, int size) throws MemoryAccessException {

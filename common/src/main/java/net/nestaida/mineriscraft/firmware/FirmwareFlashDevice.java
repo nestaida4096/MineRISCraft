@@ -6,6 +6,8 @@ import li.cil.sedna.api.device.MemoryMappedDevice;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Memory-mapped Intel P30-compatible CFI flash for the RISC-V virt address map.
@@ -56,9 +58,15 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     private long lastWriteOffset = -1L;
     private long lastWriteValue;
     private int lastWriteSizeLog2 = -1;
-    private boolean readTimingEnabled;
+    private volatile boolean readTimingEnabled;
     private long timedReadCount;
     private long timedReadNanos;
+    private final AtomicLong readOnlyReadCount = new AtomicLong();
+    private final AtomicLong readOnlyLastReadOffset = new AtomicLong(-1L);
+    private final AtomicLong readOnlyLastReadValue = new AtomicLong();
+    private final AtomicInteger readOnlyLastReadSizeLog2 = new AtomicInteger(-1);
+    private final AtomicLong readOnlyTimedReadCount = new AtomicLong();
+    private final AtomicLong readOnlyTimedReadNanos = new AtomicLong();
 
     public FirmwareFlashDevice(byte[] image, boolean readOnly) {
         this(ByteBuffer.wrap(Objects.requireNonNull(image, "image")), readOnly);
@@ -95,38 +103,56 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     }
 
     @Override
-    public synchronized long load(int offset, int sizeLog2) {
-        boolean measure = readTimingEnabled;
-        long started = measure ? System.nanoTime() : 0L;
-        try {
-            readCount++;
-            lastReadOffset = offset;
-            lastReadSizeLog2 = sizeLog2;
-            if (!isValidRange(offset, sizeLog2)) {
-                lastReadValue = 0L;
-                return 0L;
-            }
-
-            long value;
-            if (!readOnly && statusReadMode) {
-                value = replicatedStatus(sizeLog2);
-            } else if (!readOnly && deviceIdReadMode) {
-                value = readDeviceId(offset, sizeLog2);
-            } else if (!readOnly && cfiQueryMode) {
-                value = readCfiQuery(offset, sizeLog2);
-            } else {
-                value = readArray(offset, sizeLog2);
-            }
-            lastReadValue = value;
-            return value;
-        } finally {
-            if (measure) {
-                timedReadCount++;
-                timedReadNanos += System.nanoTime() - started;
+    public long load(int offset, int sizeLog2) {
+        if (readOnly) return loadReadOnly(offset, sizeLog2);
+        synchronized (this) {
+            boolean measure = readTimingEnabled;
+            long started = measure ? System.nanoTime() : 0L;
+            try {
+                readCount++;
+                lastReadOffset = offset;
+                lastReadSizeLog2 = sizeLog2;
+                if (!isValidRange(offset, sizeLog2)) {
+                    lastReadValue = 0L;
+                    return 0L;
+                }
+                long value = statusReadMode ? replicatedStatus(sizeLog2)
+                        : deviceIdReadMode ? readDeviceId(offset, sizeLog2)
+                        : cfiQueryMode ? readCfiQuery(offset, sizeLog2)
+                        : readArray(offset, sizeLog2);
+                lastReadValue = value;
+                return value;
+            } finally {
+                if (measure) {
+                    timedReadCount++;
+                    timedReadNanos += System.nanoTime() - started;
+                }
             }
         }
     }
 
+    /** Immutable EDK2 code flash needs no monitor on its instruction-fetch path. */
+    private long loadReadOnly(int offset, int sizeLog2) {
+        boolean measure = readTimingEnabled;
+        long started = measure ? System.nanoTime() : 0L;
+        try {
+            readOnlyReadCount.incrementAndGet();
+            readOnlyLastReadOffset.set(offset);
+            readOnlyLastReadSizeLog2.set(sizeLog2);
+            if (!isValidRange(offset, sizeLog2)) {
+                readOnlyLastReadValue.set(0L);
+                return 0L;
+            }
+            long value = readArray(offset, sizeLog2);
+            readOnlyLastReadValue.set(value);
+            return value;
+        } finally {
+            if (measure) {
+                readOnlyTimedReadCount.incrementAndGet();
+                readOnlyTimedReadNanos.addAndGet(Math.max(0L, System.nanoTime() - started));
+            }
+        }
+    }
     @Override
     public synchronized void store(int offset, long value, int sizeLog2) {
         writeAttempts++;
@@ -430,8 +456,12 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     }
 
     public synchronized AccessSnapshot accessSnapshot() {
-        return new AccessSnapshot(readCount, writeAttempts, writeCount,
-                lastReadOffset, lastReadSizeLog2, lastReadValue,
+        return new AccessSnapshot(
+                readOnly ? readOnlyReadCount.get() : readCount,
+                writeAttempts, writeCount,
+                readOnly ? readOnlyLastReadOffset.get() : lastReadOffset,
+                readOnly ? readOnlyLastReadSizeLog2.get() : lastReadSizeLog2,
+                readOnly ? readOnlyLastReadValue.get() : lastReadValue,
                 lastWriteOffset, lastWriteSizeLog2, lastWriteValue, readOnly,
                 statusRegister, pendingOperation.name(), bufferTargetOffset,
                 bufferWordCount, bufferWordsWritten);
@@ -443,7 +473,9 @@ public final class FirmwareFlashDevice implements MemoryMappedDevice {
     }
 
     public synchronized AccessTimingSnapshot accessTimingSnapshot() {
-        return new AccessTimingSnapshot(timedReadCount, timedReadNanos);
+        return readOnly
+                ? new AccessTimingSnapshot(readOnlyTimedReadCount.get(), readOnlyTimedReadNanos.get())
+                : new AccessTimingSnapshot(timedReadCount, timedReadNanos);
     }
 
     public record AccessTimingSnapshot(long timedReads, long readNanos) {

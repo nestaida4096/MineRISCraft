@@ -21,7 +21,7 @@ public final class Iso9660BlockDevice implements BlockDevice {
     private final Iso9660Image image;
     private final VmTickBudget budget;
     private final long capacityBytes;
-    private boolean closed;
+    private volatile boolean closed;
 
     public Iso9660BlockDevice(Iso9660Image image, VmTickBudget budget) {
         this.image = Objects.requireNonNull(image, "image");
@@ -67,7 +67,7 @@ public final class Iso9660BlockDevice implements BlockDevice {
         image.close();
     }
 
-    private synchronized void ensureOpen() {
+    private void ensureOpen() {
         if (closed) {
             throw new IllegalStateException("ISO block device is closed.");
         }
@@ -84,9 +84,13 @@ public final class Iso9660BlockDevice implements BlockDevice {
 
         @Override
         public int read() throws IOException {
-            byte[] one = new byte[1];
-            int count = read(one, 0, 1);
-            return count < 0 ? -1 : one[0] & 0xFF;
+            ensureOpen();
+            if (position >= capacityBytes) return -1;
+            long lba = position / ISO_SECTOR_SIZE;
+            if (cachedLba != lba) loadSector(lba);
+            int value = sector[(int) (position % ISO_SECTOR_SIZE)] & 0xff;
+            position++;
+            return value;
         }
 
         @Override

@@ -7,6 +7,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,6 +34,39 @@ class FirmwareVariableStoreTest {
 
         assertArrayEquals(first, store.load(owner, "linux"));
         assertArrayEquals(second, store.load(owner, "recovery"));
+    }
+
+    @Test
+    void concurrentSavesKeepTheProfileArchiveValid() throws Exception {
+        FirmwareVariableStore store = new FirmwareVariableStore(temporaryDirectory);
+        UUID owner = UUID.randomUUID();
+        byte[] first = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        byte[] second = new byte[FirmwareFlashDevice.IMAGE_SIZE];
+        Arrays.fill(first, (byte) 0x35);
+        Arrays.fill(second, (byte) 0x6a);
+
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            var firstSave = executor.submit(() -> {
+                start.await();
+                store.save(owner, "default", first);
+                return null;
+            });
+            var secondSave = executor.submit(() -> {
+                start.await();
+                store.save(owner, "default", second);
+                return null;
+            });
+            start.countDown();
+            firstSave.get(10, TimeUnit.SECONDS);
+            secondSave.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        byte[] restored = store.load(owner, "default");
+        assertTrue(Arrays.equals(first, restored) || Arrays.equals(second, restored));
     }
 
     @Test

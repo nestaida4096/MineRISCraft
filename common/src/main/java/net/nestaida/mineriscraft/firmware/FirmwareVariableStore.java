@@ -69,7 +69,7 @@ public final class FirmwareVariableStore {
         }
     }
 
-    public void save(UUID ownerId, String profileName, byte[] image) throws IOException {
+    public synchronized void save(UUID ownerId, String profileName, byte[] image) throws IOException {
         Objects.requireNonNull(image, "image");
         if (image.length != FirmwareFlashDevice.IMAGE_SIZE) {
             throw new IOException("UEFI variable store must be exactly 32 MiB.");
