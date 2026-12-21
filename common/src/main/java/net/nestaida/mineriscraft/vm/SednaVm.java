@@ -78,7 +78,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private volatile GuestFramebufferDevice framebuffer;
     private volatile GuestPcmAudioDevice audioDevice;
     private FirmwareFlashDevice firmwareCode;
-    private FirmwareFlashDevice firmwareVariables;
+    private volatile FirmwareFlashDevice firmwareVariables;
     private RiscVFirmwareBundle.LoadMetrics firmwareLoadMetrics;
     private FirmwareInstallMetrics firmwareInstallMetrics;
     private boolean firmwareInstalled;
@@ -292,9 +292,12 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     /** Returns the current mutable UEFI variable flash image, or an empty array. */
-    public synchronized byte[] captureFirmwareVariablesImage() {
-        ensureOpen();
-        return firmwareVariables == null ? new byte[0] : firmwareVariables.snapshotImage();
+    public byte[] captureFirmwareVariablesImage() {
+        // The volatile device reference is published at firmware installation
+        // and cleared at close. Snapshotting the 32 MiB flash image must not
+        // hold the VM monitor used by executeInstructions().
+        FirmwareFlashDevice variables = firmwareVariables;
+        return variables == null ? new byte[0] : variables.snapshotImage();
     }
 
     public synchronized Optional<RiscVFirmwareBundle.LoadMetrics> firmwareLoadMetrics() {
