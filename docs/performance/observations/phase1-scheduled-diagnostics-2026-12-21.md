@@ -64,3 +64,60 @@ Phase 1 remains **in progress**:
 5. Record the final benchmark summary fields (including native run count, retired count, fallback count/reason) from the exact same measurement window where available; do not combine rolling deltas with unrelated final summaries.
 
 Next: repeat the exact firmware workload several times per mode/platform with unchanged firmware, JVM, VM memory, and measurement duration; report medians and ranges across runs. Keep Interpreter as default and Native DBT opt-in. Do not start Phase 2 until Phase 1's repeatability and CPU/external attribution criteria are met.
+
+
+---
+
+## Follow-up scheduled review — Workflow #214 (2026-12-21)
+
+- Workflow run: [#214 / 50778073154](https://github.com/nestaida4096/MineRISCraft/actions/runs/50778073154)
+- Head commit: `38956c1f2ca1b5b272c263f4e28b1382a8a9ea9c` — `[Schedule] Record Phase 1 verbose firmware diagnostics`
+- Trigger: `push` (the commit message contains `[Schedule]`; this was not a GitHub `schedule` event).
+- All six jobs succeeded: firmware bundle, Windows build/test/benchmark, Linux build/test/benchmark, combined JAR packaging, Linux packaged-JAR smoke, and Windows packaged-JAR smoke.
+- Both diagnostic artifacts were downloaded and inspected: Windows artifact 17429750496; Linux artifact 17429071746.
+
+### Actual firmware rolling samples
+
+As before, exclude the first two startup samples. The following are medians and ranges from the remaining rolling samples in one process per mode/platform (not independent repetitions):
+
+| Platform | Mode | mips median (range) | execMips median (range) |
+|---|---|---:|---:|
+| Windows x86-64 | Interpreter | 115.959 (97.984–120.423) | 116.747 (103.249–117.319) |
+| Windows x86-64 | Native DBT | 104.397 (102.425–117.989) | 110.680 (101.889–113.732) |
+| Linux x86-64 | Interpreter | 237.353 (134.348–366.502) | 234.345 (232.170–236.267) |
+| Linux x86-64 | Native DBT | 203.713 (172.911–252.736) | 200.383 (194.208–210.072) |
+
+Important correction to the prior run's interpretation:
+- On this run, Native DBT is below Interpreter on both platforms when compared by `execMips`: approximately -5.2% on Windows and -14.5% on Linux.
+- Linux Interpreter's worker `mips` varies dramatically, while `execMips` is comparatively stable. Therefore, worker `mips` alone is not a reliable basis for the engine comparison in this sample; retain both metrics and investigate the accounting difference.
+- This run does not support enabling Native DBT by default. Keep it opt-in.
+
+### Verbose timing medians
+
+| Platform | Mode | boardStepAvgUs | managerTickAvgUs | guestIoAvgUs | schedulerAvgUs | sliceGapAvgUs | frameSnapshotAvgUs | frameEncodeAvgUs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Windows | Interpreter | 1927 | 8595 | 5403 | 2 | 5 | 370 | 9266 |
+| Windows | Native DBT | 2254 | 9025 | 5284 | 2 | 6 | 387 | 9438 |
+| Linux | Interpreter | 950 | 4283 | 3285 | 0 | 1 | 287 | 3178 |
+| Linux | Native DBT | 1238 | 4967 | 3045 | 0 | 1 | 290 | 3337 |
+
+These remain separate rolling averages with potentially overlapping accounting scopes. Do not add them or derive percentages until their definitions and time windows are validated. Scheduler overhead and budget wait remain small in the observed windows; the large manager/frame encode values warrant code-path attribution, not immediate asynchronous refactoring.
+
+### Native execution counters
+
+Final benchmark summaries from the actual-firmware Native runs:
+- Windows: `nativeRunsMeasured=52123`, `nativeInstructionsRetiredMeasured=3256503222`, approximately 62,500 retired instructions/run.
+- Linux: `nativeRunsMeasured=99408`, `nativeInstructionsRetiredMeasured=6213000000`, approximately 62,500 retired instructions/run.
+
+The final Native benchmark summary does not by itself provide a matching Interpreter fallback count. Rolling deltas are not substituted for a final counter from a different measurement window. Last reported fallback reason remains `NATIVE_COLD_REGION`; observed fallback deltas are low but nonzero.
+
+### Phase 1 decision
+
+Phase 1 remains **in progress**. Run #214 confirms the new verbose diagnostics are present and the full cross-platform packaging/smoke pipeline passes. It does not complete the performance investigation:
+1. There is still only one process per mode/platform in this workflow run; repeat independent runs are required.
+2. Linux Interpreter `mips` and `execMips` diverge substantially; inspect how worker elapsed time and board execution time are accounted.
+3. Native `execMips` is lower than Interpreter on both platforms in this run; investigate JNI/DBT cost and benchmark variance before any tuning.
+4. Validate whether manager tick, guest I/O, frame snapshot/encode and board-step counters overlap and how each is accumulated.
+5. Collect final fallback/run/retired counters over explicitly aligned measurement windows.
+
+No Phase 2 work is started. Interpreter remains the default; Native DBT remains opt-in.
