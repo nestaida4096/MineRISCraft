@@ -78,7 +78,45 @@ jobs:
               exit 1
             fi
             jar tf "$jar_file" > jar-contents.txt
-            if ! grep -Eq '\\.class$' jar-contents.txt; then
+            if ! grep -Eq '\.class; then
+              echo "::error::No compiled class files found in distributable JAR: $jar_file"
+              exit 1
+            fi
+            for entry in \
+              META-INF/mineriscraft/third-party.json \
+              META-INF/mineriscraft/THIRD-PARTY-NOTICES.md \
+              META-INF/mineriscraft/licenses/Sedna-MIT.txt \
+              META-INF/mineriscraft/licenses/opensbi/COPYING.BSD \
+              META-INF/mineriscraft/licenses/edk2/License.txt \
+              assets/mineriscraft/firmware/fw_jump.bin.gz \
+              assets/mineriscraft/firmware/RISCV_VIRT_CODE.fd.gz \
+              assets/mineriscraft/firmware/RISCV_VIRT_VARS.fd.gz; do
+              if ! grep -Fx "$entry" jar-contents.txt >/dev/null; then
+                echo "::error::Missing packaged resource in $jar_file: $entry"
+                exit 1
+              fi
+            done
+            ls -lh "$jar_file"
+          done
+
+      - name: Upload Mod JARs and build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mineriscraft-build-${{ github.run_number }}-${{ github.sha }}
+          path: |
+            build.log
+            sedna-build.log
+            firmware-build.log
+            run/firmware/BUILD-MANIFEST.txt
+            common/build/libs/*.jar
+            fabric/build/libs/*.jar
+            neoforge/build/libs/*.jar
+            **/build/reports/tests/**
+            **/build/test-results/**
+          if-no-files-found: warn
+          retention-days: 14
+ jar-contents.txt; then
               echo "::error::No compiled class files found in distributable JAR: $jar_file"
               exit 1
             fi
