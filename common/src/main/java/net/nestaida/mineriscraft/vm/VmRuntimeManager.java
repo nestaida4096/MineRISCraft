@@ -423,14 +423,14 @@ public final class VmRuntimeManager implements AutoCloseable {
         }
         SednaVm.SerialOutputRead read = guest.vm().readSerialOutputTimed(maximumBytes);
         return new TimedSerialOutput(read.bytes(), managerWaitNanos,
-                read.monitorWaitNanos(), read.readNanos());
+                read.uartLockWaitNanos(), read.readNanos());
     }
 
     public record TimedSerialOutput(byte[] bytes, long managerWaitNanos,
-                                    long vmMonitorWaitNanos, long readNanos) {
+                                    long uartLockWaitNanos, long readNanos) {
         public TimedSerialOutput {
             Objects.requireNonNull(bytes, "bytes");
-            if (managerWaitNanos < 0L || vmMonitorWaitNanos < 0L || readNanos < 0L) {
+            if (managerWaitNanos < 0L || uartLockWaitNanos < 0L || readNanos < 0L) {
                 throw new IllegalArgumentException("Timed serial output values must not be negative.");
             }
         }
