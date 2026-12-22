@@ -79,6 +79,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final AtomicLong windowSliceNanos = new AtomicLong();
     private final AtomicLong windowManagerTickNanos = new AtomicLong();
     private final AtomicLong windowGuestIoNanos = new AtomicLong();
+    private final AtomicLong windowGuestIoSampleTasks = new AtomicLong();
     private final AtomicLong windowSliceGapNanos = new AtomicLong();
     private final AtomicLong windowSliceGapSamples = new AtomicLong();
     private final AtomicLong windowSliceCount = new AtomicLong();
@@ -176,10 +177,23 @@ public final class VmExecutionWorker implements AutoCloseable {
         waitForNextInstructionInterval(interval);
     }
 
+    static boolean isGuestIoSampleDue(long now, long nextSerialSample,
+                                      long nextAudioSample, long nextFramebufferSample) {
+        return now >= nextSerialSample || now >= nextAudioSample
+                || now >= nextFramebufferSample;
+    }
+
     private void scheduleGuestIoSample() {
-        if (closed.get() || !ioSamplePending.compareAndSet(false, true)) return;
+        if (closed.get()) return;
+        long now = System.nanoTime();
+        // runSlice() can execute many times between the 10/50/100 ms I/O
+        // sampling boundaries. Do not enqueue empty I/O tasks for those slices.
+        if (!isGuestIoSampleDue(now, nextSerialSampleNanos,
+                nextAudioSampleNanos, nextFramebufferSampleNanos)) return;
+        if (!ioSamplePending.compareAndSet(false, true)) return;
         try {
             ioExecutor.execute(() -> {
+                windowGuestIoSampleTasks.incrementAndGet();
                 long started = System.nanoTime();
                 try {
                     sampleGuestIo(System.nanoTime());
@@ -275,6 +289,8 @@ public final class VmExecutionWorker implements AutoCloseable {
         long sliceNanos = windowSliceNanos.getAndSet(0L);
         long tickNanos = windowManagerTickNanos.getAndSet(0L);
         long ioNanos = windowGuestIoNanos.getAndSet(0L);
+        long ioSampleTasks = VERBOSE_DIAGNOSTICS
+                ? windowGuestIoSampleTasks.getAndSet(0L) : 0L;
         long gapSamples = windowSliceGapSamples.getAndSet(0L);
         long gapNanos = windowSliceGapNanos.getAndSet(0L);
         long budgetWaitSamples = windowBudgetWaitSamples.getAndSet(0L);
@@ -300,6 +316,11 @@ public final class VmExecutionWorker implements AutoCloseable {
         long sliceGapAvgUs = gapSamples == 0 ? 0 : gapNanos / gapSamples / 1_000L;
         long schedulerAvgUs = schedulerTicks == 0 ? 0
                 : schedulerOverheadNanos / schedulerTicks / 1_000L;
+        if (VERBOSE_DIAGNOSTICS) {
+            MineRISCraft.LOGGER.info(
+                    "MineRISCraft guest-I/O scheduling: slices={}, sampleTasks={}, windowGuestIoMs={}",
+                    slices, ioSampleTasks, ioNanos / 1.0e6);
+        }
 
         for (VmRuntimeManager.GuestHandle handle : manager.listHandles()) {
             manager.getGuestInfo(handle.id()).ifPresent(info -> {
