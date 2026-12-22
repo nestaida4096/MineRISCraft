@@ -11,6 +11,7 @@ import java.lang.management.ManagementFactory;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,6 +70,12 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final Map<UUID, Long> lastNativeRuns = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastNativeRetired = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastNativeFallbacks = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<String, Long>> lastNativeFallbackReasonCounts = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<String, Long>> lastNativeFallbackInterpreterNanos = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<String, Long>> lastNativeFallbackInterpreterSamples = new ConcurrentHashMap<>();
+    private final Map<UUID, FrameTimingSnapshot> lastFrameTimingSnapshots = new ConcurrentHashMap<>();
+    private Map<String, Long> lastLockTimingNanos;
+    private Map<String, Long> lastLockTimingSamples;
     private final AtomicLong windowSliceNanos = new AtomicLong();
     private final AtomicLong windowManagerTickNanos = new AtomicLong();
     private final AtomicLong windowGuestIoNanos = new AtomicLong();
@@ -258,6 +265,12 @@ public final class VmExecutionWorker implements AutoCloseable {
     }
 
     private void logGuestProgress(long now) {
+        Map<String, Long> lockTimingNanosNow = NativeDbtLockDiagnostics.totalNanosSnapshot();
+        Map<String, Long> lockTimingSamplesNow = NativeDbtLockDiagnostics.samplesSnapshot();
+        Map<String, Long> lockTimingNanosDelta = counterDeltas(lockTimingNanosNow, lastLockTimingNanos);
+        Map<String, Long> lockTimingSamplesDelta = counterDeltas(lockTimingSamplesNow, lastLockTimingSamples);
+        lastLockTimingNanos = new TreeMap<>(lockTimingNanosNow);
+        lastLockTimingSamples = new TreeMap<>(lockTimingSamplesNow);
         long slices = windowSliceCount.getAndSet(0L);
         long sliceNanos = windowSliceNanos.getAndSet(0L);
         long tickNanos = windowManagerTickNanos.getAndSet(0L);
@@ -333,6 +346,24 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long frameQueueWaitAvgUs = mailbox == null ? 0 : mailbox.averageQueueWaitMicros();
                 long frameQueueWaitMaxMs = mailbox == null ? 0 : mailbox.maxQueueWaitNanos.get() / 1_000_000L;
                 long frameQueueWaitSamples = mailbox == null ? 0 : mailbox.queueWaitSamples.get();
+                FrameTimingSnapshot frameTimingNow = mailbox == null ? FrameTimingSnapshot.ZERO
+                        : new FrameTimingSnapshot(mailbox.frameSnapshotNanos.get(), mailbox.frameSnapshotSamples.get(),
+                        mailbox.frameEncodeNanos.get(), mailbox.frameEncodeSamples.get(),
+                        mailbox.frameQueueWaitNanos.get(), mailbox.queueWaitSamples.get());
+                FrameTimingSnapshot frameTimingBefore = lastFrameTimingSnapshots.put(handle.id(), frameTimingNow);
+                if (frameTimingBefore == null) frameTimingBefore = frameTimingNow;
+                long frameSnapshotNanosDelta = delta(frameTimingNow.snapshotNanos(), frameTimingBefore.snapshotNanos());
+                long frameSnapshotSamplesDelta = delta(frameTimingNow.snapshotSamples(), frameTimingBefore.snapshotSamples());
+                long frameEncodeNanosDelta = delta(frameTimingNow.encodeNanos(), frameTimingBefore.encodeNanos());
+                long frameEncodeSamplesDelta = delta(frameTimingNow.encodeSamples(), frameTimingBefore.encodeSamples());
+                long frameQueueWaitNanosDelta = delta(frameTimingNow.queueWaitNanos(), frameTimingBefore.queueWaitNanos());
+                long frameQueueWaitSamplesDelta = delta(frameTimingNow.queueWaitSamples(), frameTimingBefore.queueWaitSamples());
+                long frameSnapshotWindowAvgUs = frameSnapshotSamplesDelta == 0 ? 0
+                        : frameSnapshotNanosDelta / frameSnapshotSamplesDelta / 1_000L;
+                long frameEncodeWindowAvgUs = frameEncodeSamplesDelta == 0 ? 0
+                        : frameEncodeNanosDelta / frameEncodeSamplesDelta / 1_000L;
+                long frameQueueWaitWindowAvgUs = frameQueueWaitSamplesDelta == 0 ? 0
+                        : frameQueueWaitNanosDelta / frameQueueWaitSamplesDelta / 1_000L;
                 long frameEncoded = mailbox == null ? 0 : mailbox.encodedFrames.get();
                 long frameCoalesced = mailbox == null ? 0 : mailbox.coalescedFrames.get();
                 FirmwareFlashDevice.AccessSnapshot codeFlash = snapshot == null ? null : snapshot.codeFlashAccess();
@@ -344,6 +375,30 @@ public final class VmExecutionWorker implements AutoCloseable {
                         - lastNativeRetired.getOrDefault(handle.id(), nativeMetrics.nativeInstructionsRetired()));
                 long nativeFallbackDelta = Math.max(0L, nativeMetrics.interpreterFallbackCount()
                         - lastNativeFallbacks.getOrDefault(handle.id(), nativeMetrics.interpreterFallbackCount()));
+                Map<String, Long> fallbackReasonCountsNow = nativeMetrics.fallbackReasonCountsByReason();
+                Map<String, Long> fallbackReasonCountsBefore = lastNativeFallbackReasonCounts.put(
+                        handle.id(), new TreeMap<>(fallbackReasonCountsNow));
+                Map<String, Long> fallbackReasonDelta = counterDeltas(fallbackReasonCountsNow, fallbackReasonCountsBefore);
+                Map<String, Long> fallbackInterpreterNanosNow = nativeMetrics.fallbackInterpreterNanosByReason();
+                Map<String, Long> fallbackInterpreterNanosBefore = lastNativeFallbackInterpreterNanos.put(
+                        handle.id(), new TreeMap<>(fallbackInterpreterNanosNow));
+                Map<String, Long> fallbackInterpreterNanosDelta = counterDeltas(
+                        fallbackInterpreterNanosNow, fallbackInterpreterNanosBefore);
+                Map<String, Long> fallbackInterpreterSamplesNow = nativeMetrics.fallbackInterpreterSamplesByReason();
+                Map<String, Long> fallbackInterpreterSamplesBefore = lastNativeFallbackInterpreterSamples.put(
+                        handle.id(), new TreeMap<>(fallbackInterpreterSamplesNow));
+                Map<String, Long> fallbackInterpreterSamplesDelta = counterDeltas(
+                        fallbackInterpreterSamplesNow, fallbackInterpreterSamplesBefore);
+                long fallbackInterpreterNanosDeltaTotal = sumCounters(fallbackInterpreterNanosDelta);
+                long fallbackInterpreterSamplesDeltaTotal = sumCounters(fallbackInterpreterSamplesDelta);
+                double fallbackInterpreterAvgUs = fallbackInterpreterSamplesDeltaTotal == 0 ? 0.0
+                        : (double) fallbackInterpreterNanosDeltaTotal / (double) fallbackInterpreterSamplesDeltaTotal / 1_000.0;
+                long nativeHookNanosDelta = lockTimingNanosDelta.getOrDefault(
+                        "native-rv64-dbt.tryStepNative.hook-duration", 0L);
+                long nativeRunJniNanosDelta = lockTimingNanosDelta.getOrDefault(
+                        "native-rv64-dbt.run-jni-duration", 0L);
+                double nativeHookNonRunMsDelta = Math.max(0L,
+                        nativeHookNanosDelta - nativeRunJniNanosDelta) / 1.0e6;
                 lastNativeRuns.put(handle.id(), nativeMetrics.nativeRunCount());
                 lastNativeRetired.put(handle.id(), nativeMetrics.nativeInstructionsRetired());
                 lastNativeFallbacks.put(handle.id(), nativeMetrics.interpreterFallbackCount());
@@ -351,14 +406,18 @@ public final class VmExecutionWorker implements AutoCloseable {
                 if (VERBOSE_DIAGNOSTICS) {
                     MineRISCraft.LOGGER.info(
                         "MineRISCraft VM progress: guest={}, pc=0x{}, retired={}, delta={}, " +
-                                "mips={}, execMips={}, sampleMs={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
+                                "mips={}, execMips={}, sampleMs={}, sampleStartNanos={}, sampleEndNanos={}, batches={}, execMs={}, lastBatch={}/{}ns, maxBatchMs={}, " +
                                 "lastPc=0x{}->0x{}, halted={}, fetch={}, inst={}, disasm={}, " +
                                 "priv={}, satp=0x{}, pa={}, translation={}, leaf={}, mapped={}@[0x{},0x{}], " +
                                 "ra=0x{}, sp=0x{}, a0=0x{}, a1=0x{}, a2=0x{}, " +
                                 "codeFlash={}, varsFlash={}, serialTail={}, " +
                                 "frameSnapshotAvgUs={}, frameEncodeAvgUs={}, frameEncodeMaxMs={}, " +
                                 "frameQueueWaitAvgUs={}, frameQueueWaitMaxMs={}, frameQueueWaitSamples={}, " +
-                                "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
+                                "frameEncoded={}, frameCoalesced={}, " +
+                                "frameSnapshotWindowMs={}, frameSnapshotSamplesWindow={}, frameSnapshotWindowAvgUs={}, " +
+                                "frameEncodeWindowMs={}, frameEncodeSamplesWindow={}, frameEncodeWindowAvgUs={}, " +
+                                "frameQueueWaitWindowMs={}, frameQueueWaitSamplesWindow={}, frameQueueWaitWindowAvgUs={}, " +
+                                "boardStepAvgUs={}, batchOverheadAvgUs={}, " +
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
                                 "sliceGapAvgUs={}, budgetWaitAvgUs={}, budgetWaits={}, " +
                                 "windowSliceTotalMs={}, windowManagerTickTotalMs={}, windowGuestIoTotalMs={}, " +
@@ -369,6 +428,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "nativeRunDelta={}, nativeRetiredDelta={}, nativeFallbackDelta={}, " +
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
                                 "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, nativeFallbackReasonCounts={}, " +
+                                "nativeFallbackReasonDelta={}, nativeFallbackInterpreterMsDelta={}, " +
+                                "nativeFallbackInterpreterSamplesDelta={}, nativeFallbackInterpreterAvgUs={}, " +
+                                "nativeDbtTimingMsDelta={}, nativeDbtTimingSamplesDelta={}, nativeHookNonRunMsDelta={}, " +
                                 "externalRamWrites={}, externalRamWriteBytes={}, " +
                                 "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFallbackReason={}, " +
                                 "nativeLastFaultPc=0x{}, nativeLastFaultValue=0x{}, nativeLastFaultInstruction=0x{}, nativeLastFaultCause={}, " +
@@ -376,7 +438,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "gcCollectionMs={}, slices={}",
                         handle.id(), Long.toUnsignedString(info.programCounter(), 16),
                         info.instructionsRetired(), delta, measuredMips, executionMips,
-                        sampleElapsedNanos / 1_000_000.0,
+                        sampleElapsedNanos / 1_000_000.0, previousSampleNanos, now,
                         info.executionMetrics().batches(),
                         info.executionMetrics().totalNanos() / 1_000_000.0,
                         info.executionMetrics().lastBatchRetired(),
@@ -401,7 +463,11 @@ public final class VmExecutionWorker implements AutoCloseable {
                         formatFlashAccess(codeFlash), formatFlashAccess(varsFlash),
                         sanitizeSerialTail(serialTail), frameSnapshotAvgUs, frameEncodeAvgUs,
                         frameEncodeMaxMs, frameQueueWaitAvgUs, frameQueueWaitMaxMs, frameQueueWaitSamples,
-                        frameEncoded, frameCoalesced, boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
+                        frameEncoded, frameCoalesced,
+                        frameSnapshotNanosDelta / 1_000_000.0, frameSnapshotSamplesDelta, frameSnapshotWindowAvgUs,
+                        frameEncodeNanosDelta / 1_000_000.0, frameEncodeSamplesDelta, frameEncodeWindowAvgUs,
+                        frameQueueWaitNanosDelta / 1_000_000.0, frameQueueWaitSamplesDelta, frameQueueWaitWindowAvgUs,
+                        boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
                         guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, budgetWaitAvgUs, budgetWaitSamples,
                         sliceNanos / 1_000_000.0, tickNanos / 1_000_000.0, ioNanos / 1_000_000.0,
                         gapNanos / 1_000_000.0, budgetWaitNanos / 1_000_000.0, schedulerTicks,
@@ -414,6 +480,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                         nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
                         nativeMetrics.fallbackRate(), nativeMetrics.fallbackReasonCounts(),
+                        fallbackReasonDelta, formatNanosAsMillis(fallbackInterpreterNanosDelta),
+                        fallbackInterpreterSamplesDelta, fallbackInterpreterAvgUs,
+                        formatNanosAsMillis(lockTimingNanosDelta), lockTimingSamplesDelta, nativeHookNonRunMsDelta,
                         nativeMetrics.externalRamWriteCount(),
                         nativeMetrics.externalRamWriteBytes(), nativeMetrics.cachedBlockCount(),
                         nativeMetrics.lastExitReason(), nativeMetrics.lastFallbackReason(),
@@ -449,6 +518,36 @@ public final class VmExecutionWorker implements AutoCloseable {
         lastNativeRuns.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
         lastNativeRetired.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
         lastNativeFallbacks.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastNativeFallbackReasonCounts.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastNativeFallbackInterpreterNanos.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastNativeFallbackInterpreterSamples.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        lastFrameTimingSnapshots.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+    }
+
+    private static long delta(long current, long previous) {
+        return Math.max(0L, current - previous);
+    }
+
+    private static Map<String, Long> counterDeltas(Map<String, Long> current, Map<String, Long> previous) {
+        Map<String, Long> deltas = new TreeMap<>();
+        if (previous == null) return deltas;
+        current.forEach((name, value) -> {
+            long delta = value - previous.getOrDefault(name, 0L);
+            if (delta > 0L) deltas.put(name, delta);
+        });
+        return deltas;
+    }
+
+    private static long sumCounters(Map<String, Long> counters) {
+        long total = 0L;
+        for (long value : counters.values()) total = Math.addExact(total, value);
+        return total;
+    }
+
+    private static Map<String, Double> formatNanosAsMillis(Map<String, Long> nanosByName) {
+        Map<String, Double> millis = new TreeMap<>();
+        nanosByName.forEach((name, nanos) -> millis.put(name, nanos / 1.0e6));
+        return millis;
     }
 
     private static long gcCollectionMillis() {
@@ -714,6 +813,15 @@ public final class VmExecutionWorker implements AutoCloseable {
             lastBoardStepNanos.clear();
             lastExecutionNanos.clear();
             lastBoardStepBatches.clear();
+            lastNativeRuns.clear();
+            lastNativeRetired.clear();
+            lastNativeFallbacks.clear();
+            lastNativeFallbackReasonCounts.clear();
+            lastNativeFallbackInterpreterNanos.clear();
+            lastNativeFallbackInterpreterSamples.clear();
+            lastFrameTimingSnapshots.clear();
+            lastLockTimingNanos = null;
+            lastLockTimingSamples = null;
         }
     }
 
@@ -727,6 +835,12 @@ public final class VmExecutionWorker implements AutoCloseable {
             else tail.append('.');
         }
         if (tail.length() > 512) tail.delete(0, tail.length() - 512);
+    }
+
+    private record FrameTimingSnapshot(long snapshotNanos, long snapshotSamples,
+                                       long encodeNanos, long encodeSamples,
+                                       long queueWaitNanos, long queueWaitSamples) {
+        private static final FrameTimingSnapshot ZERO = new FrameTimingSnapshot(0L, 0L, 0L, 0L, 0L, 0L);
     }
 
     private static final class IoMailbox {

@@ -37,6 +37,9 @@ def main() -> int:
         java_native_dbt = read("common/src/main/java/net/nestaida/mineriscraft/vm/NativeRv64Dbt.java")
         java_sedna_vm = read("common/src/main/java/net/nestaida/mineriscraft/vm/SednaVm.java")
         java_lock_diagnostics = read("common/src/main/java/net/nestaida/mineriscraft/vm/NativeDbtLockDiagnostics.java")
+        java_native_cpu = read("common/src/main/java/net/nestaida/mineriscraft/vm/NativeR5Cpu.java")
+        java_vm_worker = read("common/src/main/java/net/nestaida/mineriscraft/vm/VmExecutionWorker.java")
+        java_runtime_manager = read("common/src/main/java/net/nestaida/mineriscraft/vm/VmRuntimeManager.java")
         java_lock_smoke = read("common/src/test/java/net/nestaida/mineriscraft/vm/NativeDbtLockDiagnosticsSmoke.java")
         native_lock_smoke = read("native/tests/rv64_dbt_lock_diagnostics.cpp")
         powershell_test_runner = read("tools/run-native-dbt-tests.ps1")
@@ -48,6 +51,25 @@ def main() -> int:
             if line and not line.startswith("#") and "=" in line:
                 key, value = line.split("=", 1)
                 property_map[key.strip()] = value.strip()
+        require("perf/phase1-fallback-timing" in workflow,
+                "Cross-platform Native DBT workflow must pin the Sedna fallback-timing hook branch.")
+        require("onInterpreterFallbackCompleted" in java_native_cpu and
+                "fallbackInterpreterNanosByReason" in java_native_cpu,
+                "NativeR5Cpu must record actual interpreter fallback time by reason.")
+        require("nativeFallbackReasonDelta" in java_vm_worker and
+                "nativeFallbackInterpreterMsDelta" in java_vm_worker and
+                "nativeDbtTimingMsDelta" in java_vm_worker and
+                "frameEncodeWindowMs" in java_vm_worker,
+                "Five-second progress output must include fallback, JNI, and framebuffer timing deltas.")
+        require("recordNativeHook" in java_lock_diagnostics and
+                "totalNanosSnapshot" in java_lock_diagnostics and
+                "summary enabled=true" in java_lock_diagnostics and
+                "printSummaryNow" in java_runtime_manager,
+                "Native DBT lock diagnostics must be sampled per window and flushed deterministically.")
+        require("metric=native-rv64-dbt.run-jni-duration" in workflow and
+                "Native DBT JNI run timing is missing" in workflow,
+                "Firmware Native benchmark must fail when JNI timing is not captured.")
+
         require(property_map.get("org.gradle.caching") == "true",
                 "Gradle task-output caching is disabled in gradle.properties.")
 

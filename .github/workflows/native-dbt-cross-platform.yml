@@ -165,7 +165,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: nestaida4096/sedna
-          ref: feature/multihart-smp-foundation
+          ref: perf/phase1-fallback-timing
           path: sedna
 
       - name: Set up Java 21
@@ -547,7 +547,7 @@ jobs:
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --stacktrace --console=plain
+          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Sedna fallback without a bundled runtime (Linux)
@@ -555,7 +555,7 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --stacktrace --console=plain
+          gradle :common:testNativeRuntimeFallback -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --stacktrace --console=plain
 
       - name: Run JNI smoke and Sedna differential tests (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
@@ -564,7 +564,7 @@ jobs:
           MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object -FilePath native-dbt-lock-diagnostics.log
+          gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object -FilePath native-dbt-lock-diagnostics.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -575,7 +575,7 @@ jobs:
         run: |
           set -euo pipefail
           gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu \
-            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation \
+            -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing \
             --no-daemon --stacktrace --console=plain 2>&1 | tee native-dbt-lock-diagnostics.log
 
       - name: Benchmark Interpreter and Native with identical workload (Windows)
@@ -586,7 +586,7 @@ jobs:
           MINE_RV64_DBT_HOT_REGION_THRESHOLD: ${{ inputs.tiered_hot_threshold || 1 }}
           MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY: "32"
         run: |
-          $base = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWarmup=99999840", "-PbenchmarkInstructions=99999840", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PbenchmarkPath=--mod-runtime", "-PbenchmarkWarmup=99999840", "-PbenchmarkInstructions=99999840", "-PbenchmarkBatch=250000", "-PbenchmarkSamples=9", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           foreach ($workload in @("--integer", "--memory", "--mixed", "--region")) {
             $tag = $workload.TrimStart('-')
             $interpreterLog = "benchmark-interpreter-$tag.log"
@@ -611,7 +611,7 @@ jobs:
         run: |
           set -euo pipefail
           base=(-PbenchmarkPath=--mod-runtime -PbenchmarkWarmup=99999840 -PbenchmarkInstructions=99999840
-            -PbenchmarkBatch=250000 -PbenchmarkSamples=9 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation
+            -PbenchmarkBatch=250000 -PbenchmarkSamples=9 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing
             --no-daemon --console=plain)
           for workload in --integer --memory --mixed --region; do
             tag="${workload#--}"
@@ -629,7 +629,7 @@ jobs:
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          gradle :common:benchmarkVmMultiHartExecution -PmultiHartWarmupMillis=1000 -PmultiHartMeasurementMillis=3000 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain
+          gradle :common:benchmarkVmMultiHartExecution -PmultiHartWarmupMillis=1000 -PmultiHartMeasurementMillis=3000 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain
           if ($LASTEXITCODE -ne 0) { throw "1/2/4-vCPU benchmark failed (exit=$LASTEXITCODE)." }
 
       - name: Benchmark multi-hart scaling (Linux)
@@ -637,13 +637,13 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          gradle :common:benchmarkVmMultiHartExecution -PmultiHartWarmupMillis=1000 -PmultiHartMeasurementMillis=3000 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain
+          gradle :common:benchmarkVmMultiHartExecution -PmultiHartWarmupMillis=1000 -PmultiHartMeasurementMillis=3000 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain
 
       - name: Benchmark production ExecutionWorker headlessly (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmExecutionWorker @base "-PworkerBenchmarkNative=false" 2>&1 | Tee-Object worker-interpreter.log
           if ($LASTEXITCODE -ne 0) { throw "Interpreter ExecutionWorker benchmark failed (exit=$LASTEXITCODE)." }
           gradle :common:benchmarkVmExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object worker-native.log
@@ -654,7 +654,7 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          base=(-PworkerBenchmarkDurationMillis=30000 -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=30000 -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           gradle :common:benchmarkVmExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee worker-interpreter.log
           gradle :common:benchmarkVmExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee worker-native.log
 
@@ -666,7 +666,7 @@ jobs:
         run: |
           $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
           if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PworkerBenchmarkNativeLockDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PworkerBenchmarkNativeLockDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           "firmwareRepeats=$repeatCount" | Tee-Object -FilePath firmware-repeat-manifest.txt
           for ($run = 1; $run -le $repeatCount; $run++) {
             $interpreterLog = "firmware-interpreter-run-$run.log"
@@ -676,6 +676,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Interpreter actual-firmware worker benchmark failed (run=$run, exit=$LASTEXITCODE)." }
             gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $nativeLog
             if ($LASTEXITCODE -ne 0) { throw "Native actual-firmware worker benchmark failed (run=$run, exit=$LASTEXITCODE)." }
+            if (!(Select-String -Path $nativeLog -Pattern '\[mineriscraft-dbt-lock\] summary enabled=true' -Quiet)) { throw "Native DBT lock timing summary is missing (run=$run)." }
+            if (!(Select-String -Path $nativeLog -Pattern 'metric=native-rv64-dbt.run-jni-duration' -Quiet)) { throw "Native DBT JNI run timing is missing (run=$run)." }
           }
 
       - name: Benchmark actual firmware through production ExecutionWorker (Linux)
@@ -687,7 +689,7 @@ jobs:
           set -euo pipefail
           repeats="$FIRMWARE_BENCHMARK_REPEATS"
           [[ "$repeats" =~ ^[1-5]$ ]] || { echo "::error::firmware_repeats must be between 1 and 5 (actual=$repeats)."; exit 2; }
-          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PworkerBenchmarkNativeLockDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PworkerBenchmarkNativeLockDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           echo "firmwareRepeats=$repeats" | tee firmware-repeat-manifest.txt
           for run in $(seq 1 "$repeats"); do
             interpreter_log="firmware-interpreter-run-$run.log"
@@ -695,6 +697,8 @@ jobs:
             echo "Actual firmware independent run $run/$repeats (Linux)"
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee "$interpreter_log"
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$native_log"
+            grep -Fq '[mineriscraft-dbt-lock] summary enabled=true' "$native_log" || { echo "::error::Native DBT lock timing summary is missing (run=$run)."; exit 1; }
+            grep -Fq 'metric=native-rv64-dbt.run-jni-duration' "$native_log" || { echo "::error::Native DBT JNI run timing is missing (run=$run)."; exit 1; }
           done
 
       - name: Profile actual firmware Native DBT execution (Windows)
@@ -704,7 +708,7 @@ jobs:
           MINE_RV64_DBT_TIMING: "1"
           MINE_RV64_DBT_TIMING_INTERVAL: "4096"
         run: |
-          $base = @("-PworkerBenchmarkDurationMillis=5000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=5000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-timing.log
           if ($LASTEXITCODE -ne 0) { throw "Native firmware timing profile failed (exit=$LASTEXITCODE)." }
 
@@ -716,14 +720,14 @@ jobs:
           MINE_RV64_DBT_TIMING_INTERVAL: "4096"
         run: |
           set -euo pipefail
-          base=(-PworkerBenchmarkDurationMillis=5000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=5000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-timing.log
 
       - name: Compare actual firmware Native DBT codegen optimization and region size (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           $env:MINE_RV64_DBT_CODEGEN_OPT_LEVEL = "O2"
           foreach ($blocks in @(16, 64)) {
             $env:MINE_RV64_DBT_REGION_BLOCKS = "$blocks"
@@ -739,7 +743,7 @@ jobs:
         shell: bash -el {0}
         run: |
           set -euo pipefail
-          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           export MINE_RV64_DBT_CODEGEN_OPT_LEVEL=O2
           for blocks in 16 64; do
             export MINE_RV64_DBT_REGION_BLOCKS="$blocks"
@@ -756,7 +760,7 @@ jobs:
           MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O3"
           MINE_RV64_DBT_REGION_BLOCKS: "16"
         run: |
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           $log = "firmware-native-codegen-o3-region16.log"
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw "Native firmware O3 codegen benchmark failed (exit=$LASTEXITCODE)." }
@@ -770,7 +774,7 @@ jobs:
           MINE_RV64_DBT_REGION_BLOCKS: "16"
         run: |
           set -euo pipefail
-          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-codegen-o3-region16.log
 
       - name: Benchmark actual firmware with O2 IR optimization and O1 codegen (Windows)
@@ -781,7 +785,7 @@ jobs:
           MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O1"
           MINE_RV64_DBT_REGION_BLOCKS: "16"
         run: |
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           $log = "firmware-native-ir-o2-codegen-o1-region16.log"
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw "Native firmware IR O2 benchmark failed (exit=$LASTEXITCODE)." }
@@ -795,7 +799,7 @@ jobs:
           MINE_RV64_DBT_REGION_BLOCKS: "16"
         run: |
           set -euo pipefail
-          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-ir-o2-codegen-o1-region16.log
 
       - name: Upload staged platform runtime
@@ -848,7 +852,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: nestaida4096/sedna
-          ref: feature/multihart-smp-foundation
+          ref: perf/phase1-fallback-timing
           path: sedna
 
       - name: Set up Java 21
@@ -894,7 +898,7 @@ jobs:
           set -euo pipefail
           gradle :fabric:remapJar :neoforge:remapJar \
             -PnativeRuntimeDir=build/native-dbt-runtimes \
-            -PnativeRuntimePlatforms=windows-x86_64,linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation \
+            -PnativeRuntimePlatforms=windows-x86_64,linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing \
             --no-daemon --stacktrace --console=plain
           mkdir -p release
           cp fabric/build/libs/*-fabric.jar release/
@@ -936,7 +940,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: nestaida4096/sedna
-          ref: feature/multihart-smp-foundation
+          ref: perf/phase1-fallback-timing
           path: sedna
 
       - name: Set up Java 21
@@ -972,7 +976,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --stacktrace --console=plain
+          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --stacktrace --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Sedna dependency for smoke harness (Linux)
@@ -988,7 +992,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --stacktrace --console=plain
+          gradle :common:writeNativePackagedSmokeSupportClasspath -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --stacktrace --console=plain
 
       - name: Run final packaged-JAR smoke (Windows)
         if: runner.os == 'Windows'

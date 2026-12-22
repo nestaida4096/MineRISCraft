@@ -9,6 +9,7 @@ import li.cil.sedna.riscv.R5CPUWithNativeExecution;
 import net.nestaida.mineriscraft.MineRISCraft;
 
 import java.util.Objects;
+import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -61,6 +62,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private long interpreterRequiredCount;
     private volatile String lastFallbackReason = "NONE";
     private final Map<String, Long> fallbackReasonCounts = new TreeMap<>();
+    private final Map<String, Long> fallbackInterpreterNanosByReason = new TreeMap<>();
+    private final Map<String, Long> fallbackInterpreterSamplesByReason = new TreeMap<>();
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
         super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
@@ -69,6 +72,18 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
     @Override
     protected synchronized boolean tryStepNative() {
+        final long startedAtNanos = NativeDbtLockDiagnostics.startTimer();
+        try {
+            return tryStepNativeInternal();
+        } finally {
+            if (startedAtNanos != 0L) {
+                NativeDbtLockDiagnostics.recordNativeHook(
+                        Math.max(0L, System.nanoTime() - startedAtNanos));
+            }
+        }
+    }
+
+    private boolean tryStepNativeInternal() {
         nativeFallbackNeedsSingleStep = false;
         nativeHookCount++;
         if (hasNativeExecutionBreakpoints()) {
@@ -219,9 +234,25 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         interpreterFallbackCount++;
         invalidateBeforeNextRun = true;
         return false;
+    
+    }
+
+        @Override
+    protected boolean shouldMeasureInterpreterFallback() {
+        return NativeDbtLockDiagnostics.enabled();
     }
 
     @Override
+    protected synchronized void onInterpreterFallbackCompleted(long elapsedNanos) {
+        if (!NativeDbtLockDiagnostics.enabled() || elapsedNanos < 0L) {
+            return;
+        }
+        final String reason = lastFallbackReason;
+        fallbackInterpreterNanosByReason.merge(reason, elapsedNanos, Long::sum);
+        fallbackInterpreterSamplesByReason.merge(reason, 1L, Long::sum);
+    }
+
+@Override
     protected synchronized boolean shouldInterpretSingleStepAfterNativeFallback() {
         final boolean singleStep = nativeFallbackNeedsSingleStep;
         nativeFallbackNeedsSingleStep = false;
@@ -390,6 +421,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         return lastFallbackReason;
     }
 
+    private static Map<String, Long> immutableCounterSnapshot(Map<String, Long> counters) {
+        return Collections.unmodifiableMap(new TreeMap<>(counters));
+    }
+
     /** Snapshot of Native execution and interpreter fallback activity for VM diagnostics. */
     public synchronized NativeExecutionMetrics executionMetrics() {
         final NativeRv64Dbt engine = dbt;
@@ -403,7 +438,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                 fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause(),
                 fault == null ? -1 : fault.instruction(), interpreterRequiredCount,
                 handoff == null ? -1L : handoff.pc(), handoff == null ? -1L : handoff.value(),
-                handoff == null ? -1 : handoff.instruction(), fallbackReasonCounts.toString());
+                handoff == null ? -1 : handoff.instruction(), fallbackReasonCounts.toString(),
+                immutableCounterSnapshot(fallbackReasonCounts),
+                immutableCounterSnapshot(fallbackInterpreterNanosByReason),
+                immutableCounterSnapshot(fallbackInterpreterSamplesByReason));
     }
 
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
@@ -415,7 +453,10 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                                          long lastFaultValue, long lastFaultCause, int lastFaultInstruction,
                                          long interpreterRequiredCount, long lastInterpreterRequiredPc,
                                          long lastInterpreterRequiredValue, int lastInterpreterRequiredInstruction,
-                                         String fallbackReasonCounts) {
+                                         String fallbackReasonCounts,
+                                         Map<String, Long> fallbackReasonCountsByReason,
+                                         Map<String, Long> fallbackInterpreterNanosByReason,
+                                         Map<String, Long> fallbackInterpreterSamplesByReason) {
         public double fallbackRate() {
             return nativeHookCount == 0 ? 0.0
                     : (double) interpreterFallbackCount / (double) nativeHookCount;

@@ -3,6 +3,7 @@ package net.nestaida.mineriscraft.vm;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -16,11 +17,12 @@ final class NativeDbtLockDiagnostics {
     private static final boolean ENABLED =
             Boolean.getBoolean("mineriscraft.nativeDbt.lockDiagnostics");
     private static final ConcurrentHashMap<String, Metric> METRICS = new ConcurrentHashMap<>();
+    private static final AtomicBoolean SUMMARY_PRINTED = new AtomicBoolean();
 
     static {
         if (ENABLED) {
             Runtime.getRuntime().addShutdownHook(new Thread(
-                    NativeDbtLockDiagnostics::printSummary,
+                    NativeDbtLockDiagnostics::printSummaryNow,
                     "MineRISCraft-Native-DBT-lock-diagnostics"));
         }
     }
@@ -38,6 +40,10 @@ final class NativeDbtLockDiagnostics {
 
     static void recordSednaVmMonitorHold(long elapsedNanos) {
         record("sedna-vm.executeInstructions.monitor-hold", elapsedNanos);
+    }
+
+    static void recordNativeHook(long elapsedNanos) {
+        record("native-rv64-dbt.tryStepNative.hook-duration", elapsedNanos);
     }
 
     static void recordNativeRun(long elapsedNanos) {
@@ -59,8 +65,26 @@ final class NativeDbtLockDiagnostics {
         METRICS.computeIfAbsent(name, ignored -> new Metric()).record(elapsedNanos);
     }
 
-    private static void printSummary() {
-        for (Map.Entry<String, Metric> entry : new TreeMap<>(METRICS).entrySet()) {
+    static Map<String, Long> totalNanosSnapshot() {
+        Map<String, Long> result = new TreeMap<>();
+        METRICS.forEach((name, metric) -> result.put(name, metric.totalNanos.sum()));
+        return result;
+    }
+
+    static Map<String, Long> samplesSnapshot() {
+        Map<String, Long> result = new TreeMap<>();
+        METRICS.forEach((name, metric) -> result.put(name, metric.samples.sum()));
+        return result;
+    }
+
+    static void printSummaryNow() {
+        if (!ENABLED || !SUMMARY_PRINTED.compareAndSet(false, true)) {
+            return;
+        }
+        Map<String, Metric> snapshot = new TreeMap<>(METRICS);
+        System.err.printf(java.util.Locale.ROOT,
+                "[mineriscraft-dbt-lock] summary enabled=true metrics=%d%n", snapshot.size());
+        for (Map.Entry<String, Metric> entry : snapshot.entrySet()) {
             Metric metric = entry.getValue();
             System.err.printf(java.util.Locale.ROOT,
                     "[mineriscraft-dbt-lock] metric=%s samples=%d total-ms=%.3f "
@@ -69,6 +93,7 @@ final class NativeDbtLockDiagnostics {
                     metric.maximumNanos.get() / 1.0e6, metric.over1s.sum(),
                     metric.over5s.sum(), metric.over10s.sum());
         }
+        System.err.flush();
     }
 
     private static final class Metric {

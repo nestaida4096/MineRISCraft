@@ -568,6 +568,9 @@ public final class VmRuntimeManager implements AutoCloseable {
                 }
             }
         }
+        // Emit opt-in timing metrics after every guest CPU has been closed. The shutdown hook
+        // remains a fallback for processes that do not close their runtime manager cleanly.
+        NativeDbtLockDiagnostics.printSummaryNow();
         if (failure != null) {
             throw failure;
         }
