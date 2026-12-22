@@ -12,11 +12,11 @@ The verbose `MineRISCraft VM progress` line reports deltas over its `sampleMs` i
 
 - VM/worker: `windowSliceTotalMs`, `windowManagerTickTotalMs`, `windowGuestIoTotalMs`, `windowSliceGapTotalMs`, `windowBudgetWaitTotalMs`.
 - Scheduler and guest execution: `schedulerTotalMs`, `schedulerExecutorMs`, `schedulerOverheadMs`, `boardStepDeltaMs`, `executionDeltaMs`, `batchOverheadTotalMs`, batch and slice counts.
-- Native/Fallback: `nativeFallbackReasonDelta` is the reason histogram delta for that interval; `nativeFallbackInterpreterMsDelta` and `nativeFallbackInterpreterSamplesDelta` measure actual time and samples spent in Sedna's interpreter after the Native hook returns false.
+- Native/Fallback: `nativeFallbackReasonDelta` is the reason histogram delta for that interval; `nativeFallbackInterpreterMsDelta` and `nativeFallbackInterpreterSamplesDelta` measure actual time and samples spent in Sedna's interpreter after the Native hook returns false. `nativeFallbackInterpreterMsTotal` and `nativeFallbackInterpreterSamplesTotal` are per-VM lifetime totals by reason, including startup fallbacks that occurred before the first progress sample.
 - Native handoff: `nativeDbtTimingMsDelta` and `nativeDbtTimingSamplesDelta` include Native hook duration, JNI run duration, Sedna VM monitor hold, and stop-to-return timing. `nativeHookNonRunMsDelta` is the Native hook time minus JNI run time, an approximate measure of register/state handoff and auxiliary Java/JNI work.
 - Framebuffer external work: `frameSnapshotWindowMs`, `frameEncodeWindowMs`, and `frameQueueWaitWindowMs`, each with window sample counts and averages.
 
-The first progress interval is a warmup/baseline interval; subsequent positive-`sampleMs` windows are used for analysis.
+The first progress interval is a warmup/baseline interval for delta calculations; subsequent positive-`sampleMs` windows are used for window analysis. The cumulative `...Total` fields are not baselined or reset by the worker, so they retain fallback timing from VM startup onward. Read the total fields once per guest/process (for example, from the final sample); do not sum repeated cumulative snapshots across progress lines.
 
 ## Accounting cautions
 
@@ -40,6 +40,6 @@ The workflow fails the Native firmware benchmark step if either is missing. Repe
 
 ## Interpretation criteria
 
-A fallback reason is dominant by count only if its window deltas account for the largest share of fallback attempts. A reason is time-dominant only if its associated `nativeFallbackInterpreterMsDelta` accounts for the largest measured Interpreter fallback time. Those are separate conclusions.
+A fallback reason is dominant by count only if its window deltas account for the largest share of fallback attempts. A reason is time-dominant within a measured interval only if its associated `nativeFallbackInterpreterMsDelta` accounts for the largest measured Interpreter fallback time. For startup-inclusive per-process attribution, use `nativeFallbackInterpreterMsTotal` with `nativeFallbackInterpreterSamplesTotal`. Those are separate conclusions.
 
 Native DBT remains opt-in unless the repeated per-platform results show a consistent benefit without correctness or stability regressions.
