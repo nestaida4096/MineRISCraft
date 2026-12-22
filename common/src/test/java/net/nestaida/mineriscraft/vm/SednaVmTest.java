@@ -93,6 +93,10 @@ class SednaVmTest {
             var executor = Executors.newSingleThreadExecutor();
             try {
                 synchronized (vm) {
+                    var inputWrite = executor.submit(() -> vm.writeSerialInput(new byte[]{'i'}));
+                    assertTrue(inputWrite.get(5, TimeUnit.SECONDS));
+                    assertEquals((long) 'i', vm.memoryMap().load(SednaVm.UART_BASE, Sizes.SIZE_8_LOG2));
+
                     var timedRead = executor.submit(() -> vm.readSerialOutputTimed(16));
                     assertArrayEquals(new byte[]{'x'},
                             timedRead.get(5, TimeUnit.SECONDS).bytes());
