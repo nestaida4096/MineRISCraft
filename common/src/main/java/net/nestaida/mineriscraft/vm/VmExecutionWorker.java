@@ -428,8 +428,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "nativeRunDelta={}, nativeRetiredDelta={}, nativeFallbackDelta={}, " +
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
                                 "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, nativeFallbackReasonCounts={}, " +
-                                "nativeFallbackReasonDelta={}, nativeFallbackInterpreterMsDelta={}, " +
-                                "nativeFallbackInterpreterSamplesDelta={}, nativeFallbackInterpreterAvgUs={}, " +
+                                "nativeFallbackReasonDelta={}, nativeFallbackInterpreterMsDelta={}, nativeFallbackInterpreterMsTotal={}, " +
+                                "nativeFallbackInterpreterSamplesDelta={}, nativeFallbackInterpreterSamplesTotal={}, nativeFallbackInterpreterAvgUs={}, " +
                                 "nativeDbtTimingMsDelta={}, nativeDbtTimingSamplesDelta={}, nativeHookNonRunMsDelta={}, " +
                                 "externalRamWrites={}, externalRamWriteBytes={}, " +
                                 "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFallbackReason={}, " +
@@ -481,7 +481,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
                         nativeMetrics.fallbackRate(), nativeMetrics.fallbackReasonCounts(),
                         fallbackReasonDelta, formatNanosAsMillis(fallbackInterpreterNanosDelta),
-                        fallbackInterpreterSamplesDelta, fallbackInterpreterAvgUs,
+                        formatNanosAsMillis(fallbackInterpreterNanosNow),
+                        fallbackInterpreterSamplesDelta, fallbackInterpreterSamplesNow,
+                        fallbackInterpreterAvgUs,
                         formatNanosAsMillis(lockTimingNanosDelta), lockTimingSamplesDelta, nativeHookNonRunMsDelta,
                         nativeMetrics.externalRamWriteCount(),
                         nativeMetrics.externalRamWriteBytes(), nativeMetrics.cachedBlockCount(),
