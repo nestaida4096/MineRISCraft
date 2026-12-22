@@ -94,6 +94,9 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         vm.executionAccountingSnapshot();
                 long retired = Math.max(0L,
                         afterAccounting.instructionsRetired() - beforeAccounting.instructionsRetired());
+                long boardStepElapsedNanos = Math.max(0L,
+                        afterAccounting.boardStepNanos() - beforeAccounting.boardStepNanos());
+                double execMips = VmExecutionWorker.calculateMips(retired, boardStepElapsedNanos);
                 long afterPc = vm.programCounter();
                 NativeR5Cpu.NativeExecutionMetrics afterNative = afterAccounting.nativeMetrics();
                 long nativeRunDelta = delta(afterNative.nativeRunCount(), beforeNative.nativeRunCount());
@@ -151,7 +154,9 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "warmupInstructionsRetired=%d%n"
                                 + "durationMillis=%d%n"
                                 + "elapsedNanos=%d%n"
+                                + "boardStepElapsedNanos=%d%n"
                                 + "instructionsRetired=%d%n"
+                                + "execMips=%.6f%n"
                                 + "nativeInstructionsRetiredMeasured=%d%n"
                                 + "nonNativeInstructionsRetiredMeasured=%d%n"
                                 + "nativeAccountingConsistent=%s%n"
@@ -194,8 +199,8 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         firstBootFlashTiming.totalTimedReads(),
                         firstBootFlashTiming.totalReadNanos() / 1_000_000.0,
                         beforePc, afterPc, vm.isHalted(),
-                        warmupRetired, durationMillis, elapsedNanos, retired,
-                        nativeRetiredDelta, nonNativeRetired, nativeAccountingConsistent,
+                        warmupRetired, durationMillis, elapsedNanos, boardStepElapsedNanos,
+                        retired, execMips, nativeRetiredDelta, nonNativeRetired, nativeAccountingConsistent,
                         guestSystemResetDelta, guestSystemPowerOffDelta,
                         VmExecutionWorker.calculateMips(retired, elapsedNanos),
                         afterNative.optInEnabled(), afterNative.engineAvailable(),
