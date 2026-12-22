@@ -330,6 +330,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long frameSnapshotAvgUs = mailbox == null ? 0 : mailbox.averageSnapshotMicros();
                 long frameEncodeAvgUs = mailbox == null ? 0 : mailbox.averageEncodeMicros();
                 long frameEncodeMaxMs = mailbox == null ? 0 : mailbox.maxEncodeNanos.get() / 1_000_000L;
+                long frameQueueWaitAvgUs = mailbox == null ? 0 : mailbox.averageQueueWaitMicros();
+                long frameQueueWaitMaxMs = mailbox == null ? 0 : mailbox.maxQueueWaitNanos.get() / 1_000_000L;
+                long frameQueueWaitSamples = mailbox == null ? 0 : mailbox.queueWaitSamples.get();
                 long frameEncoded = mailbox == null ? 0 : mailbox.encodedFrames.get();
                 long frameCoalesced = mailbox == null ? 0 : mailbox.coalescedFrames.get();
                 FirmwareFlashDevice.AccessSnapshot codeFlash = snapshot == null ? null : snapshot.codeFlashAccess();
@@ -354,6 +357,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "ra=0x{}, sp=0x{}, a0=0x{}, a1=0x{}, a2=0x{}, " +
                                 "codeFlash={}, varsFlash={}, serialTail={}, " +
                                 "frameSnapshotAvgUs={}, frameEncodeAvgUs={}, frameEncodeMaxMs={}, " +
+                                "frameQueueWaitAvgUs={}, frameQueueWaitMaxMs={}, frameQueueWaitSamples={}, " +
                                 "frameEncoded={}, frameCoalesced={}, boardStepAvgUs={}, batchOverheadAvgUs={}, " +
                                 "schedulerAvgUs={}, managerTickAvgUs={}, guestIoAvgUs={}, sliceAvgUs={}, " +
                                 "sliceGapAvgUs={}, budgetWaitAvgUs={}, budgetWaits={}, " +
@@ -396,8 +400,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                         hexRegister(registers, 12),
                         formatFlashAccess(codeFlash), formatFlashAccess(varsFlash),
                         sanitizeSerialTail(serialTail), frameSnapshotAvgUs, frameEncodeAvgUs,
-                        frameEncodeMaxMs, frameEncoded, frameCoalesced,
-                        boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
+                        frameEncodeMaxMs, frameQueueWaitAvgUs, frameQueueWaitMaxMs, frameQueueWaitSamples,
+                        frameEncoded, frameCoalesced, boardStepAvgUs, batchOverheadAvgUs, schedulerAvgUs, managerTickAvgUs,
                         guestIoAvgUs, sliceAvgUs, sliceGapAvgUs, budgetWaitAvgUs, budgetWaitSamples,
                         sliceNanos / 1_000_000.0, tickNanos / 1_000_000.0, ioNanos / 1_000_000.0,
                         gapNanos / 1_000_000.0, budgetWaitNanos / 1_000_000.0, schedulerTicks,
@@ -554,6 +558,7 @@ public final class VmExecutionWorker implements AutoCloseable {
 
     private void scheduleFramebufferEncoding(UUID guestId, IoMailbox mailbox) {
         if (closed.get() || !mailbox.framebufferEncoding.compareAndSet(false, true)) return;
+        mailbox.frameEncodeQueuedAtNanos.set(System.nanoTime());
         try {
             framebufferExecutor.execute(() -> encodePendingFramebufferFrames(guestId, mailbox));
         } catch (RejectedExecutionException exception) {
@@ -566,6 +571,13 @@ public final class VmExecutionWorker implements AutoCloseable {
     }
 
     private void encodePendingFramebufferFrames(UUID guestId, IoMailbox mailbox) {
+        long queuedAt = mailbox.frameEncodeQueuedAtNanos.getAndSet(0L);
+        if (queuedAt != 0L) {
+            long queueWait = Math.max(0L, System.nanoTime() - queuedAt);
+            mailbox.frameQueueWaitNanos.addAndGet(queueWait);
+            mailbox.queueWaitSamples.incrementAndGet();
+            mailbox.maxQueueWaitNanos.accumulateAndGet(queueWait, Math::max);
+        }
         try {
             while (!closed.get() && mailboxes.get(guestId) == mailbox) {
                 byte[] pixels = mailbox.pendingFramebufferPixels.getAndSet(null);
@@ -727,6 +739,10 @@ public final class VmExecutionWorker implements AutoCloseable {
         private final AtomicLong frameSnapshotSamples = new AtomicLong();
         private final AtomicLong frameEncodeNanos = new AtomicLong();
         private final AtomicLong frameEncodeSamples = new AtomicLong();
+        private final AtomicLong frameEncodeQueuedAtNanos = new AtomicLong();
+        private final AtomicLong frameQueueWaitNanos = new AtomicLong();
+        private final AtomicLong queueWaitSamples = new AtomicLong();
+        private final AtomicLong maxQueueWaitNanos = new AtomicLong();
         private final AtomicLong maxEncodeNanos = new AtomicLong();
         private final AtomicLong encodedFrames = new AtomicLong();
         private final AtomicLong coalescedFrames = new AtomicLong();
@@ -739,6 +755,11 @@ public final class VmExecutionWorker implements AutoCloseable {
         private long averageEncodeMicros() {
             long samples = frameEncodeSamples.get();
             return samples == 0 ? 0 : frameEncodeNanos.get() / samples / 1_000L;
+        }
+
+        private long averageQueueWaitMicros() {
+            long samples = queueWaitSamples.get();
+            return samples == 0 ? 0 : frameQueueWaitNanos.get() / samples / 1_000L;
         }
     }
 }
