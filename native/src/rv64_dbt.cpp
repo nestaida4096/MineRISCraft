@@ -822,6 +822,9 @@ struct Rv64Dbt::Impl {
         bool tier2_requested{};
         RegionFn function{};
         std::unordered_set<std::uint64_t> block_starts;
+        // Contiguous membership list for the optional small-region lookup experiment.
+        // The hash set remains authoritative for invalidation and reverse indexing.
+        std::vector<std::uint64_t> block_start_list;
         llvm::orc::ResourceTrackerSP tracker;
         std::uint64_t last_used{};
         std::uint64_t invocation_count{};
@@ -912,6 +915,7 @@ struct Rv64Dbt::Impl {
             configured_codegen_optimization_level_name()};
     const llvm::CodeGenOptLevel codegen_optimization_level{
             codegen_optimization_level_for(codegen_optimization_level_name)};
+    const bool linear_region_hint{configured_flag("MINE_RV64_DBT_LINEAR_REGION_HINT")};
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
@@ -981,12 +985,12 @@ struct Rv64Dbt::Impl {
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
         std::fprintf(stderr,
-                "[rv64-dbt-config] opt=%s codegen-opt=%s tiered-jit=%u "
+                "[rv64-dbt-config] opt=%s codegen-opt=%s linear-region-hint=%u tiered-jit=%u "
                 "tier2-opt=O2 queue-capacity=%zu region-blocks=%zu "
                 "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu "
                 "jit-compile-threshold=%llu\n",
                 optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
-                tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
+                linear_region_hint ? 1U : 0U, tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
                 max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
                 static_cast<unsigned long long>(hot_region_threshold),
                 static_cast<unsigned long long>(jit_compile_threshold));
@@ -1192,9 +1196,13 @@ struct Rv64Dbt::Impl {
 
         // A hot firmware loop usually remains within one compiled region for many calls.
         // Avoid both the region-index lookup and candidate scan on that common path.
-        if (last_region_hint && last_region_hint->scheduler_block == scheduler_block
-                && last_region_hint->block_starts.contains(pc)) {
-            return record_hit(last_region_hint);
+        if (last_region_hint && last_region_hint->scheduler_block == scheduler_block) {
+            const bool contains = linear_region_hint
+                    ? std::find(last_region_hint->block_start_list.begin(),
+                            last_region_hint->block_start_list.end(), pc)
+                            != last_region_hint->block_start_list.end()
+                    : last_region_hint->block_starts.contains(pc);
+            if (contains) return record_hit(last_region_hint);
         }
 
         // Indirect JALR targets frequently move between independently compiled
@@ -2368,6 +2376,8 @@ struct Rv64Dbt::Impl {
         compiled->optimization_tier = tier;
         compiled->function = symbol->toPtr<RegionFn>();
         compiled->block_starts = snapshot.block_starts;
+        compiled->block_start_list.assign(
+                snapshot.block_starts.begin(), snapshot.block_starts.end());
         compiled->tracker = std::move(tracker);
         return compiled;
     }
