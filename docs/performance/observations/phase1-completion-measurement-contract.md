@@ -4,7 +4,7 @@
 
 This measurement set is intended to satisfy MineRISCraft Issue #23's Phase 1 completion condition: identify the major time-consuming execution paths and explain the dominant Native-to-Interpreter fallback reasons using repeated, same-workload measurements.
 
-The cross-platform firmware workflow pins Sedna to `perf/phase1-fallback-timing` so both operating systems use the same interpreter-fallback timing hook. The Java lock-diagnostics smoke executes a legal F/D instruction sequence that Native does not own, forcing Sedna to handle the instruction and making the cumulative fallback timing assertion deterministic.
+The cross-platform firmware workflow pins Sedna to `perf/phase1-fallback-timing` so both operating systems use the same interpreter-fallback timing hook. The Java lock-diagnostics smoke deliberately starts at PC=0 below mapped guest RAM, forcing the observed unsupported-fetch Interpreter fallback and making the cumulative timing assertion deterministic.
 
 ## One-window measurements
 
@@ -48,6 +48,6 @@ Native DBT remains opt-in unless the repeated per-platform results show a consis
 
 Workflow #234 passed firmware validation, Windows/Linux CTest, JNI smoke, and Interpreter fallback smoke. Both platform jobs then failed in `:common:testNativeDbtLockDiagnostics` because the new timing smoke used only Native-supported integer instructions; no Interpreter fallback occurred, so the test's positive-fallback assertion was invalid. This was a test-fixture defect, not a compile or JNI initialization failure.
 
-The smoke workload now configures `mstatus.FS=Initial` and executes a legal F/D sequence beginning with `FLW`, which is deliberately outside the Native DBT supported subset. This makes Sedna's Interpreter handoff deterministic, allowing the test to assert cumulative fallback nanoseconds and sample counts. The CI preflight also checks that the fixture contains the expected F/D instructions.
+The first correction attempted a legal F/D instruction sequence, but CI showed the SednaVm debugger setup began fetching at PC=0 and never reached that sequence. The fixture now deliberately sets the PC to 0 (below mapped guest RAM), exercising the observed `unsupported-fetch` Interpreter handoff directly. It asserts zero retired guest instructions plus positive cumulative fallback nanoseconds and sample counts. The CI preflight checks for this explicit below-RAM setup.
 
 Manual Build #50 passed on the same implementation commit, including Fabric and NeoForge JAR construction. Cross-platform verification of the corrected fixture remains pending; do not mark the cumulative fallback timing change validated until Windows and Linux lock-diagnostics smoke tasks pass.
