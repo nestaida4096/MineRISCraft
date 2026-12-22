@@ -91,9 +91,11 @@ class SednaVmTest {
     void preservesVmLifetimeRetiredInstructionsAcrossGuestSystemReset() {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
         try (SednaVm vm = new SednaVm(16, limits)) {
-            // addi x3, x0, 1; sw x2, 0(x1) writes SYSCON_RESET.
+            // addi x3, x0, 1; jal x0, +4; sw x2, 0(x1) writes SYSCON_RESET.
+            // The JAL ends the interpreter trace so the reset store runs on the next step.
             vm.writePhysicalMemory(SednaVm.RAM_BASE, new byte[] {
                     (byte) 0x93, 0x01, 0x10, 0x00,
+                    0x6f, 0x00, 0x40, 0x00,
                     0x23, (byte) 0xA0, 0x20, 0x00
             });
             vm.setGeneralRegister(1, 0x01000000L);
@@ -102,10 +104,12 @@ class SednaVmTest {
 
             vm.executeInstructions(1);
             long retiredBeforeReset = vm.instructionsRetired();
-            assertTrue(retiredBeforeReset > 0L);
+            assertEquals(2L, retiredBeforeReset,
+                    "the first step should retire addi and the trace-ending JAL");
             assertEquals(0L, vm.guestSystemResetCount());
 
-            vm.executeInstructions(1);
+            // Pay the interpreter trace's one-cycle overshoot, then execute the reset store.
+            vm.executeInstructions(2);
 
             assertEquals(1L, vm.guestSystemResetCount());
             assertEquals(retiredBeforeReset + 1L, vm.instructionsRetired(),
