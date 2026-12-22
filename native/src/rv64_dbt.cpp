@@ -2733,7 +2733,12 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         impl_->clear_region("shared-code-epoch-changed");
         impl_->observed_code_epoch = current_code_epoch;
     }
-    impl_->drain_completed_compiles();
+    // Completed tier-2 compilations can only exist when the tiered JIT worker
+    // was started. The production default keeps tiered JIT disabled, so avoid
+    // taking compile_mutex and swapping an always-empty queue on every run.
+    if (impl_->tiered_jit_enabled) {
+        impl_->drain_completed_compiles();
+    }
     if (instruction_count > std::numeric_limits<std::uint64_t>::max() - state.retired) {
         throw std::overflow_error("retired counter overflow");
     }
@@ -2749,7 +2754,10 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         }
         // Collect completed tier-2 code at instruction-safe boundaries. The
         // generated function from the previous iteration has already returned.
-        impl_->drain_completed_compiles();
+        // With tiered JIT disabled there is no worker and no completed queue.
+        if (impl_->tiered_jit_enabled) {
+            impl_->drain_completed_compiles();
+        }
         auto* selected_region = impl_->find_region(state.pc, scheduler_block);
         if (!selected_region) {
             if (dbt_timing_enabled()) {
