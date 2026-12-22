@@ -3,6 +3,9 @@ package net.nestaida.mineriscraft.vm;
 import li.cil.sedna.api.Sizes;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class SednaVmTest {
@@ -79,6 +82,28 @@ class SednaVmTest {
 
             vm.memoryMap().store(SednaVm.UART_BASE, 'o', Sizes.SIZE_8_LOG2);
             assertArrayEquals(new byte[]{'o'}, vm.readSerialOutput(16));
+        }
+    }
+
+    @Test
+    void serialOutputDoesNotWaitForTheVmExecutionMonitor() throws Exception {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            vm.memoryMap().store(SednaVm.UART_BASE, 'x', Sizes.SIZE_8_LOG2);
+            var executor = Executors.newSingleThreadExecutor();
+            try {
+                synchronized (vm) {
+                    var timedRead = executor.submit(() -> vm.readSerialOutputTimed(16));
+                    assertArrayEquals(new byte[]{'x'},
+                            timedRead.get(5, TimeUnit.SECONDS).bytes());
+
+                    vm.memoryMap().store(SednaVm.UART_BASE, 'y', Sizes.SIZE_8_LOG2);
+                    var ordinaryRead = executor.submit(() -> vm.readSerialOutput(16));
+                    assertArrayEquals(new byte[]{'y'}, ordinaryRead.get(5, TimeUnit.SECONDS));
+                }
+            } finally {
+                executor.shutdownNow();
+            }
         }
     }
 
