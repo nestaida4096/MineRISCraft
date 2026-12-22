@@ -58,9 +58,18 @@ def main() -> int:
                 "NativeR5Cpu must record actual interpreter fallback time by reason.")
         require("nativeFallbackReasonDelta" in java_vm_worker and
                 "nativeFallbackInterpreterMsDelta" in java_vm_worker and
+                "nativeFallbackInterpreterMsTotal" in java_vm_worker and
+                "nativeFallbackInterpreterSamplesDelta" in java_vm_worker and
+                "nativeFallbackInterpreterSamplesTotal" in java_vm_worker and
+                "formatNanosAsMillis(fallbackInterpreterNanosNow)" in java_vm_worker and
+                "fallbackInterpreterSamplesNow" in java_vm_worker and
                 "nativeDbtTimingMsDelta" in java_vm_worker and
                 "frameEncodeWindowMs" in java_vm_worker,
-                "Five-second progress output must include fallback, JNI, and framebuffer timing deltas.")
+                "Progress output must include fallback window deltas and cumulative totals, JNI, and framebuffer timing.")
+        require("fallbackInterpreterNanosByReason" in java_lock_smoke and
+                "fallbackInterpreterSamplesByReason" in java_lock_smoke and
+                "interpreterFallbackCount()" in java_lock_smoke,
+                "Java lock diagnostics smoke must assert cumulative Interpreter fallback timing and samples.")
         require("recordNativeHook" in java_lock_diagnostics and
                 "totalNanosSnapshot" in java_lock_diagnostics and
                 "summary enabled=true" in java_lock_diagnostics and
