@@ -847,6 +847,27 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     public synchronized byte[] readSerialOutput(int maximumBytes) {
+        return readSerialOutputLocked(maximumBytes);
+    }
+
+    /**
+     * Reads serial output while separating monitor acquisition wait from the
+     * actual UART drain. This is used only by verbose diagnostics so normal
+     * guest execution and ordinary I/O polling do not acquire extra timers.
+     */
+    public SerialOutputRead readSerialOutputTimed(int maximumBytes) {
+        long monitorWaitStarted = System.nanoTime();
+        synchronized (this) {
+            long acquiredAt = System.nanoTime();
+            byte[] bytes = readSerialOutputLocked(maximumBytes);
+            long completedAt = System.nanoTime();
+            return new SerialOutputRead(bytes,
+                    Math.max(0L, acquiredAt - monitorWaitStarted),
+                    Math.max(0L, completedAt - acquiredAt));
+        }
+    }
+
+    private byte[] readSerialOutputLocked(int maximumBytes) {
         ensureOpen();
         if (maximumBytes < 0) {
             throw new IllegalArgumentException("Maximum byte count must not be negative.");
@@ -861,6 +882,15 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
             result[count++] = (byte) value;
         }
         return java.util.Arrays.copyOf(result, count);
+    }
+
+    public record SerialOutputRead(byte[] bytes, long monitorWaitNanos, long readNanos) {
+        public SerialOutputRead {
+            Objects.requireNonNull(bytes, "bytes");
+            if (monitorWaitNanos < 0L || readNanos < 0L) {
+                throw new IllegalArgumentException("Serial read timings must not be negative.");
+            }
+        }
     }
 
     public synchronized boolean isHalted() {
