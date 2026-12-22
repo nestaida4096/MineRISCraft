@@ -578,6 +578,27 @@ jobs:
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing \
             --no-daemon --stacktrace --console=plain 2>&1 | tee native-dbt-lock-diagnostics.log
 
+      - name: Profile Interpreter integer-loop and long-trace hot paths (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $base = @("-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
+          gradle :common:benchmarkVmProfile :common:benchmarkVmTraceProfile @base 2>&1 | Tee-Object -FilePath interpreter-hotpath-profile.log
+          if ($LASTEXITCODE -ne 0) { throw "Interpreter JFR profiling failed (exit=$LASTEXITCODE)." }
+          jfr summary common/build/reports/benchmarks/sedna-hotpath.jfr
+          jfr summary common/build/reports/benchmarks/sedna-trace-hotpath.jfr
+
+      - name: Profile Interpreter integer-loop and long-trace hot paths (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          gradle :common:benchmarkVmProfile :common:benchmarkVmTraceProfile \
+            -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing \
+            --no-daemon --console=plain 2>&1 | tee interpreter-hotpath-profile.log
+          jfr summary common/build/reports/benchmarks/sedna-hotpath.jfr
+          jfr summary common/build/reports/benchmarks/sedna-trace-hotpath.jfr
+
       - name: Benchmark Interpreter and Native with identical workload (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
@@ -699,6 +720,42 @@ jobs:
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$native_log"
             grep -Fq '[mineriscraft-dbt-lock] summary enabled=true' "$native_log" || { echo "::error::Native DBT lock timing summary is missing (run=$run)."; exit 1; }
             grep -Fq 'metric=native-rv64-dbt.run-jni-duration' "$native_log" || { echo "::error::Native DBT JNI run timing is missing (run=$run)."; exit 1; }
+          done
+
+      - name: Benchmark actual firmware with linear region-hint lookup (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_LINEAR_REGION_HINT: "1"
+        run: |
+          $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
+          if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PworkerBenchmarkNativeLockDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
+          "linearRegionHintRepeats=$repeatCount" | Tee-Object -FilePath firmware-native-linear-region-hint-manifest.txt
+          for ($run = 1; $run -le $repeatCount; $run++) {
+            $log = "firmware-native-linear-region-hint-run-$run.log"
+            Write-Host "Actual firmware Native linear-region-hint run $run/$repeatCount (Windows)"
+            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "Native linear-region-hint firmware benchmark failed (run=$run, exit=$LASTEXITCODE)." }
+          }
+
+      - name: Benchmark actual firmware with linear region-hint lookup (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_LINEAR_REGION_HINT: "1"
+        run: |
+          set -euo pipefail
+          repeats="$FIRMWARE_BENCHMARK_REPEATS"
+          [[ "$repeats" =~ ^[1-5]$ ]] || { echo "::error::firmware_repeats must be between 1 and 5 (actual=$repeats)."; exit 2; }
+          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PworkerBenchmarkNativeLockDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
+          echo "linearRegionHintRepeats=$repeats" | tee firmware-native-linear-region-hint-manifest.txt
+          for run in $(seq 1 "$repeats"); do
+            log="firmware-native-linear-region-hint-run-$run.log"
+            echo "Actual firmware Native linear-region-hint run $run/$repeats (Linux)"
+            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$log"
           done
 
       - name: Profile actual firmware Native DBT execution (Windows)
@@ -825,6 +882,10 @@ jobs:
             firmware-interpreter-run-*.log
             firmware-native-run-*.log
             firmware-repeat-manifest.txt
+            firmware-native-linear-region-hint-manifest.txt
+            firmware-native-linear-region-hint-run-*.log
+            interpreter-hotpath-profile.log
+            common/build/reports/benchmarks/*.jfr
             firmware-native-hot4-region*.log
             firmware-native-codegen-o2-region*.log
             firmware-native-codegen-o3-region16.log
