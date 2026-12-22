@@ -1072,12 +1072,19 @@ public final class NativeSednaCpuDifferential {
                                 && vm.instructionsRetired() > beforePause,
                         "guest resumes Native execution after pause");
 
+                final long beforeResetRetired = vm.instructionsRetired();
+                require(beforeResetRetired > 0,
+                        "runtime lifecycle reaches reset with a non-zero VM-lifetime retired count");
                 require(manager.resetGuest(guestId), "runtime manager resets the active guest");
                 final VmRuntimeManager.GuestInfo reset = manager.getGuestInfo(guestId).orElseThrow();
                 require(reset.resetCount() == 1 && !reset.paused()
-                                && reset.instructionsRetired() == 0
+                                && reset.instructionsRetired() >= beforeResetRetired
+                                && reset.instructionsRetired() == vm.instructionsRetired()
                                 && vm.generalRegisters()[1] == 0,
-                        "hard reset clears CPU state and preserves guest registration");
+                        "hard reset clears architectural CPU state, preserves monotonic VM-lifetime retirement accounting, and keeps guest registration"
+                                + " (beforeRetired=" + beforeResetRetired
+                                + ", afterRetired=" + reset.instructionsRetired()
+                                + ", x1=" + vm.generalRegisters()[1] + ")");
                 final byte[] resetProgram = vm.debugInterface().loadDebug(RAM_BASE, 8);
                 require(resetProgram.length == 8,
                         "hard reset preserves guest RAM and its loaded program");
