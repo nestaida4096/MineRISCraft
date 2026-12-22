@@ -666,7 +666,7 @@ jobs:
         run: |
           $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
           if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
-          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PworkerBenchmarkNativeLockDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
           "firmwareRepeats=$repeatCount" | Tee-Object -FilePath firmware-repeat-manifest.txt
           for ($run = 1; $run -le $repeatCount; $run++) {
             $interpreterLog = "firmware-interpreter-run-$run.log"
@@ -687,7 +687,7 @@ jobs:
           set -euo pipefail
           repeats="$FIRMWARE_BENCHMARK_REPEATS"
           [[ "$repeats" =~ ^[1-5]$ ]] || { echo "::error::firmware_repeats must be between 1 and 5 (actual=$repeats)."; exit 2; }
-          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
+          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PworkerBenchmarkNativeLockDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
           echo "firmwareRepeats=$repeats" | tee firmware-repeat-manifest.txt
           for run in $(seq 1 "$repeats"); do
             interpreter_log="firmware-interpreter-run-$run.log"
