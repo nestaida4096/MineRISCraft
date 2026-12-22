@@ -368,7 +368,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "boardStepPerSliceAvgUs={}, batchesPerSlice={}, sliceCountWindow={}, " +
                                 "nativeRunDelta={}, nativeRetiredDelta={}, nativeFallbackDelta={}, " +
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
-                                "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, " +
+                                "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, nativeFallbackReasonCounts={}, " +
                                 "externalRamWrites={}, externalRamWriteBytes={}, " +
                                 "nativeCachedBlocks={}, nativeLastExit={}, nativeLastFallbackReason={}, " +
                                 "nativeLastFaultPc=0x{}, nativeLastFaultValue=0x{}, nativeLastFaultInstruction=0x{}, nativeLastFaultCause={}, " +
@@ -413,7 +413,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                         nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
                         nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
-                        nativeMetrics.fallbackRate(), nativeMetrics.externalRamWriteCount(),
+                        nativeMetrics.fallbackRate(), nativeMetrics.fallbackReasonCounts(),
+                        nativeMetrics.externalRamWriteCount(),
                         nativeMetrics.externalRamWriteBytes(), nativeMetrics.cachedBlockCount(),
                         nativeMetrics.lastExitReason(), nativeMetrics.lastFallbackReason(),
                         Long.toUnsignedString(nativeMetrics.lastFaultPc(), 16),
