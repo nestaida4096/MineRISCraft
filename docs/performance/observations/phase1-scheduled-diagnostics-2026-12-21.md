@@ -121,3 +121,57 @@ Phase 1 remains **in progress**. Run #214 confirms the new verbose diagnostics a
 5. Collect final fallback/run/retired counters over explicitly aligned measurement windows.
 
 No Phase 2 work is started. Interpreter remains the default; Native DBT remains opt-in.
+
+
+---
+
+## Phase 1 follow-up — Workflow #215 (2026-12-21)
+
+- Workflow: [#215 / 50783607213](https://github.com/nestaida4096/MineRISCraft/actions/runs/50783607213)
+- Trigger: `push`; head commit `0301e7691025dbc7afdeae7f18a36fadf269d9c0`.
+- All six jobs succeeded. Windows/Linux build-test-benchmark, firmware bundle, multi-platform JAR packaging, and both packaged-JAR smoke checks passed.
+- Windows diagnostics artifact: `17430782613`; Linux diagnostics artifact: `17431940688`.
+- Each mode/platform still has one process in this run. First two startup progress samples excluded; medians/ranges below use the remaining seven 5-second rolling samples. These are not independent repeats.
+
+### Actual firmware rolling medians
+
+| Platform | Mode | mips median (range) | execMips median (range) |
+|---|---|---:|---:|
+| Windows x86-64 | Interpreter | 162.046 (149.198–178.242) | 155.992 (155.025–173.490) |
+| Windows x86-64 | Native DBT | 130.650 (127.828–145.757) | 135.771 (127.046–136.191) |
+| Linux x86-64 | Interpreter | 149.599 (132.343–179.083) | 151.533 (148.465–152.193) |
+| Linux x86-64 | Native DBT | 182.679 (95.960–422.172) | 156.978 (154.390–158.916) |
+
+- By rolling `execMips`, Native is approximately 13.0% below Interpreter on Windows and 3.6% above Interpreter on Linux.
+- Worker `mips` is substantially more volatile on Linux Native than `execMips`; do not treat the 182.679 MIPS median as a stable Native speedup.
+- The final benchmark summaries report Windows Interpreter 162.586517 MIPS / Native 133.710712 MIPS, and Linux Interpreter 151.000346 MIPS / Native 164.091097 MIPS. These are separate aggregate fields and should not be conflated with rolling medians.
+
+### Verbose timing medians
+
+| Platform | Mode | boardStepAvgUs | managerTickAvgUs | guestIoAvgUs | schedulerAvgUs | sliceGapAvgUs | frameSnapshotAvgUs | frameEncodeAvgUs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Windows | Interpreter | 1436 | 6459 | 4583 | 1 | 4 | 576 | 6531 |
+| Windows | Native DBT | 1841 | 7414 | 5943 | 2 | 5 | 592 | 6696 |
+| Linux | Interpreter | 1471 | 6608 | 5218 | 0 | 2 | 545 | 4228 |
+| Linux | Native DBT | 1591 | 6385 | 4222 | 0 | 2 | 520 | 4503 |
+
+These are separately accumulated counters. Their accounting scopes may overlap; do not sum them or convert them to CPU/external percentages until the source definitions and windows are validated. In this run, scheduler and slice-gap medians remain small compared with the manager/guest-I/O counters. This is a prioritization signal, not proof that manager or I/O work is blocking the CPU thread.
+
+### Native counters
+
+| Platform | nativeRunsMeasured | nativeInstructionsRetiredMeasured | Retired/run | interpreterFallbacksMeasured |
+|---|---:|---:|---:|---:|
+| Windows | 64,017 | 4,000,003,130 | 62,483.5 | 16 |
+| Linux | 80,144 | 5,009,000,000 | 62,500.0 | 0 |
+
+Last fallback reason is `NATIVE_COLD_REGION` on both platforms. Run-length values remain close to the 62,500 instruction ceiling; this does not establish short Native regions as the dominant bottleneck.
+
+### Comparison with #214 and decision
+
+The #215 rolling medians differ materially from #214, particularly Linux Interpreter/Native worker `mips`. This confirms that one process per mode/platform is insufficient for a stable conclusion. Native `execMips` is still below Interpreter on Windows and only slightly above it on Linux. Keep Interpreter as default and Native DBT opt-in.
+
+Phase 1 remains **in progress**. Next action is to run several independent process launches per platform and mode on the same runner with fixed firmware, Java, VM settings, and duration; keep separate logs and aggregate across runs. Then inspect source-level counter definitions and the worker/board elapsed-time accounting before assigning CPU-versus-external percentages. Do not start Phase 2 yet.
+
+## Repeat-run workflow support
+
+Commit `35856c10cbfc4e6d731bde845788c587855fae7b` adds `firmware_repeats` (1–5, default 3) to manual dispatch and uses three repeats by default on push. Windows/Linux now emit separate `firmware-interpreter-run-N.log` and `firmware-native-run-N.log` files plus a repeat manifest. The commit triggered Workflow #216; its validation is pending.
