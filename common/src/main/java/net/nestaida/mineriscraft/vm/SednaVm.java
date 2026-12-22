@@ -85,7 +85,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private boolean bootStarted;
     private volatile boolean executionPaused;
     private long executionResetCount;
-    private boolean closed;
+    private volatile boolean closed;
     private long executionBatches;
     private long executionNanos;
     private long boardStepNanos;
@@ -846,28 +846,42 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return true;
     }
 
-    public synchronized byte[] readSerialOutput(int maximumBytes) {
-        return readSerialOutputLocked(maximumBytes);
+    /**
+     * UART owns a device-level lock for transmit FIFO/register access. Do not
+     * take the VM lifecycle monitor here: guest execution holds that monitor
+     * for the complete instruction batch and must not stall serial polling.
+     */
+    public byte[] readSerialOutput(int maximumBytes) {
+        return readSerialOutputDevice(maximumBytes);
     }
 
     /**
-     * Reads serial output while separating monitor acquisition wait from the
-     * actual UART drain. This is used only by verbose diagnostics so normal
-     * guest execution and ordinary I/O polling do not acquire extra timers.
+     * Verbose-only variant that separates UART device-lock wait from the
+     * protected read operation without acquiring the SednaVm instance monitor.
      */
     public SerialOutputRead readSerialOutputTimed(int maximumBytes) {
-        long monitorWaitStarted = System.nanoTime();
-        synchronized (this) {
-            long acquiredAt = System.nanoTime();
-            byte[] bytes = readSerialOutputLocked(maximumBytes);
-            long completedAt = System.nanoTime();
-            return new SerialOutputRead(bytes,
-                    Math.max(0L, acquiredAt - monitorWaitStarted),
-                    Math.max(0L, completedAt - acquiredAt));
+        ensureOpen();
+        if (maximumBytes < 0) {
+            throw new IllegalArgumentException("Maximum byte count must not be negative.");
         }
+        byte[] result = new byte[maximumBytes];
+        int count = 0;
+        long lockWaitNanos = 0L;
+        long readNanos = 0L;
+        while (count < maximumBytes) {
+            UART16550A.TimedRead timed = uart.readTimed();
+            lockWaitNanos = Math.addExact(lockWaitNanos, timed.lockWaitNanos());
+            readNanos = Math.addExact(readNanos, timed.readNanos());
+            if (timed.value() < 0) {
+                break;
+            }
+            result[count++] = (byte) timed.value();
+        }
+        return new SerialOutputRead(java.util.Arrays.copyOf(result, count),
+                lockWaitNanos, readNanos);
     }
 
-    private byte[] readSerialOutputLocked(int maximumBytes) {
+    private byte[] readSerialOutputDevice(int maximumBytes) {
         ensureOpen();
         if (maximumBytes < 0) {
             throw new IllegalArgumentException("Maximum byte count must not be negative.");
@@ -884,7 +898,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return java.util.Arrays.copyOf(result, count);
     }
 
-    public record SerialOutputRead(byte[] bytes, long monitorWaitNanos, long readNanos) {
+    public record SerialOutputRead(byte[] bytes, long uartLockWaitNanos, long readNanos) {
         public SerialOutputRead {
             Objects.requireNonNull(bytes, "bytes");
             if (monitorWaitNanos < 0L || readNanos < 0L) {
