@@ -88,6 +88,35 @@ class SednaVmTest {
         assertThrows(IllegalArgumentException.class, () -> new SednaVm(17, limits));
     }
     @Test
+    void preservesVmLifetimeRetiredInstructionsAcrossGuestSystemReset() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            // addi x3, x0, 1; sw x2, 0(x1) writes SYSCON_RESET.
+            vm.writePhysicalMemory(SednaVm.RAM_BASE, new byte[] {
+                    (byte) 0x93, 0x01, 0x10, 0x00,
+                    0x23, (byte) 0xA0, 0x20, 0x00
+            });
+            vm.setGeneralRegister(1, 0x01000000L);
+            vm.setGeneralRegister(2, 0x1000L);
+            vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
+
+            vm.executeInstructions(1);
+            long retiredBeforeReset = vm.instructionsRetired();
+            assertTrue(retiredBeforeReset > 0L);
+            assertEquals(0L, vm.guestSystemResetCount());
+
+            vm.executeInstructions(1);
+
+            assertEquals(1L, vm.guestSystemResetCount());
+            assertEquals(retiredBeforeReset, vm.instructionsRetired(),
+                    "VM-lifetime retired instructions must remain monotonic across a guest reset");
+            assertTrue(vm.instructionsRetiredPerHart()[0] >= retiredBeforeReset);
+            assertEquals(0L, vm.debugInterface().getGeneralRegisters()[1],
+                    "guest reset must still restore architectural registers");
+        }
+    }
+
+    @Test
     void distributesAggregateExecutionBudgetAcrossConfiguredHarts() {
         VmResourceLimits limits = new VmResourceLimits(
                 1, 1, 64, 64, 100, 4096, 4096, 2, 2);
