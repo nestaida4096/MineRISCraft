@@ -318,3 +318,40 @@ The following diagnostic-only changes were committed to `perf/native-register-sy
 The changes are committed but have not yet been confirmed by completed CI at the time of this report update. The cross-platform workflow and the repository Manual Build workflow have started for commit `7f04f572b6c724dfd840d590490476f1d3420721`. Do not treat compilation or runtime validation as passed until those runs complete successfully and the resulting logs are inspected.
 
 Interpreter remains the default; Native DBT remains opt-in. No execution algorithm or native batch-size change was made.
+
+
+---
+
+## Scheduled review — fallback timing instrumentation validation (2026-12-22)
+
+### Latest matching scheduled commit
+
+The latest Cross-platform Native DBT run whose head commit message contains the literal `[Schedule]` remains [Workflow #214](https://github.com/nestaida4096/MineRISCraft/actions/runs/50778073154), commit `38956c1f2ca1b5b272c263f4e28b1382a8a9ea9c` (`[Schedule] Record Phase 1 verbose firmware diagnostics`). It completed successfully on 2026-12-21. Later runs #215–#241 are newer workflow executions but their commit messages do not contain `[Schedule]`; they must not be misidentified as scheduled-tagged runs. The latest run #241 is reviewed separately below.
+
+### Corrected fallback smoke validation — Workflow #241
+
+[Cross-platform Native DBT #241](https://github.com/nestaida4096/MineRISCraft/actions/runs/51008305633), commit `ad13e9fcdf260c83d37c68728bdc793db56a8ebd` (`docs: correct fallback smoke fixture after CI evidence`), completed successfully on 2026-12-22. All six jobs passed:
+
+- pinned OpenSBI/EDK2 firmware bundle
+- Linux x86-64 build, CTest, differential/JNI tests and benchmarks
+- Windows x86-64 build, CTest, differential/JNI tests and benchmarks
+- combined JAR packaging
+- Windows packaged-JAR smoke
+- Linux packaged-JAR smoke
+
+Manual Build #57 also completed successfully: https://github.com/nestaida4096/MineRISCraft/actions/runs/51008305592.
+
+The corrected below-RAM fixture now exercises the intended `unsupported-fetch` fallback path. Both platform job logs contain the expected fallback validation result (`interpreterFallbacksMeasured` positive and `validation=PASS`). The production firmware Native logs also show per-window fallback timing fields and JNI/monitor timing deltas, including `nativeFallbackInterpreterMsDelta`, `nativeFallbackInterpreterSamplesDelta`, `nativeDbtTimingMsDelta`, and `nativeDbtTimingSamplesDelta`. This validates that the new instrumentation compiles and emits data on both OSes; the below-RAM smoke fixture is instrumentation validation only and is not a performance workload.
+
+Artifacts inspected:
+- Linux diagnostics: `17528176047`
+- Windows diagnostics: `17526034282`
+- Linux native runtime: `17525969953`
+- Windows native runtime: `17527286707`
+- combined multi-platform JARs: `17526583702`
+
+### Phase 1 decision and next action
+
+The fallback timing instrumentation is now CI-validated on Windows and Linux. This closes the specific validation gap noted after #239/#241, but it does not complete Phase 1. The actual firmware measurements still need a focused interpretation of the Windows/Linux performance split using the newly available aligned JNI/monitor and fallback-time data. Existing results do not justify enabling Native by default. Keep Interpreter as default and Native DBT opt-in; do not start Phase 2.
+
+Next: extract the aligned Native JNI run, Sedna monitor-hold, hook non-run, fallback Interpreter-time and sample-count deltas from the #241 production firmware logs for each platform/process; compare them with board-step/slice timing without summing nested counters. Then decide whether a further controlled repeat set is needed to test a specific platform-specific overhead hypothesis.
