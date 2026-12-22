@@ -9,6 +9,8 @@ import li.cil.sedna.riscv.R5CPUWithNativeExecution;
 import net.nestaida.mineriscraft.MineRISCraft;
 
 import java.util.Objects;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Sedna CPU adapter that accelerates the supported physical-RAM subset with MineRISCraft's
@@ -58,6 +60,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
     private NativeRv64Dbt.InterpreterRequired lastInterpreterRequired;
     private long interpreterRequiredCount;
     private volatile String lastFallbackReason = "NONE";
+    private final Map<String, Long> fallbackReasonCounts = new TreeMap<>();
 
     public NativeR5Cpu(final MemoryMap physicalMemory) {
         super(Objects.requireNonNull(physicalMemory, "physicalMemory"), null);
@@ -70,6 +73,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         nativeHookCount++;
         if (hasNativeExecutionBreakpoints()) {
             lastFallbackReason = "BREAKPOINT_PRESENT";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
@@ -78,6 +82,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             // Sedna owns translated S/U accesses and MPRV semantics. S-mode Bare is
             // accepted by the base gate because its fetch/data addresses are physical.
             lastFallbackReason = "PHYSICAL_EXECUTION_GATE (privilege_MPRV_or_SATP)";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
@@ -85,6 +90,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         if (!ensureNativeEngine()) {
             lastFallbackReason = "NATIVE_ENGINE_UNAVAILABLE";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
             return false;
@@ -110,6 +116,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         final long remaining = cycleLimit - mcycle;
         if (remaining <= 0) {
             lastFallbackReason = "CYCLE_BUDGET_EXHAUSTED";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             return false;
         }
@@ -161,6 +168,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.COLD_REGION) {
             lastFallbackReason = "NATIVE_COLD_REGION";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             // This is a deliberate temporary interpreter path, not stale code.
             // Keep the decoded entry counter so repeated execution can promote it.
@@ -170,6 +178,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.GUEST_EXCEPTION) {
             nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_GUEST_EXCEPTION";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             // Do not synthesize traps here. Re-execute the faulting instruction through Sedna,
             // which owns architectural trap delivery. A precise guest exception does not mutate
@@ -181,6 +190,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.INTERPRETER_REQUIRED) {
             nativeFallbackNeedsSingleStep = true;
             lastFallbackReason = "NATIVE_INTERPRETER_REQUIRED";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             // A translated region may retire earlier instructions before reaching
             // a host-owned MMIO operation. Retire that prefix, then let Sedna execute
@@ -194,6 +204,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         if (dbt.exitReason() == NativeRv64Dbt.ExitReason.STOP_REQUESTED) {
             lastFallbackReason = "NATIVE_STOP_REQUESTED";
+            fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             // The Sedna hook contract permits true only after architectural progress. Let
             // Sedna handle the current boundary (including pending-interrupt arbitration)
@@ -204,6 +215,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
 
         // An untranslated instruction/target must be handled by Sedna at the current PC.
         lastFallbackReason = "NATIVE_NO_PROGRESS_" + dbt.exitReason().name();
+        fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
         interpreterFallbackCount++;
         invalidateBeforeNextRun = true;
         return false;
@@ -391,7 +403,7 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                 fault == null ? -1L : fault.value(), fault == null ? -1L : fault.cause(),
                 fault == null ? -1 : fault.instruction(), interpreterRequiredCount,
                 handoff == null ? -1L : handoff.pc(), handoff == null ? -1L : handoff.value(),
-                handoff == null ? -1 : handoff.instruction());
+                handoff == null ? -1 : handoff.instruction(), fallbackReasonCounts.toString());
     }
 
     public record NativeExecutionMetrics(boolean optInEnabled, boolean engineAvailable,
@@ -402,7 +414,8 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
                                          String lastExitReason, String lastFallbackReason, long lastFaultPc,
                                          long lastFaultValue, long lastFaultCause, int lastFaultInstruction,
                                          long interpreterRequiredCount, long lastInterpreterRequiredPc,
-                                         long lastInterpreterRequiredValue, int lastInterpreterRequiredInstruction) {
+                                         long lastInterpreterRequiredValue, int lastInterpreterRequiredInstruction,
+                                         String fallbackReasonCounts) {
         public double fallbackRate() {
             return nativeHookCount == 0 ? 0.0
                     : (double) interpreterFallbackCount / (double) nativeHookCount;
