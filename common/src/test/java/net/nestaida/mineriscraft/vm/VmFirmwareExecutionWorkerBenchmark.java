@@ -112,11 +112,14 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         || nativeRetiredDelta <= retired;
                 long nonNativeRetired = nativeAccountingConsistent
                         ? retired - nativeRetiredDelta : -1L;
+                boolean executionTimeValid = (retired == 0L || boardStepElapsedNanos > 0L)
+                        && boardStepElapsedNanos <= elapsedNanos && Double.isFinite(execMips);
                 boolean bootProgress = warmupRetired > 0L || retired > 0L;
                 boolean pcObserved = afterPc != 0L;
                 String validation = !bootProgress || !pcObserved
                         ? "NO_FIRMWARE_PROGRESS"
                         : !nativeAccountingConsistent ? "COUNTER_ACCOUNTING_MISMATCH"
+                        : !executionTimeValid ? "INVALID_EXECUTION_TIME_WINDOW"
                         : retired > 0L ? "PASS" : "PASS_BOOTED_IDLE";
 
                 System.out.printf("MineRISCraft actual firmware ExecutionWorker benchmark%n"
@@ -160,6 +163,7 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "nativeInstructionsRetiredMeasured=%d%n"
                                 + "nonNativeInstructionsRetiredMeasured=%d%n"
                                 + "nativeAccountingConsistent=%s%n"
+                                + "executionTimeWindowValid=%s%n"
                                 + "guestSystemResetCountDelta=%d%n"
                                 + "guestSystemPowerOffCountDelta=%d%n"
                                 + "mips=%.6f%n"
@@ -201,7 +205,7 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         beforePc, afterPc, vm.isHalted(),
                         warmupRetired, durationMillis, elapsedNanos, boardStepElapsedNanos,
                         retired, execMips, nativeRetiredDelta, nonNativeRetired, nativeAccountingConsistent,
-                        guestSystemResetDelta, guestSystemPowerOffDelta,
+                        executionTimeValid, guestSystemResetDelta, guestSystemPowerOffDelta,
                         VmExecutionWorker.calculateMips(retired, elapsedNanos),
                         afterNative.optInEnabled(), afterNative.engineAvailable(),
                         nativeRunDelta, fallbackDelta,
@@ -211,12 +215,14 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         delta(afterNative.interpreterRequiredCount(), beforeNative.interpreterRequiredCount()),
                         afterNative.lastInterpreterRequiredPc(), afterNative.lastInterpreterRequiredValue(),
                         afterNative.lastInterpreterRequiredInstruction(), validation);
-                if (!bootProgress || !pcObserved || !nativeAccountingConsistent) {
+                if (!bootProgress || !pcObserved || !nativeAccountingConsistent || !executionTimeValid) {
                     SednaVm.ExecutionSnapshot snapshot = vm.executionSnapshot();
                     throw new IllegalStateException("Actual firmware benchmark validation failed: "
                             + "retired=" + retired + ", nativeRetired=" + nativeRetiredDelta
                             + ", guestResets=" + guestSystemResetDelta
                             + ", guestPowerOffs=" + guestSystemPowerOffDelta
+                            + ", boardStepElapsedNanos=" + boardStepElapsedNanos
+                            + ", elapsedNanos=" + elapsedNanos
                             + ", pc=0x" + Long.toUnsignedString(afterPc, 16)
                             + ", fetch=" + snapshot.fetchStatus()
                             + ", instruction=" + snapshot.instructionText()
