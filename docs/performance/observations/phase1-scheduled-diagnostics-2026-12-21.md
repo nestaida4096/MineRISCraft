@@ -300,3 +300,21 @@ This creates several Java synchronization boundaries and JNI crossings per Nativ
 3. Change frame telemetry to expose per-window encode count, total encode duration, maximum encode duration, coalesced-frame count, and queue-wait duration separately. The current single-worker framebuffer executor has a pending-pixel coalescing mechanism; queue wait is not currently timed.
 4. Emit raw `managerTickNanos`, `sliceCount`, `boardStepDeltaNanos`, and `batchDelta` in one aligned snapshot, and derive board-step time per slice only from those aligned values.
 5. Keep Interpreter default and Native DBT opt-in. Do not begin Phase 2 until the Windows/Linux split has a source-supported explanation and repeatable validation.
+
+
+---
+
+## Phase 1 instrumentation changes — 2026-12-22
+
+The following diagnostic-only changes were committed to `perf/native-register-sync-batching` after the #218 review:
+
+1. **Native JNI/monitor diagnostics:** the production firmware benchmark Gradle task now accepts `-PworkerBenchmarkNativeLockDiagnostics=true` and forwards it to the forked JVM as `-Dmineriscraft.nativeDbt.lockDiagnostics=true`. The repeated Windows/Linux actual-firmware runs enable it. The existing shutdown hook emits monitor-hold, JNI run, raw-address JNI run, and stop-return summaries into each process log. The separate 5-second Native timing profile is retained.
+2. **Fallback reason accounting:** `NativeR5Cpu` now counts each fallback reason in a sorted cumulative map and includes the map in verbose VM progress output. This is a per-process cumulative histogram, not yet a per-window delta. It resolves the prior inability to infer a distribution from only `nativeLastFallbackReason`.
+3. **Framebuffer queue wait:** each framebuffer encoding submission records its enqueue timestamp. The framebuffer worker records queue-wait average, maximum, and sample count separately from actual PNG encode duration. These are cumulative mailbox metrics, explicitly labeled as such by the existing lifetime counter design.
+4. **Aligned board-step scale:** verbose progress now emits `boardStepPerSliceAvgUs`, `batchesPerSlice`, and `sliceCountWindow` alongside the raw board-step delta, batch delta, and window slice count. This avoids treating per-batch and per-slice averages as directly comparable. The derived per-slice number is still an aggregate approximation because Sedna execution counters and worker slice counters are sampled through separate snapshots; it must be interpreted with the raw counts.
+
+### Validation status
+
+The changes are committed but have not yet been confirmed by completed CI at the time of this report update. The cross-platform workflow and the repository Manual Build workflow have started for commit `7f04f572b6c724dfd840d590490476f1d3420721`. Do not treat compilation or runtime validation as passed until those runs complete successfully and the resulting logs are inspected.
+
+Interpreter remains the default; Native DBT remains opt-in. No execution algorithm or native batch-size change was made.
