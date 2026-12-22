@@ -108,8 +108,8 @@ class SednaVmTest {
             vm.executeInstructions(1);
 
             assertEquals(1L, vm.guestSystemResetCount());
-            assertEquals(retiredBeforeReset, vm.instructionsRetired(),
-                    "VM-lifetime retired instructions must remain monotonic across a guest reset");
+            assertEquals(retiredBeforeReset + 1L, vm.instructionsRetired(),
+                    "VM-lifetime accounting must include the store instruction that requests reset");
             assertTrue(vm.instructionsRetiredPerHart()[0] >= retiredBeforeReset);
             assertEquals(0L, vm.debugInterface().getGeneralRegisters()[1],
                     "guest reset must still restore architectural registers");
