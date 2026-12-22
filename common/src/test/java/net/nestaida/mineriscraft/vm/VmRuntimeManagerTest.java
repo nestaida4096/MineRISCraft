@@ -78,6 +78,37 @@ class VmRuntimeManagerTest {
     }
 
     @Test
+    void timedSerialOutputSeparatesManagerAndVmMonitorWait() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+            var handle = manager.create(UUID.randomUUID(), 16).orElseThrow();
+
+            VmRuntimeManager.TimedSerialOutput result =
+                    manager.readSerialOutputTimed(handle.id(), 16);
+
+            assertNotNull(result);
+            assertArrayEquals(new byte[0], result.bytes());
+            assertTrue(result.managerWaitNanos() >= 0L);
+            assertTrue(result.vmMonitorWaitNanos() >= 0L);
+            assertTrue(result.readNanos() >= 0L);
+        }
+    }
+
+    @Test
+    void timedSerialOutputForMissingGuestReturnsEmptyWithoutVmWait() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (VmRuntimeManager manager = new VmRuntimeManager(limits)) {
+            VmRuntimeManager.TimedSerialOutput result =
+                    manager.readSerialOutputTimed(UUID.randomUUID(), 16);
+
+            assertArrayEquals(new byte[0], result.bytes());
+            assertTrue(result.managerWaitNanos() >= 0L);
+            assertEquals(0L, result.vmMonitorWaitNanos());
+            assertEquals(0L, result.readNanos());
+        }
+    }
+
+    @Test
     void enforcesServerAndOwnerGuestCountLimits() {
         VmRuntimeManager manager = new VmRuntimeManager(VmResourceLimits.multiplayerDefaults());
         try {
