@@ -404,6 +404,38 @@ public final class VmRuntimeManager implements AutoCloseable {
         return guest == null ? new byte[0] : guest.vm().readSerialOutput(maximumBytes);
     }
 
+    /**
+     * Verbose-diagnostics variant that separates manager-registry monitor wait
+     * from Sedna VM monitor wait and the actual UART drain.
+     */
+    public TimedSerialOutput readSerialOutputTimed(UUID guestId, int maximumBytes) {
+        long managerWaitStarted = System.nanoTime();
+        RunningGuest guest;
+        long managerWaitNanos;
+        synchronized (this) {
+            long acquiredAt = System.nanoTime();
+            ensureOpen();
+            guest = guests.get(guestId);
+            managerWaitNanos = Math.max(0L, acquiredAt - managerWaitStarted);
+        }
+        if (guest == null) {
+            return new TimedSerialOutput(new byte[0], managerWaitNanos, 0L, 0L);
+        }
+        SednaVm.SerialOutputRead read = guest.vm().readSerialOutputTimed(maximumBytes);
+        return new TimedSerialOutput(read.bytes(), managerWaitNanos,
+                read.monitorWaitNanos(), read.readNanos());
+    }
+
+    public record TimedSerialOutput(byte[] bytes, long managerWaitNanos,
+                                    long vmMonitorWaitNanos, long readNanos) {
+        public TimedSerialOutput {
+            Objects.requireNonNull(bytes, "bytes");
+            if (managerWaitNanos < 0L || vmMonitorWaitNanos < 0L || readNanos < 0L) {
+                throw new IllegalArgumentException("Timed serial output values must not be negative.");
+            }
+        }
+    }
+
     public synchronized Optional<GuestHandle> getHandle(UUID guestId) {
         ensureOpen();
         RunningGuest guest = guests.get(guestId);
