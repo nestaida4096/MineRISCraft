@@ -89,7 +89,7 @@ class VmRuntimeManagerTest {
             assertNotNull(result);
             assertArrayEquals(new byte[0], result.bytes());
             assertTrue(result.managerWaitNanos() >= 0L);
-            assertTrue(result.vmMonitorWaitNanos() >= 0L);
+            assertTrue(result.uartLockWaitNanos() >= 0L);
             assertTrue(result.readNanos() >= 0L);
         }
     }
@@ -103,7 +103,7 @@ class VmRuntimeManagerTest {
 
             assertArrayEquals(new byte[0], result.bytes());
             assertTrue(result.managerWaitNanos() >= 0L);
-            assertEquals(0L, result.vmMonitorWaitNanos());
+            assertEquals(0L, result.uartLockWaitNanos());
             assertEquals(0L, result.readNanos());
         }
     }
