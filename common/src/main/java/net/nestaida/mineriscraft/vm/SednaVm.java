@@ -834,16 +834,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         return uart;
     }
 
-    public synchronized boolean writeSerialInput(byte[] input) {
+    public boolean writeSerialInput(byte[] input) {
         ensureOpen();
         Objects.requireNonNull(input, "input");
-        for (byte value : input) {
-            if (!uart.canPutByte()) {
-                return false;
-            }
-            uart.putByte(value);
-        }
-        return true;
+        return uart.putBytes(input) == input.length;
     }
 
     /**
