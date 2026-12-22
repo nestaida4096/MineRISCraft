@@ -40,6 +40,20 @@ public final class NativeDbtLockDiagnosticsSmoke {
             VmExecutionScheduler.BatchResult result = vm.executeInstructions(1);
             require(result.instructionsRetired() == 1, "Sedna VM executed one guest instruction");
             require(vm.generalRegisters()[1] == 42, "Sedna VM guest register result");
+
+            NativeR5Cpu.NativeExecutionMetrics fallbackMetrics = vm.nativeExecutionMetrics();
+            require(fallbackMetrics.optInEnabled(), "Native CPU selected for fallback timing smoke");
+            require(fallbackMetrics.interpreterFallbackCount() > 0,
+                    "Native execution exercised an Interpreter fallback");
+            require(fallbackMetrics.fallbackInterpreterNanosByReason().values().stream()
+                            .mapToLong(Long::longValue).sum() > 0L,
+                    "Cumulative Interpreter fallback nanoseconds were recorded");
+            require(fallbackMetrics.fallbackInterpreterSamplesByReason().values().stream()
+                            .mapToLong(Long::longValue).sum() > 0L,
+                    "Cumulative Interpreter fallback samples were recorded");
+            System.out.println("NativeR5Cpu cumulative Interpreter fallback timing: "
+                    + fallbackMetrics.fallbackInterpreterNanosByReason() + " ns, samples="
+                    + fallbackMetrics.fallbackInterpreterSamplesByReason());
         }
         System.out.println("SednaVm.executeInstructions monitor-hold smoke: PASS");
     }
