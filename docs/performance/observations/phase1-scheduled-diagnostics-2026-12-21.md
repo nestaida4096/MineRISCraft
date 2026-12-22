@@ -255,3 +255,48 @@ The repeat-run mechanism is validated and provides a clear platform-specific res
 2. Inspect per-run fallback reasons and align fallback, native run, retired-instruction, and progress counters to exactly the same active measurement window.
 3. Trace frame encode queue wait and execution duration separately; do not treat asynchronous encode time as VM worker blocking time.
 4. Run one additional controlled repeat set (five process launches per mode/platform) only after these checks or with a targeted instrumentation change, so the next run tests a stated hypothesis rather than simply increasing sample count.
+
+
+---
+
+## Source-level accounting correction and execution-path findings — Workflow #218 (2026-12-22)
+
+The #218 timing table must be interpreted with the following source-level qualifications. These are corrections to the initial reading of the table, not new benchmark results.
+
+### Counter denominator and window scope
+
+- `managerTickAvgUs` is accumulated around `manager.tick(...)` and divided by worker-slice count.
+- `boardStepAvgUs` is derived from cumulative `boardStepNanos` divided by execution-batch count. It is a per-batch average, not a per-worker-slice average.
+- Therefore, directly comparing or subtracting the two averages is invalid. Normalize board-step to the worker-slice scale using the same window's `batchDelta / slices`, or preferably report the raw deltas and counts together.
+- The #218 process logs show approximately 3.86–4.51 execution batches per worker slice on Windows and 3.63–4.50 on Linux. Multiplying the reported per-batch board-step average by this ratio gives a rough per-slice board-step estimate. It is close to, but not guaranteed to equal, manager-tick time because the worker-window counters and cumulative VM execution counters are sampled/reset on different boundaries. Do not use the difference as an exact scheduler/manager residual.
+- `frameSnapshotAvgUs` and `frameEncodeAvgUs` are lifetime averages since each mailbox was created: their numerator and sample count are cumulative atomics and are not reset at each diagnostic log. The #218 values are not seven-sample rolling frame timings. The Windows Native run 2 lifetime encode average was 13.765 ms and its maximum encode duration was 1,789 ms; this establishes an encode outlier but not queue wait or worker-thread blocking.
+- `guestIoAvgUs` is cumulative I/O task duration divided by worker-slice count for the current diagnostic window. The task runs on the separate single-thread `ioExecutor`; it is not direct time spent inside `manager.tick`.
+- `schedulerAvgUs` is scheduler overhead per scheduler tick, while scheduler executor time is separately accumulated. It is not a per-slice residual.
+- `batchOverheadAvgUs` is the difference between cumulative execution total time and board-step time divided by batch count. Its rounded value of zero does not mean the entire manager/scheduler path has zero overhead.
+
+### Native path inspected
+
+The measured Native path in `NativeR5Cpu.tryStepNative()` is synchronized and performs, for each Native run:
+1. Copy 31 integer registers from Sedna into a Java array.
+2. Call synchronized `NativeRv64Dbt.setCpuState()`, which copies the registers and PC into the native state array.
+3. Enter synchronized `NativeRv64Dbt.run()`, which calls JNI `nativeRunAddress()` over the PhysicalMemory host address.
+4. Read exit reason and exception/interpreter-required state through synchronized Java methods.
+5. Query cached-block count through JNI.
+6. Copy CPU state back through `copyCpuStateTo()`, then copy it into Sedna.
+
+This creates several Java synchronization boundaries and JNI crossings per Native run. The Native run count and retired/run values show that runs are substantial (roughly 62.5k retired instructions/run), so the evidence does not point to excessively short Native batches as the primary issue. However, the handoff and synchronization costs remain a plausible contributor and should be measured directly before changing the interface.
+
+### Fallback counters
+
+- `nativeFallbackDelta` is the interval delta; `nativeFallbacks` is cumulative since VM creation.
+- In the seven post-startup windows, Windows Native logs show a median fallback delta of 1 per window and Linux Native shows 0. The cumulative log values are 67, 67, and 82 on Windows, and 66 on all three Linux processes.
+- `nativeLastFallbackReason` is only the most recent reason, not a histogram. Its value being `NATIVE_COLD_REGION` does not prove that every cumulative fallback had that reason.
+- Much of the cumulative count predates the retained post-startup windows. The present telemetry cannot reconstruct a complete reason distribution. Add per-reason counters (at least cold-region, interpreter-required, guest exception, stop-requested, physical-execution gate, and no-progress) if fallback attribution is needed.
+
+### Updated next diagnostic
+
+1. Add a controlled diagnostic run with `mineriscraft.nativeDbt.lockDiagnostics=true`. The existing `NativeDbtLockDiagnostics` already records Sedna VM monitor-hold duration, JNI Native run duration, raw-address JNI duration, and stop-request-to-JNI-return latency. Ensure the workflow passes this property to the actual firmware JVM and preserves the shutdown summary in each process log.
+2. Add per-reason fallback counters and emit per-window deltas plus cumulative totals; do not infer distributions from `lastFallbackReason`.
+3. Change frame telemetry to expose per-window encode count, total encode duration, maximum encode duration, coalesced-frame count, and queue-wait duration separately. The current single-worker framebuffer executor has a pending-pixel coalescing mechanism; queue wait is not currently timed.
+4. Emit raw `managerTickNanos`, `sliceCount`, `boardStepDeltaNanos`, and `batchDelta` in one aligned snapshot, and derive board-step time per slice only from those aligned values.
+5. Keep Interpreter default and Native DBT opt-in. Do not begin Phase 2 until the Windows/Linux split has a source-supported explanation and repeatable validation.
