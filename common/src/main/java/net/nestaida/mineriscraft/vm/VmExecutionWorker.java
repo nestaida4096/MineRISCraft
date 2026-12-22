@@ -676,7 +676,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     }
 
     private static long startIoTiming() {
-        return VERBOSE_DIAGNOSTICS ? System.nanoTime() : 0L;
+        return VERBOSE_DIAGNOSTICS ? System.nanoTime() : Long.MIN_VALUE;
     }
 
     private static long takeVerboseTiming(AtomicLong counter) {
@@ -684,7 +684,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     }
 
     private static void recordIoTiming(AtomicLong totalNanos, AtomicLong samples, long startedAtNanos) {
-        if (startedAtNanos != 0L) {
+        if (startedAtNanos != Long.MIN_VALUE) {
             totalNanos.addAndGet(Math.max(0L, System.nanoTime() - startedAtNanos));
             samples.incrementAndGet();
         }
