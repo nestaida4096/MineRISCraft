@@ -405,8 +405,9 @@ public final class VmRuntimeManager implements AutoCloseable {
     }
 
     /**
-     * Verbose-diagnostics variant that separates manager-registry monitor wait
-     * from Sedna VM monitor wait and the actual UART drain.
+     * Verbose-diagnostics variant that separates manager-registry monitor wait,
+     * UART device-lock wait, and the actual UART drain. It does not acquire the
+     * Sedna VM execution monitor.
      */
     public TimedSerialOutput readSerialOutputTimed(UUID guestId, int maximumBytes) {
         long managerWaitStarted = System.nanoTime();
