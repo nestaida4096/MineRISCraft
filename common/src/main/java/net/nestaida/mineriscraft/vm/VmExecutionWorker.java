@@ -317,6 +317,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                 lastBoardStepBatches.put(handle.id(), info.executionMetrics().batches());
                 long boardStepAvgUs = batchDelta == 0 ? 0
                         : boardStepDeltaNanos / batchDelta / 1_000L;
+                long boardStepPerSliceAvgUs = slices == 0 ? 0
+                        : boardStepDeltaNanos / slices / 1_000L;
+                double batchesPerSlice = slices == 0 ? 0.0 : (double) batchDelta / (double) slices;
                 double executionMips = calculateMips(delta, boardStepDeltaNanos);
                 long batchOverheadDeltaNanos = Math.max(0L, executionDeltaNanos - boardStepDeltaNanos);
                 long batchOverheadAvgUs = batchDelta == 0 ? 0
@@ -358,6 +361,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                                 "windowSliceGapTotalMs={}, windowBudgetWaitTotalMs={}, schedulerTicksDelta={}, " +
                                 "schedulerTotalMs={}, schedulerExecutorMs={}, schedulerOverheadMs={}, " +
                                 "boardStepDeltaMs={}, executionDeltaMs={}, batchOverheadTotalMs={}, batchDelta={}, " +
+                                "boardStepPerSliceAvgUs={}, batchesPerSlice={}, sliceCountWindow={}, " +
                                 "nativeRunDelta={}, nativeRetiredDelta={}, nativeFallbackDelta={}, " +
                                 "nativeOptIn={}, nativeEngine={}, nativeHooks={}, nativeRuns={}, " +
                                 "nativeRetired={}, nativeFallbacks={}, nativeFallbackRate={}, " +
@@ -400,7 +404,8 @@ public final class VmExecutionWorker implements AutoCloseable {
                         schedulerNanos / 1_000_000.0, executorNanos / 1_000_000.0,
                         schedulerOverheadNanos / 1_000_000.0, boardStepDeltaNanos / 1_000_000.0,
                         executionDeltaNanos / 1_000_000.0, batchOverheadDeltaNanos / 1_000_000.0,
-                        batchDelta, nativeRunDelta, nativeRetiredDelta, nativeFallbackDelta,
+                        batchDelta, boardStepPerSliceAvgUs, batchesPerSlice, slices,
+                        nativeRunDelta, nativeRetiredDelta, nativeFallbackDelta,
                         nativeMetrics.optInEnabled(), nativeMetrics.engineAvailable(),
                         nativeMetrics.nativeHookCount(), nativeMetrics.nativeRunCount(),
                         nativeMetrics.nativeInstructionsRetired(), nativeMetrics.interpreterFallbackCount(),
