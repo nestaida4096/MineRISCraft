@@ -102,14 +102,17 @@ class SednaVmTest {
             vm.setGeneralRegister(2, 0x1000L);
             vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
 
-            vm.executeInstructions(1);
+            // DebugInterface.step() retires exactly one instruction. Execute the
+            // addi and trace-ending JAL this way, then exercise the reset store through
+            // MineRISCraft's normal Board/VM execution path.
+            vm.debugInterface().step();
+            vm.debugInterface().step();
             long retiredBeforeReset = vm.instructionsRetired();
-            assertEquals(2L, retiredBeforeReset,
-                    "the first step should retire addi and the trace-ending JAL");
+            assertEquals(2L, retiredBeforeReset);
             assertEquals(0L, vm.guestSystemResetCount());
+            assertEquals(SednaVm.RAM_BASE + 8, vm.programCounter());
 
-            // Pay the interpreter trace's one-cycle overshoot, then execute the reset store.
-            vm.executeInstructions(2);
+            vm.executeInstructions(1);
 
             assertEquals(1L, vm.guestSystemResetCount());
             assertEquals(retiredBeforeReset + 1L, vm.instructionsRetired(),
