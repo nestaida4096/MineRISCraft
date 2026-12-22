@@ -711,17 +711,43 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     private long instructionsRetiredUnsafe() {
-        long total = 0L;
-        for (final R5CPU cpu : board.getCpus()) {
-            total = Math.addExact(total, cpu.getInstructionsRetired());
-        }
-        return total;
+        return board.getTotalInstructionsRetired();
     }
 
-    /** Per-hart retired instruction counters in hart-ID order. */
+    /** Per-hart VM-lifetime retired instruction counters in hart-ID order. */
     public synchronized long[] instructionsRetiredPerHart() {
         ensureOpen();
-        return board.getCpus().stream().mapToLong(R5CPU::getInstructionsRetired).toArray();
+        return board.getTotalInstructionsRetiredPerHart();
+    }
+
+    /** Number of guest-issued SYSCON_RESET operations handled during this VM's lifetime. */
+    public synchronized long guestSystemResetCount() {
+        ensureOpen();
+        return board.getGuestSystemResetCount();
+    }
+
+    /** Number of guest-issued SYSCON_POWEROFF operations handled during this VM's lifetime. */
+    public synchronized long guestSystemPowerOffCount() {
+        ensureOpen();
+        return board.getGuestSystemPowerOffCount();
+    }
+
+    /**
+     * Captures instruction totals, guest reset counts and Native metrics while the
+     * VM execution monitor is held, so benchmark deltas share one instruction boundary.
+     */
+    public synchronized ExecutionAccountingSnapshot executionAccountingSnapshot() {
+        ensureOpen();
+        return new ExecutionAccountingSnapshot(instructionsRetiredUnsafe(),
+                board.getGuestSystemResetCount(), board.getGuestSystemPowerOffCount(),
+                nativeExecutionMetrics());
+    }
+
+    public record ExecutionAccountingSnapshot(
+            long instructionsRetired,
+            long guestSystemResetCount,
+            long guestSystemPowerOffCount,
+            NativeR5Cpu.NativeExecutionMetrics nativeMetrics) {
     }
 
     public int vcpuCount() {
