@@ -4,8 +4,9 @@ Date: 2026-12-22
 Branch: `perf/native-register-sync-batching`  
 HEAD: `6fdd84b4d80f919f15986d9cc4e294c6f713ba27`  
 Previous baseline run: [Cross-platform Native DBT #241](https://github.com/nestaida4096/MineRISCraft/actions/runs/51008305633)  
-Validation run: [Cross-platform Native DBT #242](https://github.com/nestaida4096/MineRISCraft/actions/runs/51022175351)  
-Manual build: [Manual Build #58](https://github.com/nestaida4096/MineRISCraft/actions/runs/51022175185)
+Initial validation run: [Cross-platform Native DBT #242](https://github.com/nestaida4096/MineRISCraft/actions/runs/51022175351)  
+Initial manual build: [Manual Build #58](https://github.com/nestaida4096/MineRISCraft/actions/runs/51022175185)  
+Counter-accounting and final `execMips` validation: [Cross-platform Native DBT #251](https://github.com/nestaida4096/MineRISCraft/actions/runs/51038264800) (pending at the time of this revision)
 
 ## 1. Validation status
 
@@ -50,7 +51,9 @@ Native/Interpreter by final MIPS median:
 - Windows: +37.6%
 - Linux: +117.6%
 
-This demonstrates a Native speedup in both platform jobs for this firmware workload. It does not meet the release requirement: every Native run is below 5,000 MIPS/vCPU. The minimum Native run is 303.237 MIPS on Windows and 319.999 MIPS on Linux, only about 6.1–6.4% of the stated 5,000 MIPS minimum.
+These are the raw benchmark values emitted by #242, but they are **provisional and not accepted as a valid final performance comparison**. On Linux Native, the Native retired-instruction counter exceeded the VM-wide retired-instruction delta in two of three process runs. The VM-wide value was based on per-hart architectural `minstret`, which resets to zero on a guest-initiated hard reset, while the Native host counter remains cumulative. The discrepancy invalidates the Native `mips` numerator until reset-aware lifetime accounting is used and the measurement is repeated. Do not use the apparent speedup percentages as Phase 1 acceptance evidence.
+
+Even if the provisional values are taken at face value, the release minimum remains unmet: the lowest Native result is 303.237 MIPS on Windows and 319.999 MIPS on Linux, only about 6.1–6.4% of the stated 5,000 MIPS minimum.
 
 ### Rolling `execMips` diagnostic
 
@@ -63,7 +66,7 @@ The benchmark's final result does not emit a single 30-second `execMips` summary
 | Linux | Interpreter | 149.896 |
 | Linux | Native DBT | 316.615 |
 
-The rolling-window `execMips` median indicates Native gains of approximately 36.6% on Windows and 111.2% on Linux. A future benchmark should add an explicitly aligned final `execMips` aggregate, rather than depending only on rolling samples.
+The rolling-window `execMips` values indicate apparent Native gains, but these are not the final 30-second aggregate and inherit the same retired-instruction accounting caveat. The benchmark was subsequently changed to emit a final-window `execMips` using the exact same VM-lifetime instruction delta and the matching `boardStepNanos` delta. That corrected field is awaiting cross-platform validation in Actions #251.
 
 ## 3. Native runs and fallback
 
@@ -136,16 +139,15 @@ Therefore the current multi-vCPU implementation is time-sliced, not parallel. Th
 
 ## 6. Phase 1 conclusion
 
-All six Phase 1 measurement items are now satisfied:
+The benchmark and diagnostics have been collected, but the counter-accounting discrepancy described above means that Phase 1 is **not yet complete**. The six measurement items cannot be accepted until the following correction is validated:
 
-1. Fixed and ran the same firmware/VM/Java benchmark conditions per platform.
-2. Collected final `mips` and rolling `execMips` for Interpreter and Native.
-3. Collected Native run count, retired instructions, fallback counts, and fallback reason.
-4. Calculated average instructions per Native run.
-5. Compared board-step, manager, guest-I/O, scheduler/batch, and GC diagnostics.
-6. Classified the dominant cost: Native computation and region dispatch inside the DBT are the principal execution-time consumers; JNI wrapper overhead, fallback work, scheduler overhead, and GC do not explain the majority of the measured cost.
+1. Preserve a VM-lifetime retired-instruction total across guest-issued system resets while leaving each hart's architectural `minstret` CSR reset semantics unchanged.
+2. Emit guest SYSCON reset/poweroff deltas and capture total retired instructions, Native retired instructions, and Native metrics in one VM execution-monitor snapshot.
+3. Emit both final-window `mips` (wall-clock denominator) and `execMips` (board-step CPU-time denominator) over the same 30-second measurement interval.
+4. Fail the benchmark if Native retired instructions exceed VM-lifetime retired instructions or if the execution-time window is invalid.
+5. Pass the Sedna reset regression test and MineRISCraft integration test on Windows and Linux, then repeat the actual-firmware Interpreter/Native measurements three times per platform.
 
-**Phase 1 is complete as a measurement/classification milestone.** This does not mean the release performance requirement is met. Phase 2 implementation and later phases are not included in this completion.
+The above correction is implemented in the current working branches and is awaiting validation in [Cross-platform Native DBT #251](https://github.com/nestaida4096/MineRISCraft/actions/runs/51038264800) and the corresponding manual build. Until those results pass and artifacts confirm aligned counters, **Phase 1 remains in progress**. Phase 2 must not start.
 
 ## 7. Execution-mode review
 
@@ -160,3 +162,26 @@ Current recommendation:
 - Do not switch to an external QEMU process for production without a separate IPC/device/memory integration study.
 
 No execution mode default was changed by this review. The next useful experiment is a repeated cross-platform comparison of the best JIT configurations, followed by a narrowly scoped JVM-bytecode DBT prototype and a separate parallel-Hart scheduler design.
+
+## 8. Counter-accounting correction (in progress)
+
+The #242 Linux Native counter discrepancy is consistent with guest-issued SYSCON hard resets: Sedna resets each hart's architectural `minstret` to zero, while a host-side Native execution counter is cumulative. MineRISCraft previously derived the VM total directly from the current per-hart `minstret`, so a reset during the measurement window could make the total move backwards.
+
+The current implementation addresses this without changing guest-visible CSR behavior:
+
+- Sedna `R5Board` accumulates each hart's `minstret` immediately before a board reset, then reports VM-lifetime totals. The per-hart architectural CSR still resets to zero.
+- Sedna counts guest-issued SYSCON reset and poweroff operations separately.
+- MineRISCraft `SednaVm` uses the board's lifetime totals and exposes an execution-accounting snapshot that captures total retired instructions, guest reset/poweroff counts, Native metrics, and board-step time while holding the VM execution monitor.
+- The actual-firmware benchmark compares Native retired instructions to the VM-lifetime total, prints reset/poweroff deltas, and fails on counter mismatch.
+- The benchmark now reports a final-window `execMips` based on the same retired-instruction delta and the matching `boardStepNanos` delta.
+
+Relevant commits:
+- Sedna counter accumulation: `c96f96b`
+- Sedna reset regression test (final corrected assertion): `e15847d`
+- MineRISCraft VM lifetime accounting: `6629943`, `ad39f56`
+- MineRISCraft reset integration test (final corrected assertion): `dd819a4`
+- Benchmark counter validation: `174baff`
+- Final-window `execMips`: `0e0e712`
+- Execution-time-window validation: `c460469`
+
+The final cross-platform run has not completed yet. Replace this in-progress status and the provisional #242 performance table with the corrected #251 results once both OS jobs and all packaging smoke tests pass.
