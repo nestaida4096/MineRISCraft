@@ -85,7 +85,7 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final AtomicLong windowGuestListNanos = new AtomicLong();
     private final AtomicLong windowGuestListSamples = new AtomicLong();
     private final AtomicLong windowSerialManagerWaitNanos = new AtomicLong();
-    private final AtomicLong windowSerialVmMonitorWaitNanos = new AtomicLong();
+    private final AtomicLong windowSerialUartLockWaitNanos = new AtomicLong();
     private final AtomicLong windowSerialReadNanos = new AtomicLong();
     private final AtomicLong windowSerialSamples = new AtomicLong();
     private final AtomicLong windowAudioPollNanos = new AtomicLong();
@@ -314,7 +314,7 @@ public final class VmExecutionWorker implements AutoCloseable {
         long guestListNanos = takeVerboseTiming(windowGuestListNanos);
         long guestListSamples = takeVerboseTiming(windowGuestListSamples);
         long serialManagerWaitNanos = takeVerboseTiming(windowSerialManagerWaitNanos);
-        long serialVmMonitorWaitNanos = takeVerboseTiming(windowSerialVmMonitorWaitNanos);
+        long serialUartLockWaitNanos = takeVerboseTiming(windowSerialUartLockWaitNanos);
         long serialReadNanos = takeVerboseTiming(windowSerialReadNanos);
         long serialSamples = takeVerboseTiming(windowSerialSamples);
         long audioPollNanos = takeVerboseTiming(windowAudioPollNanos);
@@ -356,13 +356,13 @@ public final class VmExecutionWorker implements AutoCloseable {
                     slices, ioSampleTasks, ioNanos / 1.0e6);
             MineRISCraft.LOGGER.info(
                     "MineRISCraft guest-I/O timing: queueWaitMs={}, queueWaitSamples={}, guestListMs={}, guestListSamples={}, "
-                            + "serialCalls={}, serialManagerWaitMs={}, serialVmMonitorWaitMs={}, serialReadMs={}, "
+                            + "serialCalls={}, serialManagerWaitMs={}, serialUartLockWaitMs={}, serialReadMs={}, "
                             + "audioPollCalls={}, audioPollMs={}, audioDrainCalls={}, audioDrainMs={}, "
                             + "framebufferCaptures={}, framebufferCaptureMs={}, mailboxCleanupCalls={}, mailboxCleanupMs={}",
                     ioQueueWaitNanos / 1.0e6, ioQueueWaitSamples,
                     guestListNanos / 1.0e6, guestListSamples,
                     serialSamples, serialManagerWaitNanos / 1.0e6,
-                    serialVmMonitorWaitNanos / 1.0e6, serialReadNanos / 1.0e6,
+                    serialUartLockWaitNanos / 1.0e6, serialReadNanos / 1.0e6,
                     audioPollSamples, audioPollNanos / 1.0e6,
                     audioDrainSamples, audioDrainNanos / 1.0e6,
                     framebufferCaptureSamples, framebufferCaptureNanos / 1.0e6,
@@ -713,7 +713,7 @@ public final class VmExecutionWorker implements AutoCloseable {
                             manager.readSerialOutputTimed(guest.id(), 256);
                     serial = timed.bytes();
                     windowSerialManagerWaitNanos.addAndGet(timed.managerWaitNanos());
-                    windowSerialVmMonitorWaitNanos.addAndGet(timed.vmMonitorWaitNanos());
+                    windowSerialUartLockWaitNanos.addAndGet(timed.uartLockWaitNanos());
                     windowSerialReadNanos.addAndGet(timed.readNanos());
                     windowSerialSamples.incrementAndGet();
                 } else {
