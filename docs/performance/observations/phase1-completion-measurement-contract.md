@@ -4,7 +4,7 @@
 
 This measurement set is intended to satisfy MineRISCraft Issue #23's Phase 1 completion condition: identify the major time-consuming execution paths and explain the dominant Native-to-Interpreter fallback reasons using repeated, same-workload measurements.
 
-The cross-platform firmware workflow pins Sedna to `perf/phase1-fallback-timing` so both operating systems use the same interpreter-fallback timing hook.
+The cross-platform firmware workflow pins Sedna to `perf/phase1-fallback-timing` so both operating systems use the same interpreter-fallback timing hook. The Java lock-diagnostics smoke executes a legal F/D instruction sequence that Native does not own, forcing Sedna to handle the instruction and making the cumulative fallback timing assertion deterministic.
 
 ## One-window measurements
 
