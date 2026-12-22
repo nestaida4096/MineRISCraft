@@ -740,14 +740,15 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
         ensureOpen();
         return new ExecutionAccountingSnapshot(instructionsRetiredUnsafe(),
                 board.getGuestSystemResetCount(), board.getGuestSystemPowerOffCount(),
-                nativeExecutionMetrics());
+                nativeExecutionMetrics(), boardStepNanos);
     }
 
     public record ExecutionAccountingSnapshot(
             long instructionsRetired,
             long guestSystemResetCount,
             long guestSystemPowerOffCount,
-            NativeR5Cpu.NativeExecutionMetrics nativeMetrics) {
+            NativeR5Cpu.NativeExecutionMetrics nativeMetrics,
+            long boardStepNanos) {
     }
 
     public int vcpuCount() {
