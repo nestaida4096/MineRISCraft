@@ -70,6 +70,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     private final R5Board board;
     private final int vcpuCount;
     private final Object sharedRamExecutionLock = new Object();
+    private final Object serialLifecycleLock = new Object();
     private final UART16550A uart;
     private VirtIOBlockDevice virtioBlock;
     private VirtIONetworkDevice virtioNetwork;
@@ -835,9 +836,11 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     public boolean writeSerialInput(byte[] input) {
-        ensureOpen();
         Objects.requireNonNull(input, "input");
-        return uart.putBytes(input) == input.length;
+        synchronized (serialLifecycleLock) {
+            ensureOpen();
+            return uart.putBytes(input) == input.length;
+        }
     }
 
     /**
@@ -846,7 +849,10 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
      * for the complete instruction batch and must not stall serial polling.
      */
     public byte[] readSerialOutput(int maximumBytes) {
-        return readSerialOutputDevice(maximumBytes);
+        synchronized (serialLifecycleLock) {
+            ensureOpen();
+            return readSerialOutputDevice(maximumBytes);
+        }
     }
 
     /**
@@ -854,25 +860,27 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
      * protected read operation without acquiring the SednaVm instance monitor.
      */
     public SerialOutputRead readSerialOutputTimed(int maximumBytes) {
-        ensureOpen();
-        if (maximumBytes < 0) {
-            throw new IllegalArgumentException("Maximum byte count must not be negative.");
-        }
-        byte[] result = new byte[maximumBytes];
-        int count = 0;
-        long lockWaitNanos = 0L;
-        long readNanos = 0L;
-        while (count < maximumBytes) {
-            UART16550A.TimedRead timed = uart.readTimed();
-            lockWaitNanos = Math.addExact(lockWaitNanos, timed.lockWaitNanos());
-            readNanos = Math.addExact(readNanos, timed.readNanos());
-            if (timed.value() < 0) {
-                break;
+        synchronized (serialLifecycleLock) {
+            ensureOpen();
+            if (maximumBytes < 0) {
+                throw new IllegalArgumentException("Maximum byte count must not be negative.");
             }
-            result[count++] = (byte) timed.value();
+            byte[] result = new byte[maximumBytes];
+            int count = 0;
+            long lockWaitNanos = 0L;
+            long readNanos = 0L;
+            while (count < maximumBytes) {
+                UART16550A.TimedRead timed = uart.readTimed();
+                lockWaitNanos = Math.addExact(lockWaitNanos, timed.lockWaitNanos());
+                readNanos = Math.addExact(readNanos, timed.readNanos());
+                if (timed.value() < 0) {
+                    break;
+                }
+                result[count++] = (byte) timed.value();
+            }
+            return new SerialOutputRead(java.util.Arrays.copyOf(result, count),
+                    lockWaitNanos, readNanos);
         }
-        return new SerialOutputRead(java.util.Arrays.copyOf(result, count),
-                lockWaitNanos, readNanos);
     }
 
     private byte[] readSerialOutputDevice(int maximumBytes) {
@@ -913,10 +921,12 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
 
     @Override
     public synchronized void close() {
-        if (closed) {
-            return;
+        synchronized (serialLifecycleLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
         }
-        closed = true;
         board.setRunning(false);
         // The native DBT borrows the RAM allocation; destroy it before closing PhysicalMemory.
         if (board.getCpu() instanceof NativeR5Cpu nativeCpu) {
