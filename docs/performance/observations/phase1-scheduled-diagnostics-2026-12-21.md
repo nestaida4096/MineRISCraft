@@ -190,3 +190,68 @@ Inspected `common/src/main/java/net/nestaida/mineriscraft/vm/VmExecutionWorker.j
 - Frame snapshot/encode metrics are collected from the I/O mailbox/framebuffer path and must be treated as their own asynchronous work, not summed with manager tick or board-step durations.
 
 Therefore, the current diagnostics support a hierarchy, not a flat additive breakdown: worker slice -> manager.tick/scheduler -> guest execution/board-step, with asynchronous guest-I/O and frame work measured separately. The counters cannot be summed into a CPU/external percentage. The next analysis should compare manager tick, board step, and their residual on aligned windows, while separately checking I/O/frame executor queue delay and contention.
+
+
+---
+
+## Phase 1 repeated-process results — Workflow #218 (2026-12-22)
+
+- Workflow: [#218 / 50958705694](https://github.com/nestaida4096/MineRISCraft/actions/runs/50958705694)
+- Head commit: `18d4f955975269cc658cc0a666a0993423915d3d`
+- Conclusion: success. All six workflow jobs completed successfully. Windows and Linux build/test/benchmark jobs passed, the two-platform JAR packaging job passed, and both final packaged-JAR smoke jobs passed.
+- Both platform diagnostics artifacts were downloaded and inspected: Windows `17507869723`, Linux `17508058931`.
+- Each artifact confirms `firmwareRepeats=3`, with three separate Interpreter and three separate Native process logs.
+- For each process, the first active progress interval was excluded; the following seven 5-second rolling samples were summarized per process. Cross-process values below are the median of the three per-process medians. Ranges show the minimum and maximum of those three process medians, not the within-process sample range.
+
+### Actual firmware throughput
+
+| Platform | Mode | mips: across-run median (range) | execMips: across-run median (range) |
+|---|---|---:|---:|
+| Windows | Interpreter | 159.038 (151.725–163.136) | 161.128 (155.420–162.220) |
+| Windows | Native DBT | 124.822 (121.898–131.004) | 127.409 (125.913–127.603) |
+| Linux | Interpreter | 118.751 (117.956–119.322) | 119.360 (118.092–119.575) |
+| Linux | Native DBT | 143.664 (128.255–144.413) | 140.001 (137.003–140.306) |
+
+- Native versus Interpreter by `execMips`: Windows -20.9%; Linux +17.3%.
+- The direction is now consistent across the three process medians on each platform: Windows Native is below Interpreter in all three runs; Linux Native is above Interpreter in all three runs.
+- Linux Native has a wider process-to-process spread (137.003–140.306 execMips) than Windows Native (125.913–127.603), while Linux Interpreter is comparatively stable.
+- Keep the OS distinction explicit. These results do not support a single cross-platform claim that Native DBT is faster or slower. Keep Interpreter as the default and Native DBT opt-in.
+
+### Per-process Native counters
+
+| Platform | Run | nativeRunsMeasured | nativeInstructionsRetiredMeasured | interpreterFallbacksMeasured |
+|---|---:|---:|---:|---:|
+| Windows | 1 | 60,485 | 3,779,002,183 | 19 |
+| Windows | 2 | 59,403 | 3,711,503,335 | 18 |
+| Windows | 3 | 59,946 | 3,745,253,331 | 20 |
+| Linux | 1 | 66,454 | 4,152,253,228 | 17 |
+| Linux | 2 | 67,645 | 4,227,750,034 | 1 |
+| Linux | 3 | 56,477 | 3,529,750,034 | 1 |
+
+Native retired instructions/run remains close to 62,500 in each process. Fallback counts differ across processes, particularly Linux run 1 versus runs 2–3. This requires checking the fallback reason and exact counter reset/measurement scope before attributing the performance spread to fallback overhead.
+
+### Timing medians across independent processes
+
+Each cell is the median of the three per-process rolling medians; ranges are across the three processes. Units are microseconds.
+
+| Platform | Mode | boardStepAvgUs | managerTickAvgUs | guestIoAvgUs | schedulerAvgUs | sliceGapAvgUs | frameSnapshotAvgUs | frameEncodeAvgUs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Windows | Interpreter | 1391 (1379–1442) | 6240 (6198–6479) | 4277 (4004–4302) | 1 (1–1) | 3 (3–3) | 520 (517–523) | 6417 (6297–6594) |
+| Windows | Native DBT | 1959 (1950–1985) | 7870 (7823–7983) | 4764 (4708–4797) | 2 (1–2) | 4 (4–4) | 528 (510–549) | 6727 (6230–13765) |
+| Linux | Interpreter | 1873 (1872–1886) | 8406 (8390–8493) | 5333 (4971–6007) | 1 (1–2) | 3 (3–4) | 474 (462–491) | 5382 (5256–5398) |
+| Linux | Native DBT | 1773 (1769–1804) | 7113 (7082–7237) | 4791 (4331–4835) | 2 (1–2) | 4 (4–5) | 479 (470–490) | 5528 (5448–5567) |
+
+- Windows Native shows higher board-step and manager-tick time than Interpreter, consistent with its lower `execMips`; Linux Native shows lower board-step and manager-tick time than Interpreter, consistent with its higher `execMips`.
+- Windows Native frame encode has a notable run-to-run spread (6.230–13.765 ms); this is asynchronous and not direct worker-thread time, but warrants checking encode queueing and outlier samples.
+- Scheduler and slice-gap metrics remain small in these runs. Do not sum nested or asynchronous counters into CPU/external percentages.
+
+### Phase 1 decision
+
+The repeat-run mechanism is validated and provides a clear platform-specific result. However, Phase 1 is not complete: the cause of the platform split is not established, fallback counts vary, and Windows frame-encode timing has an outlier. Keep Interpreter as default and Native DBT opt-in. Do not start Phase 2.
+
+### Next investigation
+
+1. Compare the Native and Interpreter execution paths at the board-step / manager-tick boundary for both platforms, especially the Windows Native overhead.
+2. Inspect per-run fallback reasons and align fallback, native run, retired-instruction, and progress counters to exactly the same active measurement window.
+3. Trace frame encode queue wait and execution duration separately; do not treat asynchronous encode time as VM worker blocking time.
+4. Run one additional controlled repeat set (five process launches per mode/platform) only after these checks or with a targeted instrumentation change, so the next run tests a stated hypothesis rather than simply increasing sample count.
