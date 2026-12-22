@@ -80,6 +80,22 @@ public final class VmExecutionWorker implements AutoCloseable {
     private final AtomicLong windowManagerTickNanos = new AtomicLong();
     private final AtomicLong windowGuestIoNanos = new AtomicLong();
     private final AtomicLong windowGuestIoSampleTasks = new AtomicLong();
+    private final AtomicLong windowIoQueueWaitNanos = new AtomicLong();
+    private final AtomicLong windowIoQueueWaitSamples = new AtomicLong();
+    private final AtomicLong windowGuestListNanos = new AtomicLong();
+    private final AtomicLong windowGuestListSamples = new AtomicLong();
+    private final AtomicLong windowSerialManagerWaitNanos = new AtomicLong();
+    private final AtomicLong windowSerialVmMonitorWaitNanos = new AtomicLong();
+    private final AtomicLong windowSerialReadNanos = new AtomicLong();
+    private final AtomicLong windowSerialSamples = new AtomicLong();
+    private final AtomicLong windowAudioPollNanos = new AtomicLong();
+    private final AtomicLong windowAudioPollSamples = new AtomicLong();
+    private final AtomicLong windowAudioDrainNanos = new AtomicLong();
+    private final AtomicLong windowAudioDrainSamples = new AtomicLong();
+    private final AtomicLong windowFramebufferCaptureNanos = new AtomicLong();
+    private final AtomicLong windowFramebufferCaptureSamples = new AtomicLong();
+    private final AtomicLong windowMailboxCleanupNanos = new AtomicLong();
+    private final AtomicLong windowMailboxCleanupSamples = new AtomicLong();
     private final AtomicLong windowSliceGapNanos = new AtomicLong();
     private final AtomicLong windowSliceGapSamples = new AtomicLong();
     private final AtomicLong windowSliceCount = new AtomicLong();
@@ -191,9 +207,11 @@ public final class VmExecutionWorker implements AutoCloseable {
         if (!isGuestIoSampleDue(now, nextSerialSampleNanos,
                 nextAudioSampleNanos, nextFramebufferSampleNanos)) return;
         if (!ioSamplePending.compareAndSet(false, true)) return;
+        long queuedAt = startIoTiming();
         try {
             ioExecutor.execute(() -> {
-                windowGuestIoSampleTasks.incrementAndGet();
+                recordIoTiming(windowIoQueueWaitNanos, windowIoQueueWaitSamples, queuedAt);
+                if (VERBOSE_DIAGNOSTICS) windowGuestIoSampleTasks.incrementAndGet();
                 long started = System.nanoTime();
                 try {
                     sampleGuestIo(System.nanoTime());
@@ -291,6 +309,22 @@ public final class VmExecutionWorker implements AutoCloseable {
         long ioNanos = windowGuestIoNanos.getAndSet(0L);
         long ioSampleTasks = VERBOSE_DIAGNOSTICS
                 ? windowGuestIoSampleTasks.getAndSet(0L) : 0L;
+        long ioQueueWaitNanos = takeVerboseTiming(windowIoQueueWaitNanos);
+        long ioQueueWaitSamples = takeVerboseTiming(windowIoQueueWaitSamples);
+        long guestListNanos = takeVerboseTiming(windowGuestListNanos);
+        long guestListSamples = takeVerboseTiming(windowGuestListSamples);
+        long serialManagerWaitNanos = takeVerboseTiming(windowSerialManagerWaitNanos);
+        long serialVmMonitorWaitNanos = takeVerboseTiming(windowSerialVmMonitorWaitNanos);
+        long serialReadNanos = takeVerboseTiming(windowSerialReadNanos);
+        long serialSamples = takeVerboseTiming(windowSerialSamples);
+        long audioPollNanos = takeVerboseTiming(windowAudioPollNanos);
+        long audioPollSamples = takeVerboseTiming(windowAudioPollSamples);
+        long audioDrainNanos = takeVerboseTiming(windowAudioDrainNanos);
+        long audioDrainSamples = takeVerboseTiming(windowAudioDrainSamples);
+        long framebufferCaptureNanos = takeVerboseTiming(windowFramebufferCaptureNanos);
+        long framebufferCaptureSamples = takeVerboseTiming(windowFramebufferCaptureSamples);
+        long mailboxCleanupNanos = takeVerboseTiming(windowMailboxCleanupNanos);
+        long mailboxCleanupSamples = takeVerboseTiming(windowMailboxCleanupSamples);
         long gapSamples = windowSliceGapSamples.getAndSet(0L);
         long gapNanos = windowSliceGapNanos.getAndSet(0L);
         long budgetWaitSamples = windowBudgetWaitSamples.getAndSet(0L);
@@ -320,6 +354,19 @@ public final class VmExecutionWorker implements AutoCloseable {
             MineRISCraft.LOGGER.info(
                     "MineRISCraft guest-I/O scheduling: slices={}, sampleTasks={}, windowGuestIoMs={}",
                     slices, ioSampleTasks, ioNanos / 1.0e6);
+            MineRISCraft.LOGGER.info(
+                    "MineRISCraft guest-I/O timing: queueWaitMs={}, queueWaitSamples={}, guestListMs={}, guestListSamples={}, "
+                            + "serialCalls={}, serialManagerWaitMs={}, serialVmMonitorWaitMs={}, serialReadMs={}, "
+                            + "audioPollCalls={}, audioPollMs={}, audioDrainCalls={}, audioDrainMs={}, "
+                            + "framebufferCaptures={}, framebufferCaptureMs={}, mailboxCleanupCalls={}, mailboxCleanupMs={}",
+                    ioQueueWaitNanos / 1.0e6, ioQueueWaitSamples,
+                    guestListNanos / 1.0e6, guestListSamples,
+                    serialSamples, serialManagerWaitNanos / 1.0e6,
+                    serialVmMonitorWaitNanos / 1.0e6, serialReadNanos / 1.0e6,
+                    audioPollSamples, audioPollNanos / 1.0e6,
+                    audioDrainSamples, audioDrainNanos / 1.0e6,
+                    framebufferCaptureSamples, framebufferCaptureNanos / 1.0e6,
+                    mailboxCleanupSamples, mailboxCleanupNanos / 1.0e6);
         }
 
         for (VmRuntimeManager.GuestHandle handle : manager.listHandles()) {
@@ -628,6 +675,21 @@ public final class VmExecutionWorker implements AutoCloseable {
         return result.toString();
     }
 
+    private static long startIoTiming() {
+        return VERBOSE_DIAGNOSTICS ? System.nanoTime() : 0L;
+    }
+
+    private static long takeVerboseTiming(AtomicLong counter) {
+        return VERBOSE_DIAGNOSTICS ? counter.getAndSet(0L) : 0L;
+    }
+
+    private static void recordIoTiming(AtomicLong totalNanos, AtomicLong samples, long startedAtNanos) {
+        if (startedAtNanos != 0L) {
+            totalNanos.addAndGet(Math.max(0L, System.nanoTime() - startedAtNanos));
+            samples.incrementAndGet();
+        }
+    }
+
     private void sampleGuestIo(long now) {
         boolean sampleSerial = now >= nextSerialSampleNanos;
         boolean sampleAudio = now >= nextAudioSampleNanos;
@@ -639,20 +701,38 @@ public final class VmExecutionWorker implements AutoCloseable {
         if (sampleAudio) nextAudioSampleNanos = now + AUDIO_INTERVAL_NANOS;
         if (sampleFramebuffer) nextFramebufferSampleNanos = now + FRAME_INTERVAL_NANOS;
 
-        for (VmRuntimeManager.GuestHandle guest : manager.listHandles()) {
+        long guestListStarted = startIoTiming();
+        java.util.List<VmRuntimeManager.GuestHandle> guests = manager.listHandles();
+        recordIoTiming(windowGuestListNanos, windowGuestListSamples, guestListStarted);
+        for (VmRuntimeManager.GuestHandle guest : guests) {
             IoMailbox mailbox = mailboxes.computeIfAbsent(guest.id(), ignored -> new IoMailbox());
             if (sampleSerial) {
-                byte[] serial = manager.readSerialOutput(guest.id(), 256);
+                byte[] serial;
+                if (VERBOSE_DIAGNOSTICS) {
+                    VmRuntimeManager.TimedSerialOutput timed =
+                            manager.readSerialOutputTimed(guest.id(), 256);
+                    serial = timed.bytes();
+                    windowSerialManagerWaitNanos.addAndGet(timed.managerWaitNanos());
+                    windowSerialVmMonitorWaitNanos.addAndGet(timed.vmMonitorWaitNanos());
+                    windowSerialReadNanos.addAndGet(timed.readNanos());
+                    windowSerialSamples.incrementAndGet();
+                } else {
+                    serial = manager.readSerialOutput(guest.id(), 256);
+                }
                 if (serial.length > 0) {
                     offerBounded(mailbox.serial, serial);
                     appendSerialTail(mailbox.serialTail, serial);
                 }
             }
             if (sampleAudio) {
+                long audioPollStarted = startIoTiming();
                 int available = Math.min(manager.queuedAudioBytes(guest.id()), 12_288);
+                recordIoTiming(windowAudioPollNanos, windowAudioPollSamples, audioPollStarted);
                 available -= available % 4;
                 if (available > 0) {
+                    long audioDrainStarted = startIoTiming();
                     byte[] pcm = manager.drainAudio(guest.id(), available);
+                    recordIoTiming(windowAudioDrainNanos, windowAudioDrainSamples, audioDrainStarted);
                     if (pcm.length > 0) offerBounded(mailbox.audio, pcm);
                 }
             }
@@ -660,6 +740,10 @@ public final class VmExecutionWorker implements AutoCloseable {
                 long snapshotStarted = System.nanoTime();
                 byte[] pixels = manager.captureFramebuffer(guest.id());
                 long snapshotNanos = Math.max(0L, System.nanoTime() - snapshotStarted);
+                if (VERBOSE_DIAGNOSTICS) {
+                    windowFramebufferCaptureNanos.addAndGet(snapshotNanos);
+                    windowFramebufferCaptureSamples.incrementAndGet();
+                }
                 mailbox.frameSnapshotNanos.addAndGet(snapshotNanos);
                 mailbox.frameSnapshotSamples.incrementAndGet();
                 if (pixels.length == 640 * 480 * 4) {
@@ -669,7 +753,9 @@ public final class VmExecutionWorker implements AutoCloseable {
                 }
             }
         }
+        long cleanupStarted = startIoTiming();
         mailboxes.keySet().removeIf(id -> manager.getHandle(id).isEmpty());
+        recordIoTiming(windowMailboxCleanupNanos, windowMailboxCleanupSamples, cleanupStarted);
     }
 
     private static void offerBounded(ArrayBlockingQueue<byte[]> queue, byte[] bytes) {
