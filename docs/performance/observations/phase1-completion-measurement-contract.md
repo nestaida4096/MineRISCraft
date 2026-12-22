@@ -43,3 +43,11 @@ The workflow fails the Native firmware benchmark step if either is missing. Repe
 A fallback reason is dominant by count only if its window deltas account for the largest share of fallback attempts. A reason is time-dominant within a measured interval only if its associated `nativeFallbackInterpreterMsDelta` accounts for the largest measured Interpreter fallback time. For startup-inclusive per-process attribution, use `nativeFallbackInterpreterMsTotal` with `nativeFallbackInterpreterSamplesTotal`. Those are separate conclusions.
 
 Native DBT remains opt-in unless the repeated per-platform results show a consistent benefit without correctness or stability regressions.
+
+## CI follow-up (2026-12-22, Cross-platform Native DBT #234)
+
+Workflow #234 passed firmware validation, Windows/Linux CTest, JNI smoke, and Interpreter fallback smoke. Both platform jobs then failed in `:common:testNativeDbtLockDiagnostics` because the new timing smoke used only Native-supported integer instructions; no Interpreter fallback occurred, so the test's positive-fallback assertion was invalid. This was a test-fixture defect, not a compile or JNI initialization failure.
+
+The smoke workload now configures `mstatus.FS=Initial` and executes a legal F/D sequence beginning with `FLW`, which is deliberately outside the Native DBT supported subset. This makes Sedna's Interpreter handoff deterministic, allowing the test to assert cumulative fallback nanoseconds and sample counts. The CI preflight also checks that the fixture contains the expected F/D instructions.
+
+Manual Build #50 passed on the same implementation commit, including Fabric and NeoForge JAR construction. Cross-platform verification of the corrected fixture remains pending; do not mark the cumulative fallback timing change validated until Windows and Linux lock-diagnostics smoke tasks pass.
