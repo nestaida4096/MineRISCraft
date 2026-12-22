@@ -83,19 +83,37 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                 long initialInstructions = vm.instructionsRetired();
                 Thread.sleep(10_000L);
                 long warmupRetired = Math.max(0L, vm.instructionsRetired() - initialInstructions);
-                long beforeInstructions = vm.instructionsRetired();
+                SednaVm.ExecutionAccountingSnapshot beforeAccounting =
+                        vm.executionAccountingSnapshot();
                 long beforePc = vm.programCounter();
-                NativeR5Cpu.NativeExecutionMetrics beforeNative = vm.nativeExecutionMetrics();
+                NativeR5Cpu.NativeExecutionMetrics beforeNative = beforeAccounting.nativeMetrics();
                 long started = System.nanoTime();
                 Thread.sleep(durationMillis);
                 long elapsedNanos = System.nanoTime() - started;
-                long retired = Math.max(0L, vm.instructionsRetired() - beforeInstructions);
+                SednaVm.ExecutionAccountingSnapshot afterAccounting =
+                        vm.executionAccountingSnapshot();
+                long retired = Math.max(0L,
+                        afterAccounting.instructionsRetired() - beforeAccounting.instructionsRetired());
                 long afterPc = vm.programCounter();
-                NativeR5Cpu.NativeExecutionMetrics afterNative = vm.nativeExecutionMetrics();
+                NativeR5Cpu.NativeExecutionMetrics afterNative = afterAccounting.nativeMetrics();
+                long nativeRunDelta = delta(afterNative.nativeRunCount(), beforeNative.nativeRunCount());
+                long nativeRetiredDelta = delta(
+                        afterNative.nativeInstructionsRetired(), beforeNative.nativeInstructionsRetired());
+                long fallbackDelta = delta(
+                        afterNative.interpreterFallbackCount(), beforeNative.interpreterFallbackCount());
+                long guestSystemResetDelta = delta(
+                        afterAccounting.guestSystemResetCount(), beforeAccounting.guestSystemResetCount());
+                long guestSystemPowerOffDelta = delta(
+                        afterAccounting.guestSystemPowerOffCount(), beforeAccounting.guestSystemPowerOffCount());
+                boolean nativeAccountingConsistent = !afterNative.optInEnabled()
+                        || nativeRetiredDelta <= retired;
+                long nonNativeRetired = nativeAccountingConsistent
+                        ? retired - nativeRetiredDelta : -1L;
                 boolean bootProgress = warmupRetired > 0L || retired > 0L;
                 boolean pcObserved = afterPc != 0L;
                 String validation = !bootProgress || !pcObserved
                         ? "NO_FIRMWARE_PROGRESS"
+                        : !nativeAccountingConsistent ? "COUNTER_ACCOUNTING_MISMATCH"
                         : retired > 0L ? "PASS" : "PASS_BOOTED_IDLE";
 
                 System.out.printf("MineRISCraft actual firmware ExecutionWorker benchmark%n"
@@ -134,11 +152,15 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                                 + "durationMillis=%d%n"
                                 + "elapsedNanos=%d%n"
                                 + "instructionsRetired=%d%n"
+                                + "nativeInstructionsRetiredMeasured=%d%n"
+                                + "nonNativeInstructionsRetiredMeasured=%d%n"
+                                + "nativeAccountingConsistent=%s%n"
+                                + "guestSystemResetCountDelta=%d%n"
+                                + "guestSystemPowerOffCountDelta=%d%n"
                                 + "mips=%.6f%n"
                                 + "nativeOptIn=%s%n"
                                 + "nativeEngineAvailable=%s%n"
                                 + "nativeRunsMeasured=%d%n"
-                                + "nativeInstructionsRetiredMeasured=%d%n"
                                 + "interpreterFallbacksMeasured=%d%n"
                                 + "nativeLastExitReason=%s%n"
                                 + "nativeLastFallbackReason=%s%n"
@@ -173,21 +195,24 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                         firstBootFlashTiming.totalReadNanos() / 1_000_000.0,
                         beforePc, afterPc, vm.isHalted(),
                         warmupRetired, durationMillis, elapsedNanos, retired,
+                        nativeRetiredDelta, nonNativeRetired, nativeAccountingConsistent,
+                        guestSystemResetDelta, guestSystemPowerOffDelta,
                         VmExecutionWorker.calculateMips(retired, elapsedNanos),
                         afterNative.optInEnabled(), afterNative.engineAvailable(),
-                        delta(afterNative.nativeRunCount(), beforeNative.nativeRunCount()),
-                        delta(afterNative.nativeInstructionsRetired(), beforeNative.nativeInstructionsRetired()),
-                        delta(afterNative.interpreterFallbackCount(), beforeNative.interpreterFallbackCount()),
+                        nativeRunDelta, fallbackDelta,
                         afterNative.lastExitReason(), afterNative.lastFallbackReason(),
                         afterNative.lastFaultPc(), afterNative.lastFaultValue(), afterNative.lastFaultCause(),
                         afterNative.lastFaultInstruction(),
                         delta(afterNative.interpreterRequiredCount(), beforeNative.interpreterRequiredCount()),
                         afterNative.lastInterpreterRequiredPc(), afterNative.lastInterpreterRequiredValue(),
                         afterNative.lastInterpreterRequiredInstruction(), validation);
-                if (!bootProgress || !pcObserved) {
+                if (!bootProgress || !pcObserved || !nativeAccountingConsistent) {
                     SednaVm.ExecutionSnapshot snapshot = vm.executionSnapshot();
-                    throw new IllegalStateException("Actual firmware did not make measurable progress: "
-                            + "retired=" + retired + ", pc=0x" + Long.toUnsignedString(afterPc, 16)
+                    throw new IllegalStateException("Actual firmware benchmark validation failed: "
+                            + "retired=" + retired + ", nativeRetired=" + nativeRetiredDelta
+                            + ", guestResets=" + guestSystemResetDelta
+                            + ", guestPowerOffs=" + guestSystemPowerOffDelta
+                            + ", pc=0x" + Long.toUnsignedString(afterPc, 16)
                             + ", fetch=" + snapshot.fetchStatus()
                             + ", instruction=" + snapshot.instructionText()
                             + ", halted=" + vm.isHalted());
