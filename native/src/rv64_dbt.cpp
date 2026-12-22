@@ -2376,8 +2376,10 @@ struct Rv64Dbt::Impl {
         compiled->optimization_tier = tier;
         compiled->function = symbol->toPtr<RegionFn>();
         compiled->block_starts = snapshot.block_starts;
-        compiled->block_start_list.assign(
-                snapshot.block_starts.begin(), snapshot.block_starts.end());
+        if (linear_region_hint) {
+            compiled->block_start_list.assign(
+                    snapshot.block_starts.begin(), snapshot.block_starts.end());
+        }
         compiled->tracker = std::move(tracker);
         return compiled;
     }
