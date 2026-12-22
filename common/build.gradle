@@ -125,8 +125,11 @@ tasks.register("benchmarkVmFirmwareExecutionWorker", JavaExec) {
             .getOrElse(rootProject.file("native-dbt-runtimes"))
     def verboseDiagnostics = providers.gradleProperty("workerBenchmarkVerboseDiagnostics")
             .map { it.toBoolean() }.getOrElse(false)
+    def nativeLockDiagnostics = providers.gradleProperty("workerBenchmarkNativeLockDiagnostics")
+            .map { it.toBoolean() }.getOrElse(false)
     jvmArgs "-Dmineriscraft.nativeDbt=${nativeEnabled}",
             "-Dmineriscraft.nativeDbt.developmentRuntimeDir=${nativeRuntimeDir.absolutePath}",
+            "-Dmineriscraft.nativeDbt.lockDiagnostics=${nativeLockDiagnostics}",
             "-Dmineriscraft.vm.diagnostics.verbose=${verboseDiagnostics}"
 }
 
