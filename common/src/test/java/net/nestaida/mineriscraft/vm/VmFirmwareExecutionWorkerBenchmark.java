@@ -89,9 +89,13 @@ public final class VmFirmwareExecutionWorkerBenchmark {
                 NativeR5Cpu.NativeExecutionMetrics beforeNative = beforeAccounting.nativeMetrics();
                 long started = System.nanoTime();
                 Thread.sleep(durationMillis);
-                long elapsedNanos = System.nanoTime() - started;
+                // Acquiring the VM monitor waits for any in-flight execution batch
+                // to finish. Capture the wall-clock endpoint only after that boundary,
+                // otherwise boardStepNanos can include the tail of a batch that started
+                // before the nominal deadline but completed after it.
                 SednaVm.ExecutionAccountingSnapshot afterAccounting =
                         vm.executionAccountingSnapshot();
+                long elapsedNanos = System.nanoTime() - started;
                 long retired = Math.max(0L,
                         afterAccounting.instructionsRetired() - beforeAccounting.instructionsRetired());
                 long boardStepElapsedNanos = Math.max(0L,
