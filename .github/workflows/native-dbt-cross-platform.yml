@@ -22,6 +22,11 @@ on:
         options:
           - build-and-test
           - test-only
+      firmware_repeats:
+        description: "Independent actual-firmware Interpreter/Native process runs per platform and mode (1-5)."
+        required: true
+        type: number
+        default: 3
       tiered_jit:
         description: "Enable experimental background O2 compilation and Tier-2 promotion in native benchmarks."
         required: true
@@ -656,21 +661,41 @@ jobs:
       - name: Benchmark actual firmware through production ExecutionWorker (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
         run: |
+          $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
+          if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
           $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=feature/multihart-smp-foundation", "--no-daemon", "--console=plain")
-          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=false" 2>&1 | Tee-Object firmware-interpreter.log
-          if ($LASTEXITCODE -ne 0) { throw "Interpreter actual-firmware worker benchmark failed (exit=$LASTEXITCODE)." }
-          gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native.log
-          if ($LASTEXITCODE -ne 0) { throw "Native actual-firmware worker benchmark failed (exit=$LASTEXITCODE)." }
+          "firmwareRepeats=$repeatCount" | Tee-Object -FilePath firmware-repeat-manifest.txt
+          for ($run = 1; $run -le $repeatCount; $run++) {
+            $interpreterLog = "firmware-interpreter-run-$run.log"
+            $nativeLog = "firmware-native-run-$run.log"
+            Write-Host "Actual firmware independent run $run/$repeatCount (Windows)"
+            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=false" 2>&1 | Tee-Object -FilePath $interpreterLog
+            if ($LASTEXITCODE -ne 0) { throw "Interpreter actual-firmware worker benchmark failed (run=$run, exit=$LASTEXITCODE)." }
+            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $nativeLog
+            if ($LASTEXITCODE -ne 0) { throw "Native actual-firmware worker benchmark failed (run=$run, exit=$LASTEXITCODE)." }
+          }
 
       - name: Benchmark actual firmware through production ExecutionWorker (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
         shell: bash -el {0}
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
         run: |
           set -euo pipefail
+          repeats="$FIRMWARE_BENCHMARK_REPEATS"
+          [[ "$repeats" =~ ^[1-5]$ ]] || { echo "::error::firmware_repeats must be between 1 and 5 (actual=$repeats)."; exit 2; }
           base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=feature/multihart-smp-foundation --no-daemon --console=plain)
-          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee firmware-interpreter.log
-          gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native.log
+          echo "firmwareRepeats=$repeats" | tee firmware-repeat-manifest.txt
+          for run in $(seq 1 "$repeats"); do
+            interpreter_log="firmware-interpreter-run-$run.log"
+            native_log="firmware-native-run-$run.log"
+            echo "Actual firmware independent run $run/$repeats (Linux)"
+            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=false 2>&1 | tee "$interpreter_log"
+            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$native_log"
+          done
 
       - name: Profile actual firmware Native DBT execution (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
@@ -793,8 +818,9 @@ jobs:
             benchmark-comparison-*.txt
             worker-interpreter.log
             worker-native.log
-            firmware-interpreter.log
-            firmware-native.log
+            firmware-interpreter-run-*.log
+            firmware-native-run-*.log
+            firmware-repeat-manifest.txt
             firmware-native-hot4-region*.log
             firmware-native-codegen-o2-region*.log
             firmware-native-codegen-o3-region16.log
