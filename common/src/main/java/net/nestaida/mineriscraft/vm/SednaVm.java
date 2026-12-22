@@ -903,7 +903,7 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     public record SerialOutputRead(byte[] bytes, long uartLockWaitNanos, long readNanos) {
         public SerialOutputRead {
             Objects.requireNonNull(bytes, "bytes");
-            if (monitorWaitNanos < 0L || readNanos < 0L) {
+            if (uartLockWaitNanos < 0L || readNanos < 0L) {
                 throw new IllegalArgumentException("Serial read timings must not be negative.");
             }
         }
