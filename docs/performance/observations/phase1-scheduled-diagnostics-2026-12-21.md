@@ -175,3 +175,18 @@ Phase 1 remains **in progress**. Next action is to run several independent proce
 ## Repeat-run workflow support
 
 Commit `35856c10cbfc4e6d731bde845788c587855fae7b` adds `firmware_repeats` (1–5, default 3) to manual dispatch and uses three repeats by default on push. Windows/Linux now emit separate `firmware-interpreter-run-N.log` and `firmware-native-run-N.log` files plus a repeat manifest. The commit triggered Workflow #216; its validation is pending.
+
+
+## Source-level validation of timing counter scope
+
+Inspected `common/src/main/java/net/nestaida/mineriscraft/vm/VmExecutionWorker.java` and `VmRuntimeManager.java` on the measured branch.
+
+- `managerTickAvgUs` is measured around the full `manager.tick(interval, maximumInstructionsPerSlice)` call on the VM worker thread, divided by the number of worker slices. `VmRuntimeManager.tick` enters `scheduler.tick` under `schedulerLock`. This is the broad worker-side manager/scheduler call duration.
+- `boardStepAvgUs` is derived from the delta of `info.executionMetrics().boardStepNanos()` divided by the delta in execution batch count. It is an inner execution metric, not an independent external cost to add to `managerTickAvgUs`.
+- `batchOverheadAvgUs` is the per-batch difference between `executionMetrics().totalNanos()` and `boardStepNanos()`. It is also within the execution accounting, not an additional worker-level time bucket.
+- `schedulerAvgUs` is calculated from scheduler total tick time minus scheduler executor time, divided by scheduler tick count. It is scheduler overhead; the scheduler total/executor metrics are nested within the manager tick path.
+- `guestIoAvgUs` measures the duration of `sampleGuestIo` executed on `ioExecutor`. It is asynchronous relative to the VM worker's `manager.tick` call. It can still contend for CPU or shared resources, but its duration is not direct worker-thread blocking time.
+- `sliceGapAvgUs` measures the gap between consecutive worker slices. `budgetWaitAvgUs` measures explicit interval waiting after a slice.
+- Frame snapshot/encode metrics are collected from the I/O mailbox/framebuffer path and must be treated as their own asynchronous work, not summed with manager tick or board-step durations.
+
+Therefore, the current diagnostics support a hierarchy, not a flat additive breakdown: worker slice -> manager.tick/scheduler -> guest execution/board-step, with asynchronous guest-I/O and frame work measured separately. The counters cannot be summed into a CPU/external percentage. The next analysis should compare manager tick, board step, and their residual on aligned windows, while separately checking I/O/frame executor queue delay and contention.
