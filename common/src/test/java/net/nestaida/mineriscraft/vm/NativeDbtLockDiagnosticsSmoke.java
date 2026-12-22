@@ -32,14 +32,25 @@ public final class NativeDbtLockDiagnosticsSmoke {
     private static void runSednaVmMonitorHoldSmoke() {
         VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
         try (SednaVm vm = new SednaVm(16, limits)) {
-            vm.writePhysicalMemory(RAM_BASE, new byte[]{
-                    (byte) 0x93, 0x00, (byte) 0xa0, 0x02, // addi x1, x0, 42
-                    0x6f, 0x00, 0x00, 0x00               // jal x0, 0
-            });
+            ByteBuffer program = ByteBuffer.allocate(0x30).order(ByteOrder.LITTLE_ENDIAN);
+            program.putInt(0, 0x30029073); // csrrw x0, mstatus, x5: enable FS=Initial
+            program.putInt(0x20, 0x0000a007); // flw f0, 0(x1): deliberately unsupported by Native
+            program.putInt(0x24, 0x000000d3); // fadd.s f1, f0, f0
+            program.putInt(0x28, 0xe0008553); // fmv.x.w x10, f1
+            program.putInt(0x2c, 0x0000006f); // jal x0, 0
+            vm.writePhysicalMemory(RAM_BASE, program.array());
+            vm.writePhysicalMemory(RAM_BASE + 0x200, new byte[]{0, 0, (byte) 0x80, 0x3f}); // 1.0f
+            vm.generalRegisters()[1] = RAM_BASE + 0x200;
+            vm.generalRegisters()[5] = 0x2000; // mstatus.FS = Initial
+
             vm.debugInterface().setProgramCounter(RAM_BASE);
-            VmExecutionScheduler.BatchResult result = vm.executeInstructions(1);
-            require(result.instructionsRetired() == 1, "Sedna VM executed one guest instruction");
-            require(vm.generalRegisters()[1] == 42, "Sedna VM guest register result");
+            vm.debugInterface().step(); // Configure mstatus through Sedna's debugger path.
+            vm.debugInterface().setProgramCounter(RAM_BASE + 0x20);
+            VmExecutionScheduler.BatchResult result = vm.executeInstructions(8);
+            require(result.instructionsRetired() >= 3,
+                    "Sedna VM executed the unsupported F/D instruction sequence");
+            require(vm.generalRegisters()[10] == 0x40000000L,
+                    "Sedna VM fallback executed FADD.S and returned 2.0f");
 
             NativeR5Cpu.NativeExecutionMetrics fallbackMetrics = vm.nativeExecutionMetrics();
             require(fallbackMetrics.optInEnabled(), "Native CPU selected for fallback timing smoke");
