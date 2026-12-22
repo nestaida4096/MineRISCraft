@@ -69,9 +69,9 @@ def main() -> int:
         require("fallbackInterpreterNanosByReason" in java_lock_smoke and
                 "fallbackInterpreterSamplesByReason" in java_lock_smoke and
                 "interpreterFallbackCount()" in java_lock_smoke and
-                "0x0000a007" in java_lock_smoke and
-                "0x000000d3" in java_lock_smoke,
-                "Java lock diagnostics smoke must force a legal Native-unsupported F/D fallback and assert cumulative timing and samples.")
+                "setProgramCounter(0L)" in java_lock_smoke and
+                "below mapped guest RAM" in java_lock_smoke,
+                "Java lock diagnostics smoke must force a below-RAM fetch fallback and assert cumulative timing and samples.")
         require("recordNativeHook" in java_lock_diagnostics and
                 "totalNanosSnapshot" in java_lock_diagnostics and
                 "summary enabled=true" in java_lock_diagnostics and
