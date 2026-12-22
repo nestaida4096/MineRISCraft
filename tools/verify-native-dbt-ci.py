@@ -68,8 +68,10 @@ def main() -> int:
                 "Progress output must include fallback window deltas and cumulative totals, JNI, and framebuffer timing.")
         require("fallbackInterpreterNanosByReason" in java_lock_smoke and
                 "fallbackInterpreterSamplesByReason" in java_lock_smoke and
-                "interpreterFallbackCount()" in java_lock_smoke,
-                "Java lock diagnostics smoke must assert cumulative Interpreter fallback timing and samples.")
+                "interpreterFallbackCount()" in java_lock_smoke and
+                "0x0000a007" in java_lock_smoke and
+                "0x000000d3" in java_lock_smoke,
+                "Java lock diagnostics smoke must force a legal Native-unsupported F/D fallback and assert cumulative timing and samples.")
         require("recordNativeHook" in java_lock_diagnostics and
                 "totalNanosSnapshot" in java_lock_diagnostics and
                 "summary enabled=true" in java_lock_diagnostics and
