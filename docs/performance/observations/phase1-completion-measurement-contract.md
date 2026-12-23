@@ -78,3 +78,14 @@ These tests are committed but must not be described as CI-passing until a workfl
 - Headless CI: firmware benchmark, Interpreter/Native parity and throughput, Native runtime/JNI/CTest, device/lifecycle tests, packaging.
 - Local integration: actual ISO/guest OS boot and interactive audio/display behavior.
 - Phase 1 profiling does not require the ISO to run in Actions. ISO boot evidence remains a separate product integration/release validation item.
+
+
+### One-command headless CI validation
+
+The final regression tests are on the branch but need a workflow run against the exact remote HEAD. From a local checkout with GitHub CLI authenticated, run:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools/run-phase1-validation.ps1
+```
+
+The script prints start/completion timestamps, local and remote HEADs, dispatches the existing Windows/Linux workflow with three firmware repeats, waits for completion, and downloads workflow logs and artifacts. It does not launch Minecraft or an ISO. A successful exit means the dispatched workflow concluded successfully; inspect the downloaded logs to confirm both platform `:common:test` tasks completed.
