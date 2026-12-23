@@ -540,14 +540,21 @@ public final class SednaVm implements VmExecutionScheduler.InstructionExecutor, 
     }
 
     @Override
-    public synchronized VmExecutionScheduler.BatchResult executeInstructions(int maximumInstructions) {
-        final long monitorHoldStarted = NativeDbtLockDiagnostics.startTimer();
-        try {
-            return executeInstructionsLocked(maximumInstructions);
-        } finally {
-            if (monitorHoldStarted != 0L) {
-                NativeDbtLockDiagnostics.recordSednaVmMonitorHold(
-                        Math.max(0L, System.nanoTime() - monitorHoldStarted));
+    public VmExecutionScheduler.BatchResult executeInstructions(int maximumInstructions) {
+        final long monitorWaitStarted = NativeDbtLockDiagnostics.startTimer();
+        synchronized (this) {
+            if (monitorWaitStarted != 0L) {
+                NativeDbtLockDiagnostics.recordSednaVmMonitorWait(
+                        Math.max(0L, System.nanoTime() - monitorWaitStarted));
+            }
+            final long monitorHoldStarted = NativeDbtLockDiagnostics.startTimer();
+            try {
+                return executeInstructionsLocked(maximumInstructions);
+            } finally {
+                if (monitorHoldStarted != 0L) {
+                    NativeDbtLockDiagnostics.recordSednaVmMonitorHold(
+                            Math.max(0L, System.nanoTime() - monitorHoldStarted));
+                }
             }
         }
     }
