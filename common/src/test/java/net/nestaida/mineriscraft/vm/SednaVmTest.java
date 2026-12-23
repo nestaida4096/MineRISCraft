@@ -210,4 +210,61 @@ class SednaVmTest {
     }
 
 
+
+    @Test
+    void pauseAndResumeExecutionControlsInstructionBatches() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            vm.writePhysicalMemory(SednaVm.RAM_BASE,
+                    new byte[]{(byte) 0x93, 0x00, (byte) 0xA0, 0x02});
+            vm.debugInterface().setProgramCounter(SednaVm.RAM_BASE);
+
+            vm.pauseExecution();
+            assertTrue(vm.isExecutionPaused());
+            long pausedPc = vm.programCounter();
+            var paused = vm.executeInstructions(1);
+            assertEquals(0L, paused.instructionsRetired());
+            assertEquals(pausedPc, vm.programCounter());
+
+            vm.resumeExecution();
+            assertFalse(vm.isExecutionPaused());
+            var resumed = vm.executeInstructions(1);
+            assertTrue(resumed.instructionsRetired() > 0L);
+            assertEquals(42L, vm.generalRegisters()[1]);
+        }
+    }
+
+    @Test
+    void resetExecutionRestoresBootStateAndKeepsMappedDevices() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            vm.pauseExecution();
+            vm.executeInstructions(1);
+            assertTrue(vm.isExecutionPaused());
+
+            vm.resetExecution();
+
+            assertEquals(1L, vm.executionResetCount());
+            assertFalse(vm.isExecutionPaused());
+            assertEquals(0x1000L, vm.programCounter());
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.RAM_BASE));
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.UART_BASE));
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.FRAMEBUFFER_BASE));
+            assertNotNull(vm.memoryMap().getMemoryRange(SednaVm.AUDIO_BASE));
+        }
+    }
+
+    @Test
+    void closeIsIdempotentAndStopsFurtherExecution() {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        SednaVm vm = new SednaVm(16, limits);
+        vm.close();
+        vm.close();
+
+        assertTrue(vm.isHalted());
+        var stopped = vm.executeInstructions(1);
+        assertTrue(stopped.halted());
+        assertEquals(0L, stopped.instructionsRetired());
+    }
+
 }
