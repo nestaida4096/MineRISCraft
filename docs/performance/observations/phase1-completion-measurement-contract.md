@@ -89,3 +89,34 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools/run-phase1-validation.ps1
 ```
 
 The script prints start/completion timestamps, local and remote HEADs, dispatches the existing Windows/Linux workflow with three firmware repeats, waits for completion, and downloads workflow logs and artifacts. It does not launch Minecraft or an ISO. A successful exit means the dispatched workflow concluded successfully; inspect the downloaded logs to confirm both platform `:common:test` tasks completed.
+
+
+## Scheduled review — Cross-platform Native DBT #292 (2026-12-23)
+
+### Latest workflow result
+
+- [Cross-platform Native DBT #292](https://github.com/nestaida4096/MineRISCraft/actions/runs/51251050472) completed successfully on commit `c5bc31ddcae90d969bf15cc7deac86a005448e81`.
+- All six jobs passed: pinned firmware validation; Windows build/CTest/firmware benchmark; Linux build/CTest/firmware benchmark; combined Fabric/NeoForge JAR packaging and native payload/hash verification; Windows packaged-JAR smoke; Linux packaged-JAR smoke.
+- The Windows and Linux `:common:test` paths completed successfully, including the added concurrent PCM and framebuffer tests. Both CTest jobs also passed.
+- Manual Build #107 ([run](https://github.com/nestaida4096/MineRISCraft/actions/runs/51251050490)) also succeeded.
+- The latest workflow run is a push-triggered validation run, not a scheduled cron event.
+
+### Latest workflow whose commit message contains [Schedule]
+
+- [Cross-platform Native DBT #288](https://github.com/nestaida4096/MineRISCraft/actions/runs/51244879054) is the newest workflow run whose head commit message contains `[Schedule]`.
+- Commit: `f7066c4558608422e960b8eebb434b4612aa03ae` — `[Schedule] docs(perf): document one-command headless validation`.
+- Result: **failure** on both platform jobs at `:common:compileTestJava`.
+- Linux reported an unhandled `MemoryAccessException` in `GuestPcmAudioDeviceTest.java:34`; Windows reported the same checked-exception issue in `GuestFramebufferDeviceTest.java:29`.
+- Follow-up runs #289 and #290 exposed the corresponding compile errors in the PCM and framebuffer concurrency tests. The checked-exception propagation was corrected in commits `44d2408`, `810b920`, and finally `c5bc31d`. The exact final commit is validated by #292.
+
+### Phase 1 decision
+
+The new concurrency regression tests now pass on both operating systems in #292. This closes the specific compile/CI validation gap for the PCM and framebuffer stress tests on commit `c5bc31d`. It does not prove all lifecycle interleavings or establish a new MIPS improvement: #292 is a validation run for the test-only correction, and its cached native builds were reused.
+
+Remaining work:
+1. Run the full one-command validation script against the current branch HEAD when a local authenticated checkout is available, preserving its three independent firmware repeats and downloaded artifacts.
+2. Review exact-commit diagnostic logs and verify no test was skipped; separate correctness-test success from performance evidence.
+3. Continue bounded reset/close/pause versus device-poll stress coverage if any untested interleaving remains.
+4. Keep Phase 1 open until the agreed measurement contract and CPU/I/O wait attribution are satisfied.
+
+Interpreter remains the default and Native DBT remains opt-in. The 5,000 MIPS minimum target remains unmet; no Phase 2 transition is declared.
