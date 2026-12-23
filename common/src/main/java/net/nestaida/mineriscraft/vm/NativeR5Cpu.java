@@ -93,10 +93,11 @@ public final class NativeR5Cpu extends R5CPUWithNativeExecution implements AutoC
             invalidateBeforeNextRun = true;
             return false;
         }
-        if (!isNativePhysicalExecutionAllowed()) {
-            // Sedna owns translated S/U accesses and MPRV semantics. S-mode Bare is
-            // accepted by the base gate because its fetch/data addresses are physical.
-            lastFallbackReason = "PHYSICAL_EXECUTION_GATE (privilege_MPRV_or_SATP)";
+        final String physicalGateReason = nativePhysicalExecutionGateReason();
+        if (physicalGateReason != null) {
+            // Keep translated S/U accesses and MPRV semantics in Sedna until the
+            // native engine implements matching address translation and permissions.
+            lastFallbackReason = "PHYSICAL_EXECUTION_GATE_" + physicalGateReason;
             fallbackReasonCounts.merge(lastFallbackReason, 1L, Long::sum);
             interpreterFallbackCount++;
             invalidateBeforeNextRun = true;
