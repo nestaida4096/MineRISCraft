@@ -28,6 +28,7 @@ class GuestFramebufferDeviceTest {
                 for (int i = 0; i < 10_000; i++) {
                     device.store(0, (i & 1) == 0 ? 0x44332211L : 0x88776655L, 2);
                 }
+                return null;
             });
             int snapshots = 0;
             while (!writer.isDone() || snapshots < 100) {
