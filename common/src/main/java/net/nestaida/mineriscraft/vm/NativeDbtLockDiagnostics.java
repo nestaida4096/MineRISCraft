@@ -38,6 +38,10 @@ final class NativeDbtLockDiagnostics {
         return ENABLED ? System.nanoTime() : 0L;
     }
 
+    static void recordSednaVmMonitorWait(long elapsedNanos) {
+        record("sedna-vm.executeInstructions.monitor-wait", elapsedNanos);
+    }
+
     static void recordSednaVmMonitorHold(long elapsedNanos) {
         record("sedna-vm.executeInstructions.monitor-hold", elapsedNanos);
     }
