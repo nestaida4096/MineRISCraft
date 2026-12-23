@@ -684,6 +684,8 @@ jobs:
         shell: pwsh
         env:
           FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_TIMING: "1"
+          MINE_RV64_DBT_TIMING_INTERVAL: "4096"
         run: |
           $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
           if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
@@ -699,6 +701,25 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Native actual-firmware worker benchmark failed (run=$run, exit=$LASTEXITCODE)." }
             if (!(Select-String -Path $nativeLog -Pattern '\[mineriscraft-dbt-lock\] summary enabled=true' -Quiet)) { throw "Native DBT lock timing summary is missing (run=$run)." }
             if (!(Select-String -Path $nativeLog -Pattern 'metric=native-rv64-dbt.run-jni-duration' -Quiet)) { throw "Native DBT JNI run timing is missing (run=$run)." }
+            if (!(Select-String -Path $nativeLog -Pattern '\[rv64-dbt-timing\]' -Quiet)) { throw "Native DBT internal timing is missing (run=$run)." }
+          }
+
+          $previousTiered = $env:MINE_RV64_DBT_TIERED_JIT
+          $previousQueue = $env:MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY
+          $env:MINE_RV64_DBT_TIERED_JIT = "1"
+          $env:MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY = "32"
+          try {
+            for ($run = 1; $run -le $repeatCount; $run++) {
+              $tieredLog = "firmware-native-tiered-run-$run.log"
+              Write-Host "Actual firmware Native DBT background Tier-2 A/B run $run/$repeatCount (Windows)"
+              gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $tieredLog
+              if ($LASTEXITCODE -ne 0) { throw "Tiered Native actual-firmware benchmark failed (run=$run, exit=$LASTEXITCODE)." }
+              if (!(Select-String -Path $tieredLog -Pattern 'tiered-jit=1' -Quiet)) { throw "Tiered JIT was not enabled (run=$run)." }
+              if (!(Select-String -Path $tieredLog -Pattern '\[rv64-dbt-timing\].*tier2-' -Quiet)) { throw "Tier-2 timing diagnostics are missing (run=$run)." }
+            }
+          } finally {
+            if ($null -eq $previousTiered) { Remove-Item Env:MINE_RV64_DBT_TIERED_JIT -ErrorAction SilentlyContinue } else { $env:MINE_RV64_DBT_TIERED_JIT = $previousTiered }
+            if ($null -eq $previousQueue) { Remove-Item Env:MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY -ErrorAction SilentlyContinue } else { $env:MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY = $previousQueue }
           }
 
       - name: Benchmark actual firmware through production ExecutionWorker (Linux)
@@ -706,6 +727,8 @@ jobs:
         shell: bash -el {0}
         env:
           FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_TIMING: "1"
+          MINE_RV64_DBT_TIMING_INTERVAL: "4096"
         run: |
           set -euo pipefail
           repeats="$FIRMWARE_BENCHMARK_REPEATS"
@@ -720,6 +743,16 @@ jobs:
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$native_log"
             grep -Fq '[mineriscraft-dbt-lock] summary enabled=true' "$native_log" || { echo "::error::Native DBT lock timing summary is missing (run=$run)."; exit 1; }
             grep -Fq 'metric=native-rv64-dbt.run-jni-duration' "$native_log" || { echo "::error::Native DBT JNI run timing is missing (run=$run)."; exit 1; }
+            grep -Fq '[rv64-dbt-timing]' "$native_log" || { echo "::error::Native DBT internal timing is missing (run=$run)."; exit 1; }
+          done
+
+          for run in $(seq 1 "$repeats"); do
+            tiered_log="firmware-native-tiered-run-$run.log"
+            echo "Actual firmware Native DBT background Tier-2 A/B run $run/$repeats (Linux)"
+            MINE_RV64_DBT_TIERED_JIT=1 MINE_RV64_DBT_COMPILE_QUEUE_CAPACITY=32 \
+              gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$tiered_log"
+            grep -Fq 'tiered-jit=1' "$tiered_log" || { echo "::error::Tiered JIT was not enabled (run=$run)."; exit 1; }
+            grep -Fq '[rv64-dbt-timing]' "$tiered_log" || { echo "::error::Tier-2 timing diagnostics are missing (run=$run)."; exit 1; }
           done
 
       - name: Benchmark actual firmware with linear region-hint lookup (Windows)
