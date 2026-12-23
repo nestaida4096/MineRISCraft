@@ -51,3 +51,30 @@ Workflow #234 passed firmware validation, Windows/Linux CTest, JNI smoke, and In
 The first correction attempted a legal F/D instruction sequence, but CI showed the SednaVm debugger setup began fetching at PC=0 and never reached that sequence. The fixture now deliberately sets the PC to 0 (below mapped guest RAM), exercising the observed `unsupported-fetch` Interpreter handoff directly. It asserts zero retired guest instructions plus positive cumulative fallback nanoseconds and sample counts. The CI preflight checks for this explicit below-RAM setup.
 
 Manual Build #50 passed on the same implementation commit, including Fabric and NeoForge JAR construction. Cross-platform verification of the corrected fixture remains pending; do not mark the cumulative fallback timing change validated until Windows and Linux lock-diagnostics smoke tasks pass.
+
+
+## Phase 1 scope clarification and final regression additions (2026-12-23)
+
+### ISO execution boundary
+
+GitHub Actions is intentionally **not** an ISO/guest-OS boot environment. The Actions workflow remains headless and validates the pinned OpenSBI/EDK2 firmware, production VM worker, CPU engines, device paths, native runtimes, and packaged JARs. Do not add an ISO download, ISO launch, interactive UEFI/OS boot, or guest-login wait to Actions.
+
+ISO/guest-OS boot is a separate manual integration check on a real MineRISCraft client/server instance with a user-supplied ISO. It is not a blocker for the Phase 1 CPU profiling contract, and no boot-completion time is inferred from headless firmware measurements. The manual check should record the host, Java, mod/loader versions, ISO SHA-256, VM RAM/vCPU configuration, VM start time, first guest output, guest OS readiness evidence, and shutdown result. Keep this evidence separate from Actions MIPS results.
+
+### Additional concurrent-device and lifecycle regression coverage
+
+The following test-only commits extend the regression suite on `perf/native-register-sync-batching`:
+
+- `0f9914b5dfdf31314336edf75a1dec18dfeaecc7`: pause/resume gating, reset boot-state/device-map preservation, idempotent close.
+- `ce5fad4e1065a08cfeb0e9ff6c75cd9f65905018`: concurrent PCM producer/host-drain stress test.
+- `3adfb5d9f4e98281052b623d017decbefb1e8a2f`: concurrent framebuffer writer/coherent-snapshot stress test.
+- `2a270edc5cfed3498fd6830ad071de9ffd41fc4a`: concurrent audio/framebuffer polling across repeated reset and close.
+- `e87bd75e186c47a96eb38dc711cbf8f48506d84e`: framebuffer test assertion import correction.
+
+These tests are committed but must not be described as CI-passing until a workflow run for the final HEAD executes `:common:test` on Windows and Linux. They validate bounded device behavior and lifecycle interleavings in headless tests; they do not replace real Minecraft ISO boot testing.
+
+### Current boundary
+
+- Headless CI: firmware benchmark, Interpreter/Native parity and throughput, Native runtime/JNI/CTest, device/lifecycle tests, packaging.
+- Local integration: actual ISO/guest OS boot and interactive audio/display behavior.
+- Phase 1 profiling does not require the ISO to run in Actions. ISO boot evidence remains a separate product integration/release validation item.
