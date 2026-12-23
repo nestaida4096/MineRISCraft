@@ -120,3 +120,22 @@ Remaining work:
 4. Keep Phase 1 open until the agreed measurement contract and CPU/I/O wait attribution are satisfied.
 
 Interpreter remains the default and Native DBT remains opt-in. The 5,000 MIPS minimum target remains unmet; no Phase 2 transition is declared.
+
+## Throughput measurement must be uninstrumented
+
+The primary Interpreter/Native/Tier-2 throughput runs must leave
+`MINE_RV64_DBT_TIMING` unset (or set to `0`). Detailed C++ timing belongs in
+separate profile-only runs and must not be used as the throughput baseline.
+
+`MINE_RV64_DBT_TIMING_INTERVAL` controls how often the aggregate timing line
+is emitted; it is **not** a sampling rate. When timing is enabled, region lookup
+and generated-region execution timing are collected on each relevant region
+operation. On firmware workloads with millions of region operations, that
+instrumentation can materially reduce measured throughput. A timing-enabled
+profile is diagnostic evidence only, not a performance-comparison result.
+
+Tier-2 A/B measurements must use the same uninstrumented configuration as the
+default Native DBT baseline, verify that a current Tier-2 compilation completed
+and was published, and report the median of repeated `mips` and `execMips`
+measurements. Keep Tier-2 opt-in unless an uninstrumented comparison shows a
+repeatable benefit without correctness regressions.
