@@ -180,4 +180,34 @@ class SednaVmTest {
     }
 
 
+    @Test
+    void audioDrainAndFramebufferSnapshotDoNotWaitForVmExecutionMonitor() throws Exception {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        try (SednaVm vm = new SednaVm(16, limits)) {
+            vm.memoryMap().store(
+                    SednaVm.AUDIO_BASE + GuestPcmAudioDevice.BASE_SIZE,
+                    0x44332211L, 2);
+            vm.memoryMap().store(SednaVm.FRAMEBUFFER_BASE, 0x88776655L, 2);
+
+            var executor = Executors.newFixedThreadPool(2);
+            try {
+                synchronized (vm) {
+                    var audioRead = executor.submit(() -> vm.drainAudio(4));
+                    var frameRead = executor.submit(vm::captureFramebuffer);
+
+                    assertArrayEquals(new byte[] {0x11, 0x22, 0x33, 0x44},
+                            audioRead.get(5, TimeUnit.SECONDS));
+                    byte[] frame = frameRead.get(5, TimeUnit.SECONDS);
+                    assertEquals(GuestFramebufferDevice.LENGTH, frame.length);
+                    assertArrayEquals(new byte[] {(byte) 0x55, 0x66, 0x77, (byte) 0x88},
+                            java.util.Arrays.copyOf(frame, 4));
+                }
+            } finally {
+                executor.shutdownNow();
+                assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+
 }
