@@ -33,6 +33,7 @@ class GuestPcmAudioDeviceTest {
                 for (int i = 0; i < 20_000; i++) {
                     device.store(GuestPcmAudioDevice.BASE_SIZE, 0x44332211L, 2);
                 }
+                return null;
             });
             var consumer = executor.submit(() -> {
                 long drained = 0L;
