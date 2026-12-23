@@ -267,4 +267,43 @@ class SednaVmTest {
         assertEquals(0L, stopped.instructionsRetired());
     }
 
+    @Test
+    void concurrentIoPollingSurvivesResetAndClose() throws Exception {
+        VmResourceLimits limits = new VmResourceLimits(1, 1, 64, 64, 100, 4096, 4096);
+        SednaVm vm = new SednaVm(16, limits);
+        var executor = Executors.newSingleThreadExecutor();
+        var stop = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            vm.memoryMap().store(
+                    SednaVm.AUDIO_BASE + GuestPcmAudioDevice.BASE_SIZE,
+                    0x44332211L, 2);
+            var poller = executor.submit(() -> {
+                long polls = 0L;
+                while (!stop.get()) {
+                    vm.drainAudio(4096);
+                    byte[] frame = vm.captureFramebuffer();
+                    assertTrue(frame.length == 0 || frame.length == GuestFramebufferDevice.LENGTH);
+                    polls++;
+                }
+                return polls;
+            });
+
+            for (int i = 0; i < 20; i++) {
+                vm.resetExecution();
+                assertEquals(0x1000L, vm.programCounter());
+            }
+            vm.close();
+            stop.set(true);
+            assertTrue(poller.get(10, TimeUnit.SECONDS) > 0L);
+            assertTrue(vm.isHalted());
+            assertEquals(0, vm.drainAudio(4096).length);
+            assertEquals(0, vm.captureFramebuffer().length);
+        } finally {
+            stop.set(true);
+            vm.close();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
 }
