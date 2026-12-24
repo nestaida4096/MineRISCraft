@@ -2755,19 +2755,19 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         bool scheduler_block) {
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
-    if (dbt_timing_enabled()) {
-        state.native_ram_stores = 0;
-        state.reservation_epoch_updates = 0;
-        state.code_envelope_checks = 0;
-        state.code_range_checks = 0;
-        state.code_write_exits = 0;
-    }
     const bool measure_run_mutex = dbt_timing_enabled();
     const auto run_mutex_wait_started = measure_run_mutex
             ? std::chrono::steady_clock::now()
             : std::chrono::steady_clock::time_point{};
     std::unique_lock<std::mutex> instance_lock(impl_->run_mutex, std::defer_lock);
     instance_lock.lock();
+    if (measure_run_mutex) {
+        state.native_ram_stores = 0;
+        state.reservation_epoch_updates = 0;
+        state.code_envelope_checks = 0;
+        state.code_range_checks = 0;
+        state.code_write_exits = 0;
+    }
     if (measure_run_mutex) {
         const auto elapsed = std::chrono::steady_clock::now() - run_mutex_wait_started;
         auto& stats = dbt_timing_stats();
