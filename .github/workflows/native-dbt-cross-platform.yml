@@ -1074,6 +1074,7 @@ jobs:
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
             native/tests/rv64_dbt_store_heavy.cpp
+            native/tests/rv64_dbt_successor_hint.cpp
             ctest-inventory.log
             native/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
