@@ -964,6 +964,7 @@ struct Rv64Dbt::Impl {
     // reverse index. This adds an extra lookup and must not be enabled in benchmarks.
     const bool validate_region_hint{configured_flag("MINE_RV64_DBT_VALIDATE_REGION_HINT")};
     const bool successor_hint_enabled{configured_flag("MINE_RV64_DBT_SUCCESSOR_HINT")};
+    const bool trace_successor_hints{configured_flag("MINE_RV64_DBT_TRACE_SUCCESSOR_HINT")};
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
@@ -1300,9 +1301,9 @@ struct Rv64Dbt::Impl {
                 && last_region_hint->successor_region
                 && last_region_hint->successor_region->scheduler_block == scheduler_block) {
             auto* const candidate = last_region_hint->successor_region;
-            if (trace_regions) {
+            if (trace_successor_hints) {
                 std::fprintf(stderr,
-                        "[rv64-dbt] successor-hint-hit source=%llu target=%llu pc=0x%016llx\\n",
+                        "[rv64-dbt] successor-hint-hit source=%llu target=%llu pc=0x%016llx\n",
                         static_cast<unsigned long long>(last_region_hint->id),
                         static_cast<unsigned long long>(candidate->id),
                         static_cast<unsigned long long>(pc));
