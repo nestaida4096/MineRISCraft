@@ -8,6 +8,7 @@ on:
       - diagnostics/firmware-load-startup-benchmark
       - perf/native-register-sync-batching
       - perf/native-region-lookup-sampling
+      - experiment/native-region-index-dispatch
   workflow_dispatch:
     inputs:
       clean_build:
