@@ -903,6 +903,8 @@ jobs:
           $base = @("-PworkerBenchmarkDurationMillis=5000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-timing.log
           if ($LASTEXITCODE -ne 0) { throw "Native firmware timing profile failed (exit=$LASTEXITCODE)." }
+          python tools/verify-dbt-store-timing.py firmware-native-timing.log
+          if ($LASTEXITCODE -ne 0) { throw "Native RAM store diagnostic validation failed (exit=$LASTEXITCODE)." }
 
       - name: Profile actual firmware Native DBT execution (Linux)
         if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
@@ -915,6 +917,7 @@ jobs:
           set -euo pipefail
           base=(-PworkerBenchmarkDurationMillis=5000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-timing.log
+          python3 tools/verify-dbt-store-timing.py firmware-native-timing.log
 
       - name: Compare actual firmware Native DBT codegen optimization and region size (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
@@ -1027,6 +1030,7 @@ jobs:
             firmware-sorted-region-hint-ab-summary.json
             firmware-native-region-blocks-manifest.txt
             firmware-native-region-blocks-*-run-*.log
+            tools/verify-dbt-store-timing.py
             firmware-region-blocks-ab-summary.json
             tools/compare-firmware-region-blocks-ab.py
             interpreter-hotpath-profile.log
