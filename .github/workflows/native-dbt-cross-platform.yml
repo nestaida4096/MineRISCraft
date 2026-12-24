@@ -790,6 +790,49 @@ jobs:
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$log"
           done
 
+      - name: Benchmark actual firmware with sorted region-hint lookup (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_SORTED_REGION_HINT: "1"
+        run: |
+          $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
+          if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PworkerBenchmarkNativeLockDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
+          "sortedRegionHintRepeats=$repeatCount" | Tee-Object -FilePath firmware-native-sorted-region-hint-manifest.txt
+          for ($run = 1; $run -le $repeatCount; $run++) {
+            $log = "firmware-native-sorted-region-hint-run-$run.log"
+            Write-Host "Actual firmware Native sorted-region-hint run $run/$repeatCount (Windows)"
+            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "Native sorted-region-hint firmware benchmark failed (run=$run, exit=$LASTEXITCODE)." }
+            if (!(Select-String -Path $log -Pattern 'sorted-region-hint=1.*tiered-jit=0' -Quiet)) { throw "Sorted region-hint configuration was not active (run=$run)." }
+            if (!(Select-String -Path $log -Pattern 'validation=PASS' -Quiet)) { throw "Firmware benchmark validation did not pass (run=$run)." }
+          }
+          python tools/compare-firmware-region-hint-ab.py --directory . --repeats $repeatCount --output firmware-sorted-region-hint-ab-summary.json
+          if ($LASTEXITCODE -ne 0) { throw "Sorted region-hint A/B summary failed (exit=$LASTEXITCODE)." }
+
+      - name: Benchmark actual firmware with sorted region-hint lookup (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_SORTED_REGION_HINT: "1"
+        run: |
+          set -euo pipefail
+          repeats="$FIRMWARE_BENCHMARK_REPEATS"
+          [[ "$repeats" =~ ^[1-5]$ ]] || { echo "::error::firmware_repeats must be between 1 and 5 (actual=$repeats)."; exit 2; }
+          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PworkerBenchmarkNativeLockDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
+          echo "sortedRegionHintRepeats=$repeats" | tee firmware-native-sorted-region-hint-manifest.txt
+          for run in $(seq 1 "$repeats"); do
+            log="firmware-native-sorted-region-hint-run-$run.log"
+            echo "Actual firmware Native sorted-region-hint run $run/$repeats (Linux)"
+            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$log"
+            grep -Fq 'sorted-region-hint=1' "$log" || { echo "::error::Sorted region-hint configuration was not active (run=$run)."; exit 1; }
+            grep -Fq 'validation=PASS' "$log" || { echo "::error::Firmware benchmark validation did not pass (run=$run)."; exit 1; }
+          done
+          python3 tools/compare-firmware-region-hint-ab.py --directory . --repeats "$repeats" --output firmware-sorted-region-hint-ab-summary.json
+
       - name: Profile actual firmware Native DBT execution (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
@@ -918,6 +961,9 @@ jobs:
             firmware-repeat-manifest.txt
             firmware-native-linear-region-hint-manifest.txt
             firmware-native-linear-region-hint-run-*.log
+            firmware-native-sorted-region-hint-run-*.log
+            firmware-native-sorted-region-hint-manifest.txt
+            firmware-sorted-region-hint-ab-summary.json
             interpreter-hotpath-profile.log
             common/build/reports/benchmarks/*.jfr
             firmware-native-hot4-region*.log
