@@ -451,6 +451,14 @@ void store_integer(llvm::IRBuilder<>& builder, llvm::Value* state,
             address, llvm::PointerType::getUnqual(builder.getContext())));
 }
 
+void increment_state_counter(llvm::IRBuilder<>& builder, llvm::Value* state,
+        llvm::Type* i8, std::size_t offset) {
+    auto* i64 = llvm::Type::getInt64Ty(builder.getContext());
+    auto* count = load_integer(builder, state, i8, i64, offset);
+    store_integer(builder, state, i8, i64, offset,
+            builder.CreateAdd(count, llvm::ConstantInt::get(i64, 1)));
+}
+
 // Opt-in timing diagnostics. Disabled unless MINE_RV64_DBT_TIMING=1.
 struct DbtTimingStats {
     std::atomic<std::uint64_t> calls{0};
@@ -490,6 +498,11 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> region_lookup_max_ns{0};
     std::atomic<std::uint64_t> region_lookup_samples{0};
     std::atomic<std::uint64_t> region_candidates_scanned{0};
+    std::atomic<std::uint64_t> native_ram_stores{0};
+    std::atomic<std::uint64_t> reservation_epoch_updates{0};
+    std::atomic<std::uint64_t> code_envelope_checks{0};
+    std::atomic<std::uint64_t> code_range_checks{0};
+    std::atomic<std::uint64_t> code_write_exits{0};
     std::atomic<std::uint64_t> run_mutex_wait_ns{0};
     std::atomic<std::uint64_t> run_mutex_wait_max_ns{0};
     std::atomic<std::uint64_t> orc_mutex_wait_ns{0};
@@ -719,6 +732,11 @@ static void dbt_timing_report_if_due() {
     const auto region_lookup_samples = s.region_lookup_samples.exchange(0, std::memory_order_relaxed);
     const auto region_lookup_sample_rate = dbt_timing_sample_rate();
     const auto region_scanned = s.region_candidates_scanned.exchange(0, std::memory_order_relaxed);
+    const auto native_ram_stores = s.native_ram_stores.exchange(0, std::memory_order_relaxed);
+    const auto reservation_epoch_updates = s.reservation_epoch_updates.exchange(0, std::memory_order_relaxed);
+    const auto code_envelope_checks = s.code_envelope_checks.exchange(0, std::memory_order_relaxed);
+    const auto code_range_checks = s.code_range_checks.exchange(0, std::memory_order_relaxed);
+    const auto code_write_exits = s.code_write_exits.exchange(0, std::memory_order_relaxed);
     const auto run_mutex_wait = s.run_mutex_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto run_mutex_wait_max = s.run_mutex_wait_max_ns.exchange(0, std::memory_order_relaxed);
     const auto orc_mutex_wait = s.orc_mutex_wait_ns.exchange(0, std::memory_order_relaxed);
@@ -775,7 +793,9 @@ static void dbt_timing_report_if_due() {
             "invalidate-ms=%.3f "
             "native-exec-ms=%.3f native-exec-calls=%llu "
             "external-invalidations=%llu invalidated-blocks=%llu invalidated-regions=%llu "
-            "region-hits=%llu region-misses=%llu lru-evictions=%llu\n",
+            "region-hits=%llu region-misses=%llu lru-evictions=%llu "
+            "native-ram-stores=%llu reservation-epoch-updates=%llu "
+            "code-envelope-checks=%llu code-range-checks=%llu code-write-exits=%llu\n",
             static_cast<unsigned long long>(interval),
             run_mutex_wait / 1.0e6, run_mutex_wait_max / 1.0e6,
             orc_mutex_wait / 1.0e6, orc_mutex_wait_max / 1.0e6,
@@ -808,7 +828,12 @@ static void dbt_timing_report_if_due() {
             static_cast<unsigned long long>(invalidated_regions),
             static_cast<unsigned long long>(region_hits),
             static_cast<unsigned long long>(region_misses),
-            static_cast<unsigned long long>(region_evictions));
+            static_cast<unsigned long long>(region_evictions),
+            static_cast<unsigned long long>(native_ram_stores),
+            static_cast<unsigned long long>(reservation_epoch_updates),
+            static_cast<unsigned long long>(code_envelope_checks),
+            static_cast<unsigned long long>(code_range_checks),
+            static_cast<unsigned long long>(code_write_exits));
 }
 } // namespace
 
@@ -1897,6 +1922,12 @@ struct Rv64Dbt::Impl {
                         if (bits < 64U) stored = builder.CreateTrunc(rhs, memory_type);
                         auto* destination = builder.CreateStore(stored, memory_address);
                         destination->setAlignment(llvm::Align(1));
+                        if (dbt_timing_enabled()) {
+                            increment_state_counter(builder, state, i8,
+                                    offsetof(CpuState, native_ram_stores));
+                            increment_state_counter(builder, state, i8,
+                                    offsetof(CpuState, reservation_epoch_updates));
+                        }
                         // Every guest store invalidates LR/SC reservations through
                         // the shared epoch, but ordinary data stores stay inside JIT.
                         auto* epoch_pointer = load_integer(builder, state, i8, pointer,
@@ -1910,6 +1941,10 @@ struct Rv64Dbt::Impl {
                         // First reject stores outside the overall code envelope cheaply.
                         // Inside the envelope, use the current exact decoded-code intervals;
                         // this avoids leaving JIT for writes into gaps between code segments.
+                        if (dbt_timing_enabled()) {
+                            increment_state_counter(builder, state, i8,
+                                    offsetof(CpuState, code_envelope_checks));
+                        }
                         auto* store_end = builder.CreateAdd(address, ci(width));
                         auto* code_begin = load_integer(builder, state, i8, i64,
                                 offsetof(CpuState, translated_code_range_begin));
@@ -1928,6 +1963,10 @@ struct Rv64Dbt::Impl {
                                 range_check_block, ordinary_store);
 
                         builder.SetInsertPoint(range_check_block);
+                        if (dbt_timing_enabled()) {
+                            increment_state_counter(builder, state, i8,
+                                    offsetof(CpuState, code_range_checks));
+                        }
                         auto* code_ranges = load_integer(builder, state, i8, pointer,
                                 offsetof(CpuState, translated_code_ranges));
                         auto* code_range_count = load_integer(builder, state, i8, i64,
@@ -1937,6 +1976,10 @@ struct Rv64Dbt::Impl {
                         builder.CreateCondBr(may_modify_code, code_write, ordinary_store);
 
                         builder.SetInsertPoint(code_write);
+                        if (dbt_timing_enabled()) {
+                            increment_state_counter(builder, state, i8,
+                                    offsetof(CpuState, code_write_exits));
+                        }
                         store_integer(builder, state, i8, i64,
                                 offsetof(CpuState, memory_write_address), address);
                         store_integer(builder, state, i8, i64,
@@ -2712,6 +2755,13 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         bool scheduler_block) {
     if (!instruction_count || state.halted) return 0;
     if (!state.ram || !state.ram_size) throw std::invalid_argument("guest RAM is not configured");
+    if (dbt_timing_enabled()) {
+        state.native_ram_stores = 0;
+        state.reservation_epoch_updates = 0;
+        state.code_envelope_checks = 0;
+        state.code_range_checks = 0;
+        state.code_write_exits = 0;
+    }
     const bool measure_run_mutex = dbt_timing_enabled();
     const auto run_mutex_wait_started = measure_run_mutex
             ? std::chrono::steady_clock::now()
@@ -2985,7 +3035,19 @@ std::uint64_t Rv64Dbt::run_internal(CpuState& state, std::uint64_t instruction_c
         }
     }
     ram_lock_timing.finish();
-    if (dbt_timing_enabled()) dbt_timing_report_if_due();
+    if (dbt_timing_enabled()) {
+        auto& stats = dbt_timing_stats();
+        stats.native_ram_stores.fetch_add(state.native_ram_stores, std::memory_order_relaxed);
+        stats.reservation_epoch_updates.fetch_add(
+                state.reservation_epoch_updates, std::memory_order_relaxed);
+        stats.code_envelope_checks.fetch_add(
+                state.code_envelope_checks, std::memory_order_relaxed);
+        stats.code_range_checks.fetch_add(
+                state.code_range_checks, std::memory_order_relaxed);
+        stats.code_write_exits.fetch_add(
+                state.code_write_exits, std::memory_order_relaxed);
+        dbt_timing_report_if_due();
+    }
     return total;
 }
 
