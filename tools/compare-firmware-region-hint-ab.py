@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 
@@ -16,6 +17,8 @@ FIELDS = (
     "nativeInstructionsRetiredMeasured",
     "nativeRunsMeasured",
     "interpreterFallbacksMeasured",
+    "nativeAccountingConsistent",
+    "executionTimeWindowValid",
     "nativeOptIn",
     "validation",
 )
@@ -25,7 +28,7 @@ def load_run(path: Path, *, sorted_hint: bool) -> dict[str, object]:
     text = path.read_text(encoding="utf-8", errors="replace")
     values: dict[str, str] = {}
     for line in text.splitlines():
-        line = line.replace("\r", "").strip()
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line).replace("\r", "").strip()
         for field in FIELDS:
             if line.startswith(field + "="):
                 values[field] = line.split("=", 1)[1].strip()
@@ -36,6 +39,10 @@ def load_run(path: Path, *, sorted_hint: bool) -> dict[str, object]:
         raise ValueError(f"{path}: Native DBT opt-in was not active")
     if values["validation"] != "PASS":
         raise ValueError(f"{path}: validation={values['validation']!r}")
+    if values["nativeAccountingConsistent"].lower() != "true":
+        raise ValueError(f"{path}: native accounting consistency check failed")
+    if values["executionTimeWindowValid"].lower() != "true":
+        raise ValueError(f"{path}: execution time window validation failed")
     config = next((line for line in text.splitlines() if "[rv64-dbt-config]" in line), "")
     expected = (
         "sorted-region-hint=1" if sorted_hint else "sorted-region-hint=0"
