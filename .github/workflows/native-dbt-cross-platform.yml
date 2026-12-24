@@ -501,7 +501,12 @@ jobs:
             echo "JIT sweep: opt=$opt workload=memory"
             "$benchmark" 1000002 10000002 250002 --memory 2>&1 | tee -a native-tuning-benchmarks.log
           done
-          completed="$(grep -c '^MineRISCraft RV64 ORC DBT benchmark
+          completed=$(grep -c "MineRISCraft RV64 ORC DBT benchmark" native-tuning-benchmarks.log || true)
+          [[ "$completed" == "14" ]] || { echo "::error::JIT tuning sweep incomplete: expected 14 benchmark runs, observed $completed."; exit 2; }
+          ! grep -q "SKIPPED:" native-tuning-benchmarks.log || { echo "::error::JIT tuning sweep log unexpectedly contains SKIPPED."; exit 2; }
+          echo "Verified JIT tuning sweep: $completed/14 benchmark runs."
+
+      - name: Record skipped JIT tuning sweep (Windows cache hit)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows' && steps.native-build-cache.outputs.cache-hit == 'true' && !inputs.clean_build
         shell: pwsh
         run: |
