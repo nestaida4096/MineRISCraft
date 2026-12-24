@@ -131,6 +131,15 @@ set_tests_properties(rv64-dbt-region-index-invariants PROPERTIES
     TIMEOUT 240
     ENVIRONMENT "MINE_RV64_DBT_VALIDATE_REGION_HINT=1;MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_MAX_CACHED_REGIONS=8")
 
+# Exercise a sustained native RAM-store path and verify all written guest words.
+add_executable(rv64-dbt-store-heavy tests/rv64_dbt_store_heavy.cpp)
+target_compile_features(rv64-dbt-store-heavy PRIVATE cxx_std_20)
+target_link_libraries(rv64-dbt-store-heavy PRIVATE mineriscraft_rv64_dbt)
+add_test(NAME rv64-dbt-store-heavy COMMAND rv64-dbt-store-heavy)
+set_tests_properties(rv64-dbt-store-heavy PROPERTIES
+    TIMEOUT 120
+    ENVIRONMENT "MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_TIMING=1;MINE_RV64_DBT_TIMING_INTERVAL=1;MINE_RV64_DBT_REGION_BLOCKS=16;MINE_RV64_DBT_MAX_CACHED_REGIONS=64")
+
 # Run the complete native regression suite with background Tier-2 compilation enabled.
 # A one-entry queue deliberately exercises bounded admission while existing code-patch,
 # range-invalidation, full-invalidation, and object-lifetime cases run concurrently
