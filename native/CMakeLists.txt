@@ -129,7 +129,7 @@ add_test(NAME rv64-dbt-tests COMMAND rv64-dbt-tests)
 add_test(NAME rv64-dbt-region-index-invariants COMMAND rv64-dbt-tests)
 set_tests_properties(rv64-dbt-region-index-invariants PROPERTIES
     TIMEOUT 240
-    ENVIRONMENT "MINE_RV64_DBT_VALIDATE_REGION_HINT=1;MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_MAX_CACHED_REGIONS=8")
+    ENVIRONMENT "MINE_RV64_DBT_VALIDATE_REGION_HINT=1;MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1")
 
 # Exercise a sustained native RAM-store path and verify all written guest words.
 add_executable(rv64-dbt-store-heavy tests/rv64_dbt_store_heavy.cpp)
