@@ -66,22 +66,21 @@ def main() -> int:
         parser.error("--repeats must be in 1..5")
 
     directory = args.directory
-    baseline = [
-        read_run(directory / f"firmware-native-run-{i}.log", expected_blocks=16)
-        for i in range(1, args.repeats + 1)
-    ]
     results: dict[str, object] = {}
-    baseline_mips = stats(baseline, "mips")["median"]
-    baseline_exec = stats(baseline, "execMips")["median"]
-
+    runs_by_blocks: dict[int, list[dict[str, object]]] = {}
     for blocks in (16, 32, 64, 128):
-        runs = [
+        runs_by_blocks[blocks] = [
             read_run(
                 directory / f"firmware-native-region-blocks-{blocks}-run-{i}.log",
                 expected_blocks=blocks,
             )
             for i in range(1, args.repeats + 1)
         ]
+
+    baseline = runs_by_blocks[16]
+    baseline_mips = stats(baseline, "mips")["median"]
+    baseline_exec = stats(baseline, "execMips")["median"]
+    for blocks, runs in runs_by_blocks.items():
         mips = stats(runs, "mips")
         exec_mips = stats(runs, "execMips")
         results[str(blocks)] = {
