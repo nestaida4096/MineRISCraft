@@ -134,7 +134,7 @@ set_tests_properties(rv64-dbt-region-index-invariants PROPERTIES
 # Exercise a sustained native RAM-store path and verify all written guest words.
 add_executable(rv64-dbt-store-heavy tests/rv64_dbt_store_heavy.cpp)
 target_compile_features(rv64-dbt-store-heavy PRIVATE cxx_std_20)
-target_link_libraries(rv64-dbt-store-heavy PRIVATE mineriscraft_rv64_dbt)
+target_link_libraries(rv64-dbt-store-heavy PRIVATE mineriscraft_rv64_dbt Threads::Threads)
 add_test(NAME rv64-dbt-store-heavy COMMAND rv64-dbt-store-heavy)
 set_tests_properties(rv64-dbt-store-heavy PROPERTIES
     TIMEOUT 120
