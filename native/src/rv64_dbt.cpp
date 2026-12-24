@@ -1328,6 +1328,26 @@ struct Rv64Dbt::Impl {
                     }
                 }
             }
+            if (validate_region_hint && !ordered.empty()) {
+                for (const bool scheduler : {false, true}) {
+                    auto* expected = static_cast<CompiledRegion*>(nullptr);
+                    for (auto* candidate : ordered) {
+                        if (candidate->scheduler_block == scheduler) {
+                            expected = candidate;
+                            break;
+                        }
+                    }
+                    auto* selected = scheduler ? candidates.scheduler : candidates.regular;
+                    if (selected != expected) {
+                        std::fprintf(stderr,
+                                "[rv64-dbt-invariant] candidate reselection mismatch "
+                                "pc=0x%016llx scheduler=%u\\n",
+                                static_cast<unsigned long long>(block_pc),
+                                scheduler ? 1U : 0U);
+                        std::abort();
+                    }
+                }
+            }
             if (ordered.empty()) regions_by_block.erase(indexed);
         }
         if (dbt_timing_enabled() && std::string(reason) == "lru-eviction") {
@@ -2530,6 +2550,30 @@ struct Rv64Dbt::Impl {
             auto*& first = published_region->scheduler_block
                     ? candidates.scheduler : candidates.regular;
             if (!first) first = published_region;
+        }
+        if (validate_region_hint) {
+            for (const auto block_pc : published_region->block_starts) {
+                const auto indexed = regions_by_block.find(block_pc);
+                if (indexed == regions_by_block.end()) std::abort();
+                const auto& candidates = indexed->second;
+                auto* expected = static_cast<CompiledRegion*>(nullptr);
+                for (auto* candidate : candidates.ordered) {
+                    if (candidate->scheduler_block == published_region->scheduler_block) {
+                        expected = candidate;
+                        break;
+                    }
+                }
+                const auto* selected = published_region->scheduler_block
+                        ? candidates.scheduler : candidates.regular;
+                if (!expected || selected != expected) {
+                    std::fprintf(stderr,
+                            "[rv64-dbt-invariant] published region index mismatch "
+                            "pc=0x%016llx scheduler=%u\\n",
+                            static_cast<unsigned long long>(block_pc),
+                            published_region->scheduler_block ? 1U : 0U);
+                    std::abort();
+                }
+            }
         }
         if (trace_regions || published_region->optimization_tier > 1) {
             std::fprintf(stderr,
