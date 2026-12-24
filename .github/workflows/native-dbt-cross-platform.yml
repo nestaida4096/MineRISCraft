@@ -379,6 +379,20 @@ jobs:
           ctest --test-dir native/build -C Release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify successor-cache exercise (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python tools/verify-dbt-successor-hint.py native/build/Testing/Temporary/LastTest.log
+          if ($LASTEXITCODE -ne 0) { throw "Successor-cache test did not exercise the opt-in path." }
+
+      - name: Verify successor-cache exercise (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          python3 tools/verify-dbt-successor-hint.py native/build/Testing/Temporary/LastTest.log
+
       - name: Verify store-heavy workload counters (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -1046,6 +1060,7 @@ jobs:
             firmware-native-region-blocks-manifest.txt
             firmware-native-region-blocks-*-run-*.log
             tools/verify-dbt-store-timing.py
+            tools/verify-dbt-successor-hint.py
             firmware-region-blocks-ab-summary.json
             tools/compare-firmware-region-blocks-ab.py
             interpreter-hotpath-profile.log
