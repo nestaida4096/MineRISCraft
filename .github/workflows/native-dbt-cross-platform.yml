@@ -7,6 +7,7 @@ on:
       - diagnostics/gameplay-mips-headless
       - diagnostics/firmware-load-startup-benchmark
       - perf/native-register-sync-batching
+      - perf/native-region-lookup-sampling
   workflow_dispatch:
     inputs:
       clean_build:
