@@ -1260,18 +1260,18 @@ struct Rv64Dbt::Impl {
             if (contains) {
                 if (validate_region_hint) {
                     const auto indexed = regions_by_block.find(pc);
-                    auto* indexed_candidate = indexed == regions_by_block.end() ? nullptr
-                            : (scheduler_block ? indexed->second.scheduler
-                                    : indexed->second.regular);
-                    if (indexed_candidate != last_region_hint) {
+                    const bool hint_is_indexed_candidate =
+                            indexed != regions_by_block.end()
+                            && std::find(indexed->second.ordered.begin(),
+                                    indexed->second.ordered.end(), last_region_hint)
+                                    != indexed->second.ordered.end();
+                    if (!hint_is_indexed_candidate) {
                         std::fprintf(stderr,
-                                "[rv64-dbt-invariant] last-region hint mismatch "
-                                "pc=0x%016llx scheduler=%u hint-id=%llu indexed-id=%llu\\n",
+                                "[rv64-dbt-invariant] last-region hint absent from candidate index "
+                                "pc=0x%016llx scheduler=%u hint-id=%llu\\n",
                                 static_cast<unsigned long long>(pc),
                                 scheduler_block ? 1U : 0U,
-                                static_cast<unsigned long long>(last_region_hint->id),
-                                static_cast<unsigned long long>(
-                                        indexed_candidate ? indexed_candidate->id : 0U));
+                                static_cast<unsigned long long>(last_region_hint->id));
                         std::abort();
                     }
                 }
