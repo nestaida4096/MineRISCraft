@@ -839,6 +839,7 @@ jobs:
         env:
           MINE_RV64_DBT_TIMING: "1"
           MINE_RV64_DBT_TIMING_INTERVAL: "4096"
+          MINE_RV64_DBT_TIMING_SAMPLE_RATE: "1024"
         run: |
           $base = @("-PworkerBenchmarkDurationMillis=5000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-timing.log
@@ -850,6 +851,7 @@ jobs:
         env:
           MINE_RV64_DBT_TIMING: "1"
           MINE_RV64_DBT_TIMING_INTERVAL: "4096"
+          MINE_RV64_DBT_TIMING_SAMPLE_RATE: "1024"
         run: |
           set -euo pipefail
           base=(-PworkerBenchmarkDurationMillis=5000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
