@@ -860,6 +860,9 @@ struct Rv64Dbt::Impl {
         bool scheduler_block{};
         std::uint8_t optimization_tier{1};
         bool tier2_requested{};
+        bool successor_valid{};
+        std::uint64_t successor_pc{};
+        CompiledRegion* successor_region{};
         RegionFn function{};
         std::unordered_set<std::uint64_t> block_starts;
         // Contiguous membership list for the optional small-region lookup experiment.
@@ -960,6 +963,7 @@ struct Rv64Dbt::Impl {
     // Test-only invariant: verify every last-region fast-path hit against the
     // reverse index. This adds an extra lookup and must not be enabled in benchmarks.
     const bool validate_region_hint{configured_flag("MINE_RV64_DBT_VALIDATE_REGION_HINT")};
+    const bool successor_hint_enabled{configured_flag("MINE_RV64_DBT_SUCCESSOR_HINT")};
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
@@ -1207,6 +1211,14 @@ struct Rv64Dbt::Impl {
                 ? 0U : translated_code_ranges.back();
     }
 
+    void clear_successor_hints() {
+        for (auto& region : regions) {
+            region->successor_valid = false;
+            region->successor_pc = 0;
+            region->successor_region = nullptr;
+        }
+    }
+
     CompiledRegion* find_region(std::uint64_t pc, bool scheduler_block) {
         const bool measure_lookup = dbt_timing_enabled();
         const auto sample_rate = measure_lookup ? dbt_timing_sample_rate() : 1U;
@@ -1279,15 +1291,43 @@ struct Rv64Dbt::Impl {
             }
         }
 
+        // Stable inter-region edges may reuse the previous region's resolved target.
+        // The cache is invalidated before every region publication or destruction.
+        if (successor_hint_enabled && last_region_hint
+                && last_region_hint->scheduler_block == scheduler_block
+                && last_region_hint->successor_valid
+                && last_region_hint->successor_pc == pc
+                && last_region_hint->successor_region
+                && last_region_hint->successor_region->scheduler_block == scheduler_block) {
+            auto* const candidate = last_region_hint->successor_region;
+            if (trace_regions) {
+                std::fprintf(stderr,
+                        "[rv64-dbt] successor-hint-hit source=%llu target=%llu pc=0x%016llx\\n",
+                        static_cast<unsigned long long>(last_region_hint->id),
+                        static_cast<unsigned long long>(candidate->id),
+                        static_cast<unsigned long long>(pc));
+            }
+            last_region_hint = candidate;
+            return record_hit(candidate);
+        }
+
         // Indirect JALR targets frequently move between independently compiled
         // regions. Resolve them through the block-PC index without scanning every
         // overlapping candidate; the cached pointer preserves first-insertion order.
+        auto* const source_region = successor_hint_enabled && last_region_hint
+                && last_region_hint->scheduler_block == scheduler_block
+                ? last_region_hint : nullptr;
         const auto indexed = regions_by_block.find(pc);
         if (indexed != regions_by_block.end()) {
             auto* candidate = scheduler_block
                     ? indexed->second.scheduler : indexed->second.regular;
             if (candidate) {
                 ++scanned;
+                if (source_region && source_region != candidate) {
+                    source_region->successor_pc = pc;
+                    source_region->successor_region = candidate;
+                    source_region->successor_valid = true;
+                }
                 last_region_hint = candidate;
                 return record_hit(candidate);
             }
@@ -1300,6 +1340,7 @@ struct Rv64Dbt::Impl {
             std::vector<std::unique_ptr<CompiledRegion>>::iterator item,
             const char* reason) {
         auto* const discarded = item->get();
+        if (successor_hint_enabled) clear_successor_hints();
         if (last_region_hint == discarded) {
             last_region_hint = nullptr;
         }
@@ -2543,6 +2584,7 @@ struct Rv64Dbt::Impl {
         }
         compiled->last_used = ++region_use_clock;
         auto* const published_region = compiled.get();
+        if (successor_hint_enabled) clear_successor_hints();
         regions.push_back(std::move(compiled));
         for (const auto block_pc : published_region->block_starts) {
             auto& candidates = regions_by_block[block_pc];
