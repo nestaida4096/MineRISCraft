@@ -488,6 +488,7 @@ struct DbtTimingStats {
     std::atomic<std::uint64_t> region_evictions{0};
     std::atomic<std::uint64_t> region_lookup_ns{0};
     std::atomic<std::uint64_t> region_lookup_max_ns{0};
+    std::atomic<std::uint64_t> region_lookup_samples{0};
     std::atomic<std::uint64_t> region_candidates_scanned{0};
     std::atomic<std::uint64_t> run_mutex_wait_ns{0};
     std::atomic<std::uint64_t> run_mutex_wait_max_ns{0};
@@ -560,6 +561,12 @@ static bool dbt_timing_enabled() {
         return value && value[0] != '\0' && value[0] != '0';
     }();
     return enabled;
+}
+
+static std::uint64_t dbt_timing_sample_rate() {
+    static const std::uint64_t rate = configured_size(
+            "MINE_RV64_DBT_TIMING_SAMPLE_RATE", 1, 1, 65536);
+    return rate;
 }
 
 static DbtTimingStats& dbt_timing_stats() {
@@ -709,6 +716,8 @@ static void dbt_timing_report_if_due() {
     const auto region_evictions = s.region_evictions.exchange(0, std::memory_order_relaxed);
     const auto region_lookup = s.region_lookup_ns.exchange(0, std::memory_order_relaxed);
     const auto region_lookup_max = s.region_lookup_max_ns.exchange(0, std::memory_order_relaxed);
+    const auto region_lookup_samples = s.region_lookup_samples.exchange(0, std::memory_order_relaxed);
+    const auto region_lookup_sample_rate = dbt_timing_sample_rate();
     const auto region_scanned = s.region_candidates_scanned.exchange(0, std::memory_order_relaxed);
     const auto run_mutex_wait = s.run_mutex_wait_ns.exchange(0, std::memory_order_relaxed);
     const auto run_mutex_wait_max = s.run_mutex_wait_max_ns.exchange(0, std::memory_order_relaxed);
@@ -750,7 +759,9 @@ static void dbt_timing_report_if_due() {
             "orc-mutex-wait-ms=%.3f orc-mutex-wait-max-ms=%.3f "
             "tier2-queue-wait-ms=%.3f tier2-queue-wait-max-ms=%.3f "
             "tier2-publish-wait-ms=%.3f tier2-publish-wait-max-ms=%.3f "
-            "region-lookup-ms=%.3f region-lookup-max-ms=%.3f region-candidates-scanned=%llu "
+            "region-lookup-sample-rate=%llu region-lookup-samples=%llu "
+            "region-lookup-sampled-ms=%.3f region-lookup-estimated-ms=%.3f "
+            "region-lookup-sampled-max-ms=%.3f region-candidates-scanned=%llu "
             "ram-lock-wait-ms=%.3f "
             "ram-lock-wait-max-ms=%.3f ram-lock-wait-over-1s=%llu "
             "ram-lock-wait-over-5s=%llu ram-lock-wait-over-10s=%llu "
@@ -770,7 +781,11 @@ static void dbt_timing_report_if_due() {
             orc_mutex_wait / 1.0e6, orc_mutex_wait_max / 1.0e6,
             tier2_queue_wait / 1.0e6, tier2_queue_wait_max / 1.0e6,
             tier2_publish_wait / 1.0e6, tier2_publish_wait_max / 1.0e6,
-            region_lookup / 1.0e6, region_lookup_max / 1.0e6,
+            static_cast<unsigned long long>(region_lookup_sample_rate),
+            static_cast<unsigned long long>(region_lookup_samples),
+            region_lookup / 1.0e6,
+            (region_lookup * region_lookup_sample_rate) / 1.0e6,
+            region_lookup_max / 1.0e6,
             static_cast<unsigned long long>(region_scanned),
             ram / 1.0e6, ram_wait_max / 1.0e6,
             static_cast<unsigned long long>(ram_wait_1s),
@@ -1166,18 +1181,25 @@ struct Rv64Dbt::Impl {
 
     CompiledRegion* find_region(std::uint64_t pc, bool scheduler_block) {
         const bool measure_lookup = dbt_timing_enabled();
-        const auto lookup_started = measure_lookup
+        const auto sample_rate = measure_lookup ? dbt_timing_sample_rate() : 1U;
+        static thread_local std::uint64_t lookup_sample_sequence = 0;
+        const bool sample_lookup = measure_lookup
+                && ((lookup_sample_sequence++ % sample_rate) == 0);
+        const auto lookup_started = sample_lookup
                 ? std::chrono::steady_clock::now()
                 : std::chrono::steady_clock::time_point{};
         std::uint64_t scanned = 0;
         const auto record_lookup = [&] {
             if (!measure_lookup) return;
-            const auto elapsed = std::chrono::steady_clock::now() - lookup_started;
             auto& stats = dbt_timing_stats();
-            dbt_timing_add(stats.region_lookup_ns, elapsed);
-            dbt_timing_update_maximum(stats.region_lookup_max_ns,
-                    static_cast<std::uint64_t>(
-                            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+            if (sample_lookup) {
+                const auto elapsed = std::chrono::steady_clock::now() - lookup_started;
+                dbt_timing_add(stats.region_lookup_ns, elapsed);
+                stats.region_lookup_samples.fetch_add(1, std::memory_order_relaxed);
+                dbt_timing_update_maximum(stats.region_lookup_max_ns,
+                        static_cast<std::uint64_t>(
+                                std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+            }
             stats.region_candidates_scanned.fetch_add(scanned, std::memory_order_relaxed);
         };
         const auto record_hit = [&](CompiledRegion* candidate) {
