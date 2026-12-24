@@ -355,3 +355,55 @@ Artifacts inspected:
 The fallback timing instrumentation is now CI-validated on Windows and Linux. This closes the specific validation gap noted after #239/#241, but it does not complete Phase 1. The actual firmware measurements still need a focused interpretation of the Windows/Linux performance split using the newly available aligned JNI/monitor and fallback-time data. Existing results do not justify enabling Native by default. Keep Interpreter as default and Native DBT opt-in; do not start Phase 2.
 
 Next: extract the aligned Native JNI run, Sedna monitor-hold, hook non-run, fallback Interpreter-time and sample-count deltas from the #241 production firmware logs for each platform/process; compare them with board-step/slice timing without summing nested counters. Then decide whether a further controlled repeat set is needed to test a specific platform-specific overhead hypothesis.
+
+
+---
+
+## Scheduled review — region-block A/B and RAM-store counters (2026-12-24)
+
+### Latest workflow
+
+[Cross-platform Native DBT #318](https://github.com/nestaida4096/MineRISCraft/actions/runs/51547423332) completed successfully on 2026-12-24. HEAD: `91a8b2baed5537ff9d20f991d2d0e0eefb13aafe`, message: `[Schedule] fix(perf): compare region sizes against O1 baseline`.
+
+All six jobs succeeded:
+- pinned OpenSBI/EDK2 firmware bundle;
+- Windows x86-64 build, CTest, benchmark and diagnostics;
+- Linux x86-64 build, CTest, benchmark and diagnostics;
+- combined Fabric/NeoForge JAR packaging;
+- Windows packaged-JAR smoke;
+- Linux packaged-JAR smoke.
+
+Both platform diagnostics artifacts and the combined JAR artifact were produced. This confirms the build/test/package path for this HEAD, not performance acceptance.
+
+### Uninstrumented actual-firmware region-size A/B
+
+The uploaded `firmware-region-blocks-ab-summary.json` files report three independent runs per setting, O1 IR + O1 codegen, timing instrumentation disabled. Each platform uses its own 16-block median as baseline.
+
+| Platform | Region blocks | MIPS median | Range | CV | Delta vs 16 |
+|---|---:|---:|---:|---:|---:|
+| Windows | 16 | 203.775 | 202.530–207.384 | 1.01% | baseline |
+| Windows | 32 | 200.837 | 200.687–204.372 | 0.84% | -1.44% |
+| Windows | 64 | 192.690 | 192.629–193.920 | 0.31% | -5.44% |
+| Windows | 128 | 194.254 | 190.958–198.057 | 1.49% | -4.67% |
+| Linux | 16 | 313.235 | 310.712–315.770 | 0.66% | baseline |
+| Linux | 32 | 296.712 | 277.294–299.186 | 3.36% | -5.27% |
+| Linux | 64 | 287.302 | 286.348–289.267 | 0.42% | -8.28% |
+| Linux | 128 | 282.906 | 282.587–283.098 | 0.07% | -9.68% |
+
+The `execMips` deltas track the MIPS deltas closely. The comparator decision is `NO_CLEAR_GAIN` on both platforms and lists no promising candidate. Region size 16 is the best of the tested values on both OSes; increasing it consistently reduced measured throughput. Keep the default at 16. Do not infer that lookup cost has been removed: this experiment changes the configured region size, not the dispatch algorithm.
+
+### RAM-store diagnostic counters
+
+The verbose Native timing rows in the same artifacts show the new counters are emitted on both OSes. Representative steady-state rows report:
+- Windows: 38–45 Native RAM stores, equal reservation-epoch updates and code-envelope checks; zero code-range checks and code-write exits.
+- Linux: 29–32 Native RAM stores, equal reservation-epoch updates and code-envelope checks; zero code-range checks and code-write exits.
+
+These counts are extremely small relative to roughly 17.1 million region hits in the same rows. They suggest that this particular firmware timing interval exercises very few generated RAM-store operations; they do not establish that the store fast path is cheap under a store-heavy guest workload. No atomic ordering, reservation, or code-invalidation behavior was changed.
+
+### Decision and next work
+
+- Keep `region-blocks=16`, hash-based region lookup, Interpreter default, Native DBT opt-in, and Tier-2 disabled.
+- Do not adopt 32/64/128 or rewrite dispatch based on the current evidence.
+- Treat the RAM-store counters as an instrumentation check only until a representative store-heavy firmware/guest workload produces meaningful counts.
+- The strongest remaining performance target is still the per-region dispatch path, but the current A/B shows that simply enlarging regions does not improve throughput. The next useful experiment must compare a concrete dispatch implementation against the existing lookup under identical O1/O1, three-repeat, uninstrumented firmware conditions, while preserving differential, LR/SC, self-modifying-code, FENCE.I and interrupt/stop tests.
+- Phase 1 remains open; the 5,000 MIPS/vCPU minimum is unmet. No Phase 2 transition or runtime-default change is justified by this run.
