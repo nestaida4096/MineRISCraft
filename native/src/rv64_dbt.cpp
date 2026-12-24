@@ -916,6 +916,7 @@ struct Rv64Dbt::Impl {
     const llvm::CodeGenOptLevel codegen_optimization_level{
             codegen_optimization_level_for(codegen_optimization_level_name)};
     const bool linear_region_hint{configured_flag("MINE_RV64_DBT_LINEAR_REGION_HINT")};
+    const bool sorted_region_hint{configured_flag("MINE_RV64_DBT_SORTED_REGION_HINT")};
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
@@ -985,12 +986,13 @@ struct Rv64Dbt::Impl {
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
         std::fprintf(stderr,
-                "[rv64-dbt-config] opt=%s codegen-opt=%s linear-region-hint=%u tiered-jit=%u "
+                "[rv64-dbt-config] opt=%s codegen-opt=%s linear-region-hint=%u sorted-region-hint=%u tiered-jit=%u "
                 "tier2-opt=O2 queue-capacity=%zu region-blocks=%zu "
                 "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu "
                 "jit-compile-threshold=%llu\n",
                 optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
-                linear_region_hint ? 1U : 0U, tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
+                linear_region_hint ? 1U : 0U, sorted_region_hint ? 1U : 0U,
+                tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
                 max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
                 static_cast<unsigned long long>(hot_region_threshold),
                 static_cast<unsigned long long>(jit_compile_threshold));
@@ -1197,11 +1199,14 @@ struct Rv64Dbt::Impl {
         // A hot firmware loop usually remains within one compiled region for many calls.
         // Avoid both the region-index lookup and candidate scan on that common path.
         if (last_region_hint && last_region_hint->scheduler_block == scheduler_block) {
-            const bool contains = linear_region_hint
-                    ? std::find(last_region_hint->block_start_list.begin(),
+            const bool contains = sorted_region_hint
+                    ? std::binary_search(last_region_hint->block_start_list.begin(),
                             last_region_hint->block_start_list.end(), pc)
-                            != last_region_hint->block_start_list.end()
-                    : last_region_hint->block_starts.contains(pc);
+                    : linear_region_hint
+                            ? std::find(last_region_hint->block_start_list.begin(),
+                                    last_region_hint->block_start_list.end(), pc)
+                                    != last_region_hint->block_start_list.end()
+                            : last_region_hint->block_starts.contains(pc);
             if (contains) return record_hit(last_region_hint);
         }
 
@@ -2376,9 +2381,13 @@ struct Rv64Dbt::Impl {
         compiled->optimization_tier = tier;
         compiled->function = symbol->toPtr<RegionFn>();
         compiled->block_starts = snapshot.block_starts;
-        if (linear_region_hint) {
+        if (linear_region_hint || sorted_region_hint) {
             compiled->block_start_list.assign(
                     snapshot.block_starts.begin(), snapshot.block_starts.end());
+            if (sorted_region_hint) {
+                std::sort(compiled->block_start_list.begin(),
+                        compiled->block_start_list.end());
+            }
         }
         compiled->tracker = std::move(tracker);
         return compiled;
