@@ -834,6 +834,64 @@ jobs:
           done
           python3 tools/compare-firmware-region-hint-ab.py --directory . --repeats "$repeats" --output firmware-sorted-region-hint-ab-summary.json
 
+      - name: Compare actual firmware Native DBT region-block sizes (Windows)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O1"
+        run: |
+          $repeatCount = [int]$env:FIRMWARE_BENCHMARK_REPEATS
+          if ($repeatCount -lt 1 -or $repeatCount -gt 5) { throw "firmware_repeats must be between 1 and 5 (actual=$repeatCount)." }
+          Remove-Item Env:MINE_RV64_DBT_TIMING -ErrorAction SilentlyContinue
+          Remove-Item Env:MINE_RV64_DBT_TIMING_SAMPLE_RATE -ErrorAction SilentlyContinue
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
+          "regionBlocks=16,32,64,128 repeats=$repeatCount opt=O1 codegen=O1 timing=disabled" | Tee-Object -FilePath firmware-native-region-blocks-manifest.txt
+          foreach ($blocks in @(16, 32, 64, 128)) {
+            $env:MINE_RV64_DBT_REGION_BLOCKS = "$blocks"
+            for ($run = 1; $run -le $repeatCount; $run++) {
+              $log = "firmware-native-region-blocks-$blocks-run-$run.log"
+              Write-Host "Actual firmware Native region-blocks=$blocks run $run/$repeatCount (Windows)"
+              gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object -FilePath $log
+              if ($LASTEXITCODE -ne 0) { throw "Native region-size benchmark failed (blocks=$blocks, run=$run, exit=$LASTEXITCODE)." }
+              if (!(Select-String -Path $log -Pattern "\[rv64-dbt-config\].*opt=O1 codegen-opt=O1.*region-blocks=$blocks " -Quiet)) { throw "Effective O1/O1 region-blocks=$blocks configuration was not reported (run=$run)." }
+              if (!(Select-String -Path $log -Pattern 'nativeOptIn=true' -Quiet)) { throw "Native DBT opt-in was not confirmed (blocks=$blocks, run=$run)." }
+              if (!(Select-String -Path $log -Pattern 'validation=PASS' -Quiet)) { throw "Firmware validation failed (blocks=$blocks, run=$run)." }
+            }
+          }
+          Remove-Item Env:MINE_RV64_DBT_REGION_BLOCKS -ErrorAction SilentlyContinue
+          python tools/compare-firmware-region-blocks-ab.py --directory . --repeats $repeatCount --output firmware-region-blocks-ab-summary.json
+          if ($LASTEXITCODE -ne 0) { throw "Firmware region-size A/B summary failed (exit=$LASTEXITCODE)." }
+
+      - name: Compare actual firmware Native DBT region-block sizes (Linux)
+        if: inputs.run_mode != 'test-only' && runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          FIRMWARE_BENCHMARK_REPEATS: ${{ inputs.firmware_repeats || 3 }}
+          MINE_RV64_DBT_OPT_LEVEL: "O1"
+          MINE_RV64_DBT_CODEGEN_OPT_LEVEL: "O1"
+        run: |
+          set -euo pipefail
+          repeats="$FIRMWARE_BENCHMARK_REPEATS"
+          [[ "$repeats" =~ ^[1-5]$ ]] || { echo "::error::firmware_repeats must be between 1 and 5 (actual=$repeats)."; exit 2; }
+          unset MINE_RV64_DBT_TIMING MINE_RV64_DBT_TIMING_SAMPLE_RATE MINE_RV64_DBT_REGION_BLOCKS || true
+          base=(-PworkerBenchmarkDurationMillis=30000 -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
+          echo "regionBlocks=16,32,64,128 repeats=$repeats opt=O1 codegen=O1 timing=disabled" | tee firmware-native-region-blocks-manifest.txt
+          for blocks in 16 32 64 128; do
+            export MINE_RV64_DBT_REGION_BLOCKS="$blocks"
+            for run in $(seq 1 "$repeats"); do
+              log="firmware-native-region-blocks-$blocks-run-$run.log"
+              echo "Actual firmware Native region-blocks=$blocks run $run/$repeats (Linux)"
+              gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$log"
+              grep -Eq "\[rv64-dbt-config\].*opt=O1 codegen-opt=O1.*region-blocks=$blocks " "$log" || { echo "::error::Effective O1/O1 region-blocks=$blocks configuration missing (run=$run)."; exit 1; }
+              grep -Fq 'nativeOptIn=true' "$log" || { echo "::error::Native DBT opt-in was not confirmed (blocks=$blocks, run=$run)."; exit 1; }
+              grep -Fq 'validation=PASS' "$log" || { echo "::error::Firmware validation failed (blocks=$blocks, run=$run)."; exit 1; }
+            done
+          done
+          unset MINE_RV64_DBT_REGION_BLOCKS
+          python3 tools/compare-firmware-region-blocks-ab.py --directory . --repeats "$repeats" --output firmware-region-blocks-ab-summary.json
+
       - name: Profile actual firmware Native DBT execution (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
         shell: pwsh
@@ -967,6 +1025,10 @@ jobs:
             firmware-native-sorted-region-hint-run-*.log
             firmware-native-sorted-region-hint-manifest.txt
             firmware-sorted-region-hint-ab-summary.json
+            firmware-native-region-blocks-manifest.txt
+            firmware-native-region-blocks-*-run-*.log
+            firmware-region-blocks-ab-summary.json
+            tools/compare-firmware-region-blocks-ab.py
             interpreter-hotpath-profile.log
             common/build/reports/benchmarks/*.jfr
             firmware-native-hot4-region*.log
