@@ -378,6 +378,20 @@ jobs:
           ctest --test-dir native/build -C Release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify store-heavy workload counters (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python tools/verify-dbt-store-timing.py native/build/Testing/Temporary/LastTest.log
+          if ($LASTEXITCODE -ne 0) { throw "Store-heavy CTest diagnostics failed." }
+
+      - name: Verify store-heavy workload counters (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          python3 tools/verify-dbt-store-timing.py native/build/Testing/Temporary/LastTest.log
+
       - name: Verify Tiered JIT O2 promotion (Windows)
         if: inputs.run_mode != 'test-only' && inputs.tiered_jit && runner.os == 'Windows'
         shell: pwsh
@@ -1043,6 +1057,7 @@ jobs:
             native-tuning-benchmarks.log
             native-dbt-lock-diagnostics.log
             native-tiered-jit-smoke.log
+            native/tests/rv64_dbt_store_heavy.cpp
             ctest-inventory.log
             native/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
