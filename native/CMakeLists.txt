@@ -136,6 +136,14 @@ set_tests_properties(rv64-dbt-successor-hint-tests PROPERTIES
     TIMEOUT 240
     ENVIRONMENT "MINE_RV64_DBT_SUCCESSOR_HINT=1;MINE_RV64_DBT_TRACE_SUCCESSOR_HINT=1;MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_VALIDATE_REGION_HINT=1")
 
+add_executable(rv64-dbt-successor-hint tests/rv64_dbt_successor_hint.cpp)
+target_compile_features(rv64-dbt-successor-hint PRIVATE cxx_std_20)
+target_link_libraries(rv64-dbt-successor-hint PRIVATE mineriscraft_rv64_dbt)
+add_test(NAME rv64-dbt-successor-hint-path COMMAND rv64-dbt-successor-hint)
+set_tests_properties(rv64-dbt-successor-hint-path PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "MINE_RV64_DBT_SUCCESSOR_HINT=1;MINE_RV64_DBT_TRACE_SUCCESSOR_HINT=1;MINE_RV64_DBT_JIT_COMPILE_THRESHOLD=1;MINE_RV64_DBT_VALIDATE_REGION_HINT=1")
+
 # Exercise a sustained native RAM-store path and verify all written guest words.
 add_executable(rv64-dbt-store-heavy tests/rv64_dbt_store_heavy.cpp)
 target_compile_features(rv64-dbt-store-heavy PRIVATE cxx_std_20)
