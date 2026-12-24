@@ -564,7 +564,7 @@ jobs:
           MINE_RV64_DBT_JIT_COMPILE_THRESHOLD: "1"
         run: |
           $runtime = "native-dbt-runtimes/windows-x86_64"
-          gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object -FilePath native-dbt-lock-diagnostics.log
+          gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu "-PnativeRuntimeDir=$runtime" -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --rerun-tasks --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object -FilePath native-dbt-lock-diagnostics.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run JNI smoke and Sedna differential tests (Linux)
@@ -576,7 +576,7 @@ jobs:
           set -euo pipefail
           gradle :common:test :common:testNativeDbtJni :common:testNativeDbtLockDiagnostics :common:testNativeSednaCpu \
             -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing \
-            --no-daemon --stacktrace --console=plain 2>&1 | tee native-dbt-lock-diagnostics.log
+            --rerun-tasks --no-daemon --stacktrace --console=plain 2>&1 | tee native-dbt-lock-diagnostics.log
 
       - name: Profile Interpreter integer-loop and long-trace hot paths (Windows)
         if: inputs.run_mode != 'test-only' && runner.os == 'Windows'
