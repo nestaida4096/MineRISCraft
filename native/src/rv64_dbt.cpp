@@ -957,6 +957,9 @@ struct Rv64Dbt::Impl {
             codegen_optimization_level_for(codegen_optimization_level_name)};
     const bool linear_region_hint{configured_flag("MINE_RV64_DBT_LINEAR_REGION_HINT")};
     const bool sorted_region_hint{configured_flag("MINE_RV64_DBT_SORTED_REGION_HINT")};
+    // Test-only invariant: verify every last-region fast-path hit against the
+    // reverse index. This adds an extra lookup and must not be enabled in benchmarks.
+    const bool validate_region_hint{configured_flag("MINE_RV64_DBT_VALIDATE_REGION_HINT")};
     const bool tiered_jit_enabled{configured_flag("MINE_RV64_DBT_TIERED_JIT")
             && optimization_level_name != "O2" && optimization_level_name != "O3"};
     std::vector<std::unique_ptr<CompiledRegion>> regions;
@@ -1254,7 +1257,26 @@ struct Rv64Dbt::Impl {
                                     last_region_hint->block_start_list.end(), pc)
                                     != last_region_hint->block_start_list.end()
                             : last_region_hint->block_starts.contains(pc);
-            if (contains) return record_hit(last_region_hint);
+            if (contains) {
+                if (validate_region_hint) {
+                    const auto indexed = regions_by_block.find(pc);
+                    auto* indexed_candidate = indexed == regions_by_block.end() ? nullptr
+                            : (scheduler_block ? indexed->second.scheduler
+                                    : indexed->second.regular);
+                    if (indexed_candidate != last_region_hint) {
+                        std::fprintf(stderr,
+                                "[rv64-dbt-invariant] last-region hint mismatch "
+                                "pc=0x%016llx scheduler=%u hint-id=%llu indexed-id=%llu\\n",
+                                static_cast<unsigned long long>(pc),
+                                scheduler_block ? 1U : 0U,
+                                static_cast<unsigned long long>(last_region_hint->id),
+                                static_cast<unsigned long long>(
+                                        indexed_candidate ? indexed_candidate->id : 0U));
+                        std::abort();
+                    }
+                }
+                return record_hit(last_region_hint);
+            }
         }
 
         // Indirect JALR targets frequently move between independently compiled
