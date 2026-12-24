@@ -59,6 +59,12 @@ struct CpuState {
     void* mmio_context{};
     MmioLoadCallback mmio_load{};
     MmioStoreCallback mmio_store{};
+    // Run-scoped, non-ABI diagnostic counters populated only when DBT timing is enabled.
+    std::uint64_t native_ram_stores{};
+    std::uint64_t reservation_epoch_updates{};
+    std::uint64_t code_envelope_checks{};
+    std::uint64_t code_range_checks{};
+    std::uint64_t code_write_exits{};
 };
 
 class Rv64Dbt final {
