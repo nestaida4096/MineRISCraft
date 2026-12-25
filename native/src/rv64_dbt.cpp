@@ -1034,13 +1034,13 @@ struct Rv64Dbt::Impl {
         jit = std::move(*created);
         triple = llvm::sys::getDefaultTargetTriple();
         std::fprintf(stderr,
-                "[rv64-dbt-config] opt=%s codegen-opt=%s linear-region-hint=%u sorted-region-hint=%u tiered-jit=%u "
+                "[rv64-dbt-config] opt=%s codegen-opt=%s linear-region-hint=%u sorted-region-hint=%u successor-hint=%u tiered-jit=%u "
                 "tier2-opt=O2 queue-capacity=%zu region-blocks=%zu "
                 "max-cached-regions=%zu hotness-profile=%u hot-threshold=%llu "
                 "jit-compile-threshold=%llu\n",
                 optimization_level_name.c_str(), codegen_optimization_level_name.c_str(),
                 linear_region_hint ? 1U : 0U, sorted_region_hint ? 1U : 0U,
-                tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
+                successor_hint_enabled ? 1U : 0U, tiered_jit_enabled ? 1U : 0U, compile_queue_capacity,
                 max_region_blocks, max_cached_regions, hotness_profiling ? 1U : 0U,
                 static_cast<unsigned long long>(hot_region_threshold),
                 static_cast<unsigned long long>(jit_compile_threshold));
