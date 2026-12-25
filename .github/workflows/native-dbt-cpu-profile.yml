@@ -1,0 +1,302 @@
+name: Native DBT firmware CPU sampling profile
+
+on:
+  push:
+    branches:
+      - experiment/native-region-index-dispatch
+    paths:
+      - ".github/workflows/native-dbt-cpu-profile.yml"
+      - "native/**"
+      - "common/**"
+      - "tools/**"
+      - "gradle.properties"
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Successful cross-platform build run providing the pinned firmware artifact"
+        required: true
+        type: string
+        default: "51734541984"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: native-dbt-cpu-profile-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  profile:
+    name: Native DBT firmware CPU profile (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x86_64
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout MineRISCraft
+        uses: actions/checkout@v4
+
+      - name: Download the exact firmware bundle from the accepted build
+        uses: actions/download-artifact@v4
+        with:
+          name: mineriscraft-riscv-firmware
+          run-id: ${{ inputs.source_run_id || '51734541984' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+
+      - name: Verify pinned firmware files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s run/firmware/fw_jump.bin
+          test -s run/firmware/RISCV_VIRT_CODE.fd
+          test -s run/firmware/RISCV_VIRT_VARS.fd
+          sha256sum run/firmware/fw_jump.bin run/firmware/RISCV_VIRT_CODE.fd run/firmware/RISCV_VIRT_VARS.fd | tee firmware-sha256.txt
+
+      - name: Checkout the matching Sedna fork
+        uses: actions/checkout@v4
+        with:
+          repository: nestaida4096/sedna
+          ref: perf/phase1-fallback-timing
+          path: sedna
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+          cache-read-only: false
+
+      - name: Set up LLVM development package (Windows)
+        if: runner.os == 'Windows'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: llvm-dev
+          init-shell: powershell
+          cache-environment: true
+          create-args: >-
+            -c conda-forge
+            llvmdev=22.1.8
+            zlib
+
+      - name: Set up LLVM development package (Linux)
+        if: runner.os == 'Linux'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: llvm-dev
+          init-shell: bash
+          cache-environment: true
+          create-args: >-
+            -c conda-forge
+            llvmdev=22.1.8
+            zlib
+
+      - name: Locate LLVM and DIA SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvmPrefix = $env:CONDA_PREFIX
+          if (!$llvmPrefix -or !(Test-Path $llvmPrefix)) { throw "CONDA_PREFIX is unavailable: '$llvmPrefix'." }
+          $llvmConfig = Get-ChildItem (Join-Path $llvmPrefix "Library") -Filter LLVMConfig.cmake -File -Recurse | Select-Object -First 1
+          if (!$llvmConfig) { throw "LLVMConfig.cmake was not found." }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsInstall = & $vswhere -latest -products "*" -property installationPath
+          if (!$vsInstall) { throw "Visual Studio installation was not found." }
+          $dia = Get-ChildItem $vsInstall -Filter diaguids.lib -File -Recurse | Select-Object -First 1
+          if (!$dia) { throw "Visual Studio DIA SDK diaguids.lib was not found." }
+          "LLVM_PREFIX=$llvmPrefix" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "LLVM_DIR=$($llvmConfig.DirectoryName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "DIA_SDK_LIB_DIR=$($dia.DirectoryName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "LLVM=$($llvmConfig.DirectoryName)"
+          Write-Host "DIA=$($dia.DirectoryName)"
+
+      - name: Locate LLVM (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          llvm_config="$(find "$CONDA_PREFIX" -path '*/cmake/llvm/LLVMConfig.cmake' -print -quit)"
+          test -n "$llvm_config"
+          echo "LLVM_PREFIX=$CONDA_PREFIX" >> "$GITHUB_ENV"
+          echo "LLVM_DIR=$(dirname "$llvm_config")" >> "$GITHUB_ENV"
+          echo "LLVM config: $llvm_config"
+
+      - name: Configure Native DBT with symbols (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$env:LLVM_DIR" "-DCMAKE_PREFIX_PATH=$env:LLVM_PREFIX/Library" "-DDIA_SDK_LIB_DIR=$env:DIA_SDK_LIB_DIR" "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /DNDEBUG /Zi" "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/DEBUG" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG" | Tee-Object cmake-configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure Native DBT with symbols (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release "-DLLVM_DIR=$LLVM_DIR" "-DCMAKE_PREFIX_PATH=$LLVM_PREFIX" '-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g -fno-omit-frame-pointer' 2>&1 | tee cmake-configure.log
+
+      - name: Build Native DBT with symbols (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --build native/build --config Release --parallel 2>&1 | Tee-Object native-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Native DBT with symbols (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          cmake --build native/build --parallel 2>&1 | tee native-build.log
+
+      - name: Run native correctness tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ctest --test-dir native/build -C Release --output-on-failure 2>&1 | Tee-Object native-ctest.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run native correctness tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          ctest --test-dir native/build --output-on-failure 2>&1 | tee native-ctest.log
+
+      - name: Generate and build Sedna dependency (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location sedna
+          try {
+            .\gradlew.bat generateDecoder jar --no-daemon --stacktrace --console=plain 2>&1 | Tee-Object ..\sedna-build.log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+
+      - name: Generate and build Sedna dependency (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd sedna && ./gradlew generateDecoder jar --no-daemon --stacktrace --console=plain) 2>&1 | tee sedna-build.log
+
+      - name: Capture Native DBT CPU samples with Windows ETW (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          JAVA_TOOL_OPTIONS: "-XX:+PreserveFramePointer"
+        run: |
+          $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native/build/Release", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
+          $wpr = Get-Command wpr.exe -ErrorAction SilentlyContinue
+          "OS=$([System.Environment]::OSVersion.VersionString)" | Set-Content profile-environment.txt
+          "JAVA_TOOL_OPTIONS=$env:JAVA_TOOL_OPTIONS" | Add-Content profile-environment.txt
+          if (!$wpr) {
+            "PROFILE_STATUS=UNAVAILABLE_WPR_NOT_FOUND" | Add-Content profile-environment.txt
+            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
+            if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed without ETW (exit=$LASTEXITCODE)." }
+          } else {
+            wpr -profiles 2>&1 | Tee-Object wpr-profiles.txt
+            $started = $false
+            try {
+              wpr -start CPU -filemode 2>&1 | Tee-Object wpr-start.log
+              if ($LASTEXITCODE -eq 0) {
+                $started = $true
+                "PROFILE_STATUS=ETW_STARTED" | Add-Content profile-environment.txt
+                gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
+                if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed during ETW capture (exit=$LASTEXITCODE)." }
+              } else {
+                "PROFILE_STATUS=UNAVAILABLE_WPR_START_FAILED" | Add-Content profile-environment.txt
+                gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
+                if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed without ETW (exit=$LASTEXITCODE)." }
+              }
+            } finally {
+              if ($started) {
+                wpr -stop firmware-native-cpu.etl 2>&1 | Tee-Object wpr-stop.log
+                if ($LASTEXITCODE -eq 0) {
+                  "PROFILE_STATUS=ETW_CAPTURED" | Add-Content profile-environment.txt
+                } else {
+                  "PROFILE_STATUS=ETW_STOP_FAILED" | Add-Content profile-environment.txt
+                }
+              }
+            }
+          }
+
+      - name: Capture Native DBT CPU samples with Linux perf (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          JAVA_TOOL_OPTIONS: "-XX:+PreserveFramePointer"
+        run: |
+          set -uo pipefail
+          {
+            echo "kernel=$(uname -a)"
+            echo "perf_event_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo unavailable)"
+            echo "cap_eff=$(grep '^CapEff:' /proc/self/status 2>/dev/null || true)"
+            echo "JAVA_TOOL_OPTIONS=$JAVA_TOOL_OPTIONS"
+          } | tee profile-environment.txt
+          base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native/build -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
+          if ! command -v perf >/dev/null 2>&1; then
+            echo "PROFILE_STATUS=UNAVAILABLE_PERF_NOT_INSTALLED" | tee -a profile-environment.txt
+            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-profile-run.log
+            exit ${PIPESTATUS[0]}
+          fi
+          perf --version 2>&1 | tee perf-version.txt
+          set +e
+          perf record -F 99 -g --call-graph dwarf -o perf.data -- gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-profile-run.log
+          workload_rc=${PIPESTATUS[0]}
+          set -e
+          if [[ -s perf.data ]]; then
+            echo "PROFILE_STATUS=PERF_CAPTURED" | tee -a profile-environment.txt
+            perf report --stdio --no-children --sort dso,symbol -i perf.data > perf-report.txt 2>perf-report.stderr.log || true
+            perf script -i perf.data > perf-stacks.txt 2>perf-script.stderr.log || true
+          else
+            echo "PROFILE_STATUS=UNAVAILABLE_PERF_RECORD_FAILED" | tee -a profile-environment.txt
+            echo "perf record exit=$workload_rc" | tee -a profile-environment.txt
+            if [[ $workload_rc -ne 0 ]]; then
+              gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-profile-run-unprofiled.log
+              workload_rc=${PIPESTATUS[0]}
+            fi
+          fi
+          exit "$workload_rc"
+
+      - name: Upload CPU profiles, symbols and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-dbt-cpu-profile-${{ matrix.platform }}
+          path: |
+            firmware-native-cpu.etl
+            perf.data
+            perf-report.txt
+            perf-stacks.txt
+            perf-version.txt
+            perf-report.stderr.log
+            perf-script.stderr.log
+            profile-environment.txt
+            wpr-profiles.txt
+            wpr-start.log
+            wpr-stop.log
+            firmware-native-profile-run.log
+            firmware-native-profile-run-unprofiled.log
+            firmware-sha256.txt
+            cmake-configure.log
+            native-build.log
+            native-ctest.log
+            sedna-build.log
+            native/build/Release/*.pdb
+            native/build/Release/*.dll
+            native/build/*.so
+          if-no-files-found: warn
+          retention-days: 14
