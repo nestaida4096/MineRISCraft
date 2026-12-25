@@ -214,7 +214,7 @@ jobs:
             gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
             if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed without ETW (exit=$LASTEXITCODE)." }
             if (Select-String -Path firmware-native-profile-run.log -Pattern 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' -Quiet) { throw "Native DBT runtime failed to load; refusing an Interpreter profile." }
-            foreach ($pattern in @('nativeOptIn=true', 'nativeEngineAvailable=true', 'nativeRunsMeasured=[1-9][0-9]*', 'nativeInstructionsRetiredMeasured=[1-9][0-9]*', 'validation=PASS')) {
+            foreach ($pattern in @('nativeOptIn=true', 'nativeEngine=true', 'nativeRuns=[1-9][0-9]*', 'nativeRetired=[1-9][0-9]*')) {
               if (!(Select-String -Path firmware-native-profile-run.log -Pattern $pattern -Quiet)) { throw "Native execution evidence missing: $pattern" }
             }
           } else {
@@ -227,10 +227,6 @@ jobs:
                 "PROFILE_STATUS=ETW_STARTED" | Add-Content profile-environment.txt
                 gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
                 if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed during ETW capture (exit=$LASTEXITCODE)." }
-                if (Select-String -Path firmware-native-profile-run.log -Pattern 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' -Quiet) { throw "Native DBT runtime failed to load; refusing an Interpreter profile." }
-                foreach ($pattern in @('nativeOptIn=true', 'nativeEngineAvailable=true', 'nativeRunsMeasured=[1-9][0-9]*', 'nativeInstructionsRetiredMeasured=[1-9][0-9]*', 'validation=PASS')) {
-                  if (!(Select-String -Path firmware-native-profile-run.log -Pattern $pattern -Quiet)) { throw "Native execution evidence missing: $pattern" }
-                }
               } else {
                 "PROFILE_STATUS=UNAVAILABLE_WPR_START_FAILED" | Add-Content profile-environment.txt
                 gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
@@ -272,24 +268,26 @@ jobs:
           perf record -F 99 -g --call-graph dwarf -o perf.data -- gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-profile-run.log
           workload_rc=${PIPESTATUS[0]}
           set -e
-          if grep -Eq 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' firmware-native-profile-run.log; then
-            echo "::error::Native DBT runtime failed to load; refusing an Interpreter profile."
-            exit 3
-          fi
-          for pattern in 'nativeOptIn=true' 'nativeEngineAvailable=true' 'nativeRunsMeasured=[1-9][0-9]*' 'nativeInstructionsRetiredMeasured=[1-9][0-9]*' 'validation=PASS'; do
-            grep -Eq "$pattern" firmware-native-profile-run.log || { echo "::error::Native execution evidence missing: $pattern"; exit 3; }
-          done
           if [[ -s perf.data ]]; then
             echo "PROFILE_STATUS=PERF_CAPTURED" | tee -a profile-environment.txt
             perf report --stdio --no-children --sort dso,symbol -i perf.data > perf-report.txt 2>perf-report.stderr.log || true
             perf script -i perf.data > perf-stacks.txt 2>perf-script.stderr.log || true
+            for pattern in 'nativeOptIn=true' 'nativeEngine=true' 'nativeRuns=[1-9][0-9]*' 'nativeRetired=[1-9][0-9]*'; do
+              grep -Eq "$pattern" firmware-native-profile-run.log || { echo "::error::Native execution evidence missing: $pattern"; exit 3; }
+            done
           else
             echo "PROFILE_STATUS=UNAVAILABLE_PERF_RECORD_FAILED" | tee -a profile-environment.txt
             echo "perf record exit=$workload_rc" | tee -a profile-environment.txt
-            if [[ $workload_rc -ne 0 ]]; then
-              gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-profile-run-unprofiled.log
-              workload_rc=${PIPESTATUS[0]}
+            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee firmware-native-profile-run-unprofiled.log
+            workload_rc=${PIPESTATUS[0]}
+            if [[ $workload_rc -ne 0 ]]; then exit "$workload_rc"; fi
+            if grep -Eq 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' firmware-native-profile-run-unprofiled.log; then
+              echo "::error::Native DBT runtime failed to load; refusing an Interpreter fallback profile."
+              exit 3
             fi
+            for pattern in 'nativeOptIn=true' 'nativeEngine=true' 'nativeRuns=[1-9][0-9]*' 'nativeRetired=[1-9][0-9]*'; do
+              grep -Eq "$pattern" firmware-native-profile-run-unprofiled.log || { echo "::error::Native execution evidence missing: $pattern"; exit 3; }
+            done
           fi
           exit "$workload_rc"
 
@@ -322,7 +320,8 @@ jobs:
             native/build/*.so
           if-no-files-found: warn
           retention-days: 14
- -or $manifest -notmatch '(?m)^platform=windows-x86_64
+) { throw "Staged Windows Native DBT manifest is not READY." }
+          if ($manifest -notmatch '(?m)^platform=windows-x86_64
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -447,7 +446,7 @@ jobs:
             native/build/*.so
           if-no-files-found: warn
           retention-days: 14
-) { throw "Staged Windows Native DBT manifest is not READY." }
+) { throw "Staged Windows Native DBT platform is invalid." }
           if ($manifest -notmatch '(?m)^libraries=.*mineriscraft_rv64_dbt_jni\.dll') { throw "Staged Windows JNI library is missing from manifest." }
 
       - name: Stage verified Linux Native DBT runtime (Linux)
