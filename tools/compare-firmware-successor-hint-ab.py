@@ -10,7 +10,7 @@ def read_run(path: Path, expected_hint: int) -> dict[str, object]:
     raw = path.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
     configs = re.findall(r"\[rv64-dbt-config\].*?opt=(O1).*?codegen-opt=(O1).*?successor-hint=(\d+).*?tiered-jit=(\d+).*?region-blocks=(\d+)", text)
-    if not configs or any((int(h), int(t), int(b)) != (expected_hint, 0, 16) for _, h, t, b in configs):
+    if not configs or any((int(h), int(t), int(b)) != (expected_hint, 0, 16) for _, _, h, t, b in configs):
         raise ValueError(f"{path}: expected O1/O1 successor-hint={expected_hint}, tiered-jit=0, region-blocks=16; observed={configs[-5:]}")
     if "nativeOptIn=true" not in text:
         raise ValueError(f"{path}: Native DBT opt-in was not confirmed")
