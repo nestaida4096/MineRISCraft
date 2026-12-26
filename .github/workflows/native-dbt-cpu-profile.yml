@@ -221,46 +221,43 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: "-XX:+PreserveFramePointer"
         run: |
+          $ErrorActionPreference = "Stop"
           $base = @("-PworkerBenchmarkDurationMillis=30000", "-PworkerBenchmarkVerboseDiagnostics=true", "-PfirmwareDir=run/firmware", "-PnativeRuntimeDir=native-dbt-runtimes/windows-x86_64", "-PnativeDbtBuildAlreadyPrepared=true", "-PsednaDir=sedna", "-PexpectedSednaBranch=perf/phase1-fallback-timing", "--no-daemon", "--console=plain")
           $wpr = Get-Command wpr.exe -ErrorAction SilentlyContinue
           "OS=$([System.Environment]::OSVersion.VersionString)" | Set-Content profile-environment.txt
           "JAVA_TOOL_OPTIONS=$env:JAVA_TOOL_OPTIONS" | Add-Content profile-environment.txt
+          $started = $false
           if (!$wpr) {
             "PROFILE_STATUS=UNAVAILABLE_WPR_NOT_FOUND" | Add-Content profile-environment.txt
-            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
-            if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed without ETW (exit=$LASTEXITCODE)." }
-            if (Select-String -Path firmware-native-profile-run.log -Pattern 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' -Quiet) { throw "Native DBT runtime failed; refusing Interpreter profile." }
-            foreach ($pattern in @('nativeOptIn=true', 'nativeEngine=true', 'nativeRuns=[1-9][0-9]*', 'nativeRetired=[1-9][0-9]*')) {
-              if (!(Select-String -Path firmware-native-profile-run.log -Pattern $pattern -Quiet)) { throw "Native execution evidence missing: $pattern" }
-            }
           } else {
             wpr -profiles 2>&1 | Tee-Object wpr-profiles.txt
-            $started = $false
-            try {
-              wpr -start CPU -filemode 2>&1 | Tee-Object wpr-start.log
-              if ($LASTEXITCODE -eq 0) {
-                $started = $true
-                "PROFILE_STATUS=ETW_STARTED" | Add-Content profile-environment.txt
-                gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
-                if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed during ETW capture (exit=$LASTEXITCODE)." }
-            if (Select-String -Path firmware-native-profile-run.log -Pattern 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' -Quiet) { throw "Native DBT runtime failed; refusing Interpreter profile." }
-            foreach ($pattern in @('nativeOptIn=true', 'nativeEngine=true', 'nativeRuns=[1-9][0-9]*', 'nativeRetired=[1-9][0-9]*')) {
-              if (!(Select-String -Path firmware-native-profile-run.log -Pattern $pattern -Quiet)) { throw "Native execution evidence missing: $pattern" }
+            wpr -start CPU -filemode 2>&1 | Tee-Object wpr-start.log
+            if ($LASTEXITCODE -eq 0) {
+              $started = $true
+              "PROFILE_STATUS=ETW_STARTED" | Add-Content profile-environment.txt
+            } else {
+              "PROFILE_STATUS=UNAVAILABLE_WPR_START_FAILED" | Add-Content profile-environment.txt
             }
+          }
+          try {
+            gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
+            if ($LASTEXITCODE -ne 0) { throw "Native firmware benchmark failed (exit=$LASTEXITCODE)." }
+          } finally {
+            if ($started) {
+              wpr -stop firmware-native-cpu.etl 2>&1 | Tee-Object wpr-stop.log
+              if ($LASTEXITCODE -eq 0 -and (Test-Path firmware-native-cpu.etl -PathType Leaf)) {
+                "PROFILE_STATUS=ETW_CAPTURED" | Add-Content profile-environment.txt
               } else {
-                "PROFILE_STATUS=UNAVAILABLE_WPR_START_FAILED" | Add-Content profile-environment.txt
-                gradle :common:benchmarkVmFirmwareExecutionWorker @base "-PworkerBenchmarkNative=true" 2>&1 | Tee-Object firmware-native-profile-run.log
-                if ($LASTEXITCODE -ne 0) { throw "Firmware workload failed without ETW (exit=$LASTEXITCODE)." }
+                "PROFILE_STATUS=UNAVAILABLE_ETW_STOP_FAILED" | Add-Content profile-environment.txt
               }
-            } finally {
-              if ($started) {
-                wpr -stop firmware-native-cpu.etl 2>&1 | Tee-Object wpr-stop.log
-                if ($LASTEXITCODE -eq 0) {
-                  "PROFILE_STATUS=ETW_CAPTURED" | Add-Content profile-environment.txt
-                } else {
-                  "PROFILE_STATUS=ETW_STOP_FAILED" | Add-Content profile-environment.txt
-                }
-              }
+            }
+          }
+          if (Select-String -Path firmware-native-profile-run.log -Pattern 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' -Quiet) {
+            throw "Native DBT runtime failed; refusing Interpreter benchmark/profile evidence."
+          }
+          foreach ($pattern in @('nativeOptIn=true', 'nativeEngineAvailable=true', 'nativeRunsMeasured=[1-9][0-9]*', 'nativeInstructionsRetiredMeasured=[1-9][0-9]*', 'validation=PASS')) {
+            if (!(Select-String -Path firmware-native-profile-run.log -Pattern $pattern -Quiet)) {
+              throw "Native execution evidence missing: $pattern"
             }
           }
 
@@ -279,39 +276,48 @@ jobs:
           } | tee profile-environment.txt
           base=(-PworkerBenchmarkDurationMillis=30000 -PworkerBenchmarkVerboseDiagnostics=true -PfirmwareDir=run/firmware -PnativeRuntimeDir=native-dbt-runtimes/linux-x86_64 -PnativeDbtBuildAlreadyPrepared=true -PsednaDir=sedna -PexpectedSednaBranch=perf/phase1-fallback-timing --no-daemon --console=plain)
           profile_log=firmware-native-profile-run.log
-          if ! command -v perf >/dev/null 2>&1; then
-            echo "PROFILE_STATUS=UNAVAILABLE_PERF_NOT_INSTALLED" | tee -a profile-environment.txt
-            profile_log=firmware-native-profile-run-unprofiled.log
-          else
+          profile_available=false
+          if command -v perf >/dev/null 2>&1; then
             perf --version 2>&1 | tee perf-version.txt
             set +e
             perf record -F 99 -g --call-graph dwarf -o perf.data -- gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$profile_log"
             profile_rc=${PIPESTATUS[0]}
             set -e
-            if [[ -s perf.data ]]; then
+            if [[ $profile_rc -eq 0 && -s perf.data ]]; then
+              profile_available=true
               echo "PROFILE_STATUS=PERF_CAPTURED" | tee -a profile-environment.txt
               perf report --stdio --no-children --sort dso,symbol -i perf.data > perf-report.txt 2>perf-report.stderr.log || true
               perf script -i perf.data > perf-stacks.txt 2>perf-script.stderr.log || true
-              workload_rc=$profile_rc
             else
               echo "PROFILE_STATUS=UNAVAILABLE_PERF_RECORD_FAILED" | tee -a profile-environment.txt
-              echo "perf record exit=$profile_rc" | tee -a profile-environment.txt
-              profile_log=firmware-native-profile-run-unprofiled.log
+              echo "perf record exit=$profile_rc; perf.data bytes=$(stat -c %s perf.data 2>/dev/null || echo 0)" | tee -a profile-environment.txt
+              rm -f perf.data
             fi
+          else
+            echo "PROFILE_STATUS=UNAVAILABLE_PERF_NOT_INSTALLED" | tee -a profile-environment.txt
           fi
-          if [[ "$profile_log" == "firmware-native-profile-run-unprofiled.log" ]]; then
+          if [[ "$profile_available" != true ]]; then
+            profile_log=firmware-native-profile-run-unprofiled.log
+            set +e
             gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$profile_log"
             workload_rc=${PIPESTATUS[0]}
+            set -e
+            if [[ $workload_rc -ne 0 ]]; then
+              echo "::error::Unprofiled Native firmware benchmark failed (exit=$workload_rc)."
+              exit "$workload_rc"
+            fi
           fi
-          if [[ ${workload_rc:-0} -ne 0 ]]; then exit "$workload_rc"; fi
           if grep -Eq 'Native DBT JNI initialization failed|Could not load the staged development Native DBT runtime' "$profile_log"; then
-            echo '::error::Native DBT runtime failed; refusing Interpreter profile.'
+            echo '::error::Native DBT runtime failed; refusing Interpreter benchmark/profile evidence.'
             exit 3
           fi
           for pattern in 'nativeOptIn=true' 'nativeEngineAvailable=true' 'nativeRunsMeasured=[1-9][0-9]*' 'nativeInstructionsRetiredMeasured=[1-9][0-9]*' 'validation=PASS'; do
-            grep -Eq "$pattern" "$profile_log" || { echo "::error::Native execution evidence missing: $pattern"; exit 3; }
+            if ! grep -Eq "$pattern" "$profile_log"; then
+              echo "::error::Native execution evidence missing: $pattern"
+              exit 3
+            fi
           done
-          if [[ ! -s perf.data ]]; then
+          if [[ "$profile_available" != true ]]; then
             echo "PROFILE_STATUS=BENCHMARK_VALIDATED_PROFILE_UNAVAILABLE" | tee -a profile-environment.txt
           fi
           exit 0
