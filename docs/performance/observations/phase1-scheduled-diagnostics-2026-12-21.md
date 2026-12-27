@@ -355,3 +355,34 @@ Artifacts inspected:
 The fallback timing instrumentation is now CI-validated on Windows and Linux. This closes the specific validation gap noted after #239/#241, but it does not complete Phase 1. The actual firmware measurements still need a focused interpretation of the Windows/Linux performance split using the newly available aligned JNI/monitor and fallback-time data. Existing results do not justify enabling Native by default. Keep Interpreter as default and Native DBT opt-in; do not start Phase 2.
 
 Next: extract the aligned Native JNI run, Sedna monitor-hold, hook non-run, fallback Interpreter-time and sample-count deltas from the #241 production firmware logs for each platform/process; compare them with board-step/slice timing without summing nested counters. Then decide whether a further controlled repeat set is needed to test a specific platform-specific overhead hypothesis.
+
+
+---
+
+## Scheduled review — Native CPU profile workflow #7 (2026-12-27)
+
+The latest Cross-platform Native DBT workflow, filtered by workflow ID 453690482 across the repository's latest 100 Actions runs, remains [#335](https://github.com/nestaida4096/MineRISCraft/actions/runs/51758306348): SUCCESS, 6/6 jobs, started 2026-12-25 08:51:36 UTC. Its commit `9bf3d04ffcb1fcf5c6febf3984c6618d15572fa4` has no `[Schedule]` marker. The newer profile workflow is a separate workflow.
+
+### Dedicated profile run #7
+
+[Profile run #7](https://github.com/nestaida4096/MineRISCraft/actions/runs/52017821865) ran on commit `5ab9448c8f386d7f065bb76e8e1d3d7276888d69` (`[Schedule] fix(ci): keep unavailable CPU profilers non-fatal after Native validation`). The overall run is FAILURE; platform outcomes are distinct:
+
+| Platform | Native validation | Profile result | Single-run benchmark |
+|---|---|---|---|
+| Windows | 84,820 runs; 5,299,787,321 Native retired; PASS | ETW_CAPTURED; ETL 368,050,176 bytes; DLL/PDB symbols uploaded | 176.749006 MIPS / 177.743815 execMIPS |
+| Linux | 165,241 runs; 10,326,275,160 Native retired; PASS | perf unavailable: kernel 6.8.0-1077-azure, perf_event_paranoid=4, CapEff=0, perf record exit 255, perf.data 0 bytes | 315.377454 MIPS / 316.156196 execMIPS |
+
+Windows artifact `17939536755` contains the ETL and corresponding PDB files. The ETW trace is a valid capture during a validated Native workload, but function-level symbolized sample percentages/stacks have not yet been extracted. Do not select a hot path until that analysis is complete.
+
+Linux artifact `17939342244` confirms that the unprofiled Native benchmark completed with `validation=PASS`; however, the Linux profile job still exited 1. The log emits `PROFILE_STATUS=BENCHMARK_VALIDATED_PROFILE_UNAVAILABLE` after the successful benchmark, yet GitHub records the capture step as failed despite the checked-in script ending in `exit 0`. This exit-code discrepancy remains unresolved and must be diagnosed separately from the hosted-runner perf permission restriction. Do not attempt privilege escalation.
+
+These are single-run profile-workflow observations on different OS runners, not a paired performance comparison or repeated A/B. They do not satisfy the Phase 1 completion criteria.
+
+### Decision
+
+1. Analyze Windows ETL with the exact uploaded PDBs and produce function-level sample percentages/stacks.
+2. Diagnose Linux capture-step exit 1 independently; preserve explicit profile-unavailable status when perf is denied.
+3. Do not implement structural Native execution changes until usable Native samples/stacks identify a dominant path.
+4. Do not repeat region lookup, successor-hint or region-block-size tuning.
+
+Issue #26 remains OPEN; Phase 1 remains OPEN. Keep Interpreter default, Native DBT opt-in, Tier-2 disabled and region-blocks=16. Any later commit must include `[Schedule]` in its message.
