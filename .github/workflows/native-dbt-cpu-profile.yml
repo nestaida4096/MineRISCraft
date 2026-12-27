@@ -268,6 +268,9 @@ jobs:
           JAVA_TOOL_OPTIONS: "-XX:+PreserveFramePointer"
         run: |
           set -uo pipefail
+          trap 'rc=$?; printf "PROFILE_STEP_EXIT_STATUS=%s LAST_COMMAND=%q\\n" "$rc" "$BASH_COMMAND" >&2; exit "$rc"' EXIT
+          trap 'rc=$?; printf "::error::PROFILE_STEP_ERR_STATUS=%s LINE=%s COMMAND=%q\\n" "$rc" "$LINENO" "$BASH_COMMAND" >&2; exit "$rc"' ERR
+          printf 'PROFILE_SHELL_VERSION=%s SHELL_FLAGS=%s\\n' "$BASH_VERSION" "$-" | tee profile-shell.txt
           {
             echo "kernel=$(uname -a)"
             echo "perf_event_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo unavailable)"
