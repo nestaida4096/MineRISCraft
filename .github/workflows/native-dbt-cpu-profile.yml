@@ -282,10 +282,12 @@ jobs:
           profile_available=false
           if command -v perf >/dev/null 2>&1; then
             perf --version 2>&1 | tee perf-version.txt
-            set +e
-            perf record -F 99 -g --call-graph dwarf -o perf.data -- gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$profile_log"
-            profile_rc=${PIPESTATUS[0]}
-            set -e
+            if perf record -F 99 -g --call-graph dwarf -o perf.data -- gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$profile_log"; then
+              profile_rc=0
+            else
+              pipeline_status=("${PIPESTATUS[@]}")
+              profile_rc="${pipeline_status[0]}"
+            fi
             if [[ $profile_rc -eq 0 && -s perf.data ]]; then
               profile_available=true
               echo "PROFILE_STATUS=PERF_CAPTURED" | tee -a profile-environment.txt
@@ -301,10 +303,12 @@ jobs:
           fi
           if [[ "$profile_available" != true ]]; then
             profile_log=firmware-native-profile-run-unprofiled.log
-            set +e
-            gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$profile_log"
-            workload_rc=${PIPESTATUS[0]}
-            set -e
+            if gradle :common:benchmarkVmFirmwareExecutionWorker "${base[@]}" -PworkerBenchmarkNative=true 2>&1 | tee "$profile_log"; then
+              workload_rc=0
+            else
+              pipeline_status=("${PIPESTATUS[@]}")
+              workload_rc="${pipeline_status[0]}"
+            fi
             if [[ $workload_rc -ne 0 ]]; then
               echo "::error::Unprofiled Native firmware benchmark failed (exit=$workload_rc)."
               exit "$workload_rc"
