@@ -263,10 +263,12 @@ jobs:
 
       - name: Capture Native DBT CPU samples with Linux perf (Linux)
         if: runner.os == 'Linux'
-        shell: bash -el {0}
+        shell: bash --noprofile --norc {0}
         env:
           JAVA_TOOL_OPTIONS: "-XX:+PreserveFramePointer"
         run: |
+          eval "$("$MAMBA_EXE" shell hook --shell bash)" || { echo "::error::Failed to initialize micromamba shell hook."; exit 2; }
+          micromamba activate llvm-dev || { echo "::error::Failed to activate llvm-dev environment."; exit 2; }
           set -uo pipefail
           trap 'rc=$?; printf "PROFILE_STEP_EXIT_STATUS=%s LAST_COMMAND=%q\\n" "$rc" "$BASH_COMMAND" >&2; exit "$rc"' EXIT
           trap 'rc=$?; printf "::error::PROFILE_STEP_ERR_STATUS=%s LINE=%s COMMAND=%q\\n" "$rc" "$LINENO" "$BASH_COMMAND" >&2; exit "$rc"' ERR
