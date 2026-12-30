@@ -386,3 +386,39 @@ These are single-run profile-workflow observations on different OS runners, not 
 4. Do not repeat region lookup, successor-hint or region-block-size tuning.
 
 Issue #26 remains OPEN; Phase 1 remains OPEN. Keep Interpreter default, Native DBT opt-in, Tier-2 disabled and region-blocks=16. Any later commit must include `[Schedule]` in its message.
+
+
+## Scheduled review — Cross-platform latest verified run and CPU profile #10 (2026-12-30)
+
+### Cross-platform Native DBT workflow
+
+The latest Cross-platform Native DBT run currently recorded in Issue #23 remains [run #335](https://github.com/nestaida4096/MineRISCraft/actions/runs/51758306348), completed 2026-12-25 with SUCCESS. The six jobs were individually checked: OpenSBI/EDK2 firmware build, Linux build/CTest/benchmark, Windows build/CTest/benchmark, combined JAR packaging, and Linux/Windows packaged-JAR smoke tests all succeeded. Commit: `9bf3d04ffcb1fcf5c6febf3984c6618d15572fa4`; its message does not contain `[Schedule]`.
+
+The connected GitHub interface did not expose a repository-wide workflow-run listing endpoint in this check, so #335 is the latest run that could be verified from the current repository records, not an independently proven absolute latest run. The workflow definition itself is active. Do not claim a new Cross-platform run was launched by this review.
+
+### Dedicated Native CPU profile run #10
+
+[Run #10](https://github.com/nestaida4096/MineRISCraft/actions/runs/52499605954), commit `9ea7124c7e9bd5f521c625822ab741698b89d049`, completed with both Windows and Linux matrix jobs SUCCESS. The job lists and full job logs were inspected.
+
+**Linux x86-64**
+- Native firmware benchmark completed; `validation=PASS`.
+- `nativeRunsMeasured=172341`; `nativeInstructionsRetiredMeasured=10770026433`; `interpreterFallbacksMeasured=20`.
+- The profile step ended with `PROFILE_STATUS=BENCHMARK_VALIDATED_PROFILE_UNAVAILABLE` and `PROFILE_STEP_EXIT_STATUS=0`.
+- perf sampling remains unavailable: `perf_event_paranoid=4`, `perf record exit=255`, `perf.data=0 bytes`.
+- Artifact `18135591853`, `native-dbt-cpu-profile-linux-x86_64`, is retained until 2027-01-12.
+
+**Windows x86-64**
+- Native firmware benchmark completed; `validation=PASS`.
+- `nativeRunsMeasured=138364`; `nativeInstructionsRetiredMeasured=8646336538`; `interpreterFallbacksMeasured=23`.
+- The job log records `PROFILE_STATUS=UNAVAILABLE_WPR_NOT_FOUND`; no ETW capture occurred in this run.
+- Artifact `18135134468`, `native-dbt-cpu-profile-windows-x86_64`, is retained until 2027-01-12.
+
+The previous Linux login-shell logout failure is resolved: final step status is zero. Both platforms validated Native execution, but neither produced usable CPU samples/stacks in run #10. The profile workflow's SUCCESS status must not be described as successful CPU sampling.
+
+### Decision and next work
+
+1. Do not make a structural Native DBT optimization from single-run counters without function/stack samples.
+2. Investigate a permitted sampling environment or a sampler that works within hosted-runner permissions; do not attempt privilege escalation.
+3. Preserve the exact distinction between Native benchmark validation and profile capture.
+4. Keep Interpreter default, Native DBT opt-in, Tier-2 disabled, and region-blocks=16.
+5. Phase 1 remains OPEN. No source change is justified by this run; continue with measurement-environment work and existing lock/wait accounting rather than repeating region lookup tuning.
